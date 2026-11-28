@@ -15,6 +15,10 @@ licence it is repaired ("could not support").
   actor's claim about herself that the directive bears on passes; a claim about something else
   passes under ``support`` only. Complements: with no directive, or one whose words do not bear
   on the claim, it is repaired.
+- ``test_a_directive_naming_the_actor_licenses_only_what_it_bears_on`` (#1094): "Maren, keep it
+  short." names the actor but bears on nothing her claim says, so the claim is repaired; "Maren
+  settles in, then speaks." bears on it ("settles"), so it passes. A cast name is never the
+  shared word.
 - ``test_directive_support_is_a_story_setting``: ``PATCH /stories/{id}/settings`` takes
   ``support`` and ``selfonly``, defaults to ``support``, and refuses anything else (422).
 """
@@ -204,6 +208,47 @@ async def test_a_directive_licenses_the_actors_beat(
             subject,
             say=SAY,
             obj=None,  # "holds" with no object: uncertain (argument_type) whatever the subject
+        )
+    if passes:
+        assert _dispositions(report) == [("uncertain", "pass")], report.get("verify")
+        assert regenerations == []
+    else:
+        assert _dispositions(report)[0] == ("uncertain", "repair"), report.get("verify")
+        assert regenerations
+
+
+@pytest.mark.parametrize(
+    ("direction", "passes"),
+    [("Maren, keep it short.", False), ("Maren settles in, then speaks.", True)],
+)
+async def test_a_directive_naming_the_actor_licenses_only_what_it_bears_on(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    direction: str,
+    passes: bool,
+) -> None:
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren", "Flynn")
+        queued = await client.post(
+            f"/stories/{story}/directives",
+            params=OMNISCIENT,
+            json={"text": direction, "kind": "ephemeral"},
+            headers=WRITE,
+        )
+        assert queued.status_code == 200, queued.text
+        _, report, regenerations = await _turn(
+            client,
+            epistrel,
+            engine,
+            story,
+            ids["Maren"],
+            ids["Maren"],
+            beat("do", SETTLES),
+            "Maren settles onto the log",
+            "Maren",
+            say=SAY,
+            obj=None,
         )
     if passes:
         assert _dispositions(report) == [("uncertain", "pass")], report.get("verify")

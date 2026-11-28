@@ -56,3 +56,48 @@ def test_a_directive_licenses_what_its_words_bear_on(
 ) -> None:
     span = "settles onto the log beside the fire"
     assert directed(span, steers, mode=mode, about_actor=about_actor) is expected  # type: ignore[arg-type]
+
+
+# -- #1094: a cast name is never the word a licence turns on ---------------------------------
+
+CAST = frozenset({"maren", "flynn", "wren"})
+
+
+def test_content_words_skip_cast_names() -> None:
+    assert content_words("Maren's lantern and Flynn", names=CAST) == {"lantern"}
+
+
+@pytest.mark.parametrize(
+    ("steer", "expected"),
+    [
+        # Names the actor, bears on nothing she does: no licence (ADR-222's "too broad").
+        ("Maren, keep it short.", False),
+        ("Flynn and Maren, quiet now.", False),
+        # Names the actor and bears on the claim's words: the licence holds.
+        ("Maren, take the idol.", True),
+    ],
+)
+def test_a_directive_naming_the_actor_licenses_only_what_it_bears_on(
+    steer: str, expected: bool
+) -> None:
+    span = "Maren holds the idol"
+    assert directed(span, [steer], mode="support", about_actor=True, names=CAST) is expected
+
+
+def test_without_the_cast_a_name_would_license() -> None:
+    """The complement: the cast's names are what keep "Maren, keep it short." from licensing."""
+    assert directed(
+        "Maren holds the idol", ["Maren, keep it short."], mode="support", about_actor=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("span", "expected"),
+    [
+        ("Flynn", False),  # a bare name restates nothing
+        ("Maren's", False),
+        ("looks at Flynn", True),
+    ],
+)
+def test_an_echo_needs_more_than_a_name(span: str, expected: bool) -> None:
+    assert echoes(span, ["Maren looks at Flynn."], names=CAST) is expected

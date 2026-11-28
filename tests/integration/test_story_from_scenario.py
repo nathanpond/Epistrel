@@ -285,6 +285,7 @@ async def test_genesis_writes_settings_policies_and_events(
         story_settings_defaults={
             "turn_concurrency": "reject",
             "default_output_viewpoint": "mother",
+            "directive_support": "selfonly",  # #1096: copied at genesis, not the default
             "policies": [
                 {
                     "name": "No real addresses",
@@ -309,6 +310,7 @@ async def test_genesis_writes_settings_policies_and_events(
     assert read["name"] == "Sunday Dinner"
     assert read["settings"]["turn_concurrency"] == "queue"
     assert read["settings"]["default_output_viewpoint"] == f"character:{mother}"
+    assert read["settings"]["directive_support"] == "selfonly"
     assert read["scenario"] == made["scenario"]
     assert [c.get("source") for c in read["characters"]] == [
         {"catalog_id": mara, "version": 1},

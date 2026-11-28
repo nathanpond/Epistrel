@@ -2465,7 +2465,12 @@ class Verifier:
             kind = max(
                 (k for k in kinds if k is not VerdictKind.SUPPORTED), key=lambda k: _WORST[k]
             )
-        disposition = self.config.safe_disposition if kind is VerdictKind.UNCERTAIN else None
+        # #1096: an uncertain aggregate takes the licence its parts took (#1060's ``pass``).
+        disposition = (
+            (_UNCERTAIN_DISPOSITION.get() or self.config.safe_disposition)
+            if kind is VerdictKind.UNCERTAIN
+            else None
+        )
         degradation = tuple(dict.fromkeys(d for s in subs for d in s.degradation))
         decided_by_model = any(s.source == "entailment" and s.kind is kind for s in subs)
         return VerifyResult(

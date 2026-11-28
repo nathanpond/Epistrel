@@ -84,6 +84,7 @@ from epistrel.core.settings_schema import (
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
     TIE_BREAK_PATTERN,
     DeploymentSettings,
+    DirectiveSupport,
     IllustrationMode,
     PlayerView,
     SequenceOrder,
@@ -772,6 +773,12 @@ class StorySettingsDefaults(ScenarioModel):
     (FR-RESP-14; #598): ``confirm`` (a notice per implausible presupposition) or ``free``.
     ``null`` leaves the story's default (``confirm``). No effect under Lite or without
     per-character partitions, so applied to every story."""
+    directive_support: Annotated[
+        DirectiveSupport | None, FieldClass.configuration, Use.story_setting
+    ] = None
+    """What a pending ephemeral directive licenses in a structured turn's verification (#1060,
+    ADR-222): ``support`` or ``selfonly``. ``null`` leaves the story's default (``support``).
+    No effect under Lite, so applied to every story."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None

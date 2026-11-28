@@ -7628,7 +7628,7 @@
           },
           "directive_support": {
             "default": "support",
-            "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off.",
+            "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off. Genesis copies the scenario's\n``story_settings_defaults.directive_support``.",
             "enum": [
               "support",
               "selfonly"
@@ -55779,6 +55779,21 @@
             ],
             "title": "Default Output Viewpoint"
           },
+          "directive_support": {
+            "anyOf": [
+              {
+                "enum": [
+                  "support",
+                  "selfonly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directive Support"
+          },
           "illustration_mode": {
             "anyOf": [
               {
@@ -56043,7 +56058,7 @@
               }
             ],
             "default": null,
-            "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off.",
+            "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off. Genesis copies the scenario's\n``story_settings_defaults.directive_support``.",
             "title": "Directive Support"
           },
           "illustration_mode": {

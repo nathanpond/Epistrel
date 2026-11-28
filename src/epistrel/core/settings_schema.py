@@ -505,7 +505,7 @@ class StorySettings(BaseModel):
     scenario's ``story_settings_defaults.co_author_knowledge``. Interpretive: the turn's notices
     depend on it."""
 
-    directive_support: DirectiveSupport = DEFAULT_DIRECTIVE_SUPPORT
+    directive_support: Annotated[DirectiveSupport, PROSPECTIVE] = DEFAULT_DIRECTIVE_SUPPORT
     """What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's
     verification (#1060; the owner's decision 2026-11-28, default ``support``): under
     ``support`` a claim of the actor's rendered beat that shares a content word with a directive
@@ -513,7 +513,8 @@ class StorySettings(BaseModel):
     it); under ``selfonly`` only such a claim about the actor itself (its own action or
     position) does. A contradicted, denied or hallucinated claim is repaired under both, and the
     directive's content never becomes canon. Read as the turn starts (prospective). No effect
-    under Lite or with verification off."""
+    under Lite or with verification off. Genesis copies the scenario's
+    ``story_settings_defaults.directive_support``."""
 
     illustration_mode: Annotated[IllustrationMode, PROSPECTIVE] = DEFAULT_ILLUSTRATION_MODE
     """Automatic illustration (FR-IMG-6; #265): ``on_request`` (the default) makes a story image

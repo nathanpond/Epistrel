@@ -985,6 +985,8 @@ def _settings(
         values["player_authority"] = defaults.player_authority
     if defaults.co_author_knowledge is not None:
         values["co_author_knowledge"] = defaults.co_author_knowledge
+    if defaults.directive_support is not None:
+        values["directive_support"] = defaults.directive_support  # #1060
     if defaults.illustration_mode is not None:
         values["illustration_mode"] = defaults.illustration_mode  # #265
     if defaults.max_auto_images_per_turn is not None:

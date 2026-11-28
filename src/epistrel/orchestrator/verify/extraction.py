@@ -842,6 +842,13 @@ def asserter_for(claim: DetectedClaim, player_id: str | None = None) -> Asserter
     return Asserter("character", claim.speaker)
 
 
+def _licensed(claim: DetectedClaim, licensed: Callable[[DetectedClaim], bool] | None) -> bool:
+    """#1060: whether ``licensed`` licenses ``claim``. #1093: never a protected-content claim
+    (#978's protected values stay repaired; ADR-222: the consumer's words can still tell another
+    character's secret, and that check stays)."""
+    return licensed is not None and not claim.protected and licensed(claim)
+
+
 async def verify_detected(
     verifier: Verifier | None,
     outcome: DetectionOutcome,
@@ -866,7 +873,8 @@ async def verify_detected(
     ``narration_viewpoint`` (#623): the viewpoint narration is verified at (the turn's delivery
     viewpoint; ``omniscient`` by default). ``licensed`` (#1060): whether a claim is the actor's
     echo of its own input or one a pending directive licenses (``orchestrator.verify.licensed``);
-    such a claim that ends uncertain takes the ``pass`` disposition."""
+    such a claim that ends uncertain takes the ``pass`` disposition (never a protected-content
+    claim, #1093)."""
     checked: list[CheckedClaim] = []
     on = verifier is not None and verifier.config.on
     for n, claim in enumerate(outcome.claims, start):
@@ -907,7 +915,7 @@ async def verify_detected(
             reason = claim.unnormalized or Unnormalizable(VerdictReason.UNRESOLVED_ENTITY)
             disposition: SafeDisposition | None = (
                 PASSED
-                if passes(claim) or (licensed is not None and licensed(claim))
+                if passes(claim) or _licensed(claim, licensed)
                 else SURFACE
                 if surfaces(claim)
                 else None
@@ -994,7 +1002,7 @@ async def verify_detected(
             giver=claim.giver,  # #519: a detected transfer's giver (the hand-over exception)
             change=claim.change_cue,  # #518: a stated change may change the actor's own fluent
             schedule_change=change_of is not None and change_of(claim),
-            disposition=PASSED if licensed is not None and licensed(claim) else None,
+            disposition=PASSED if _licensed(claim, licensed) else None,
             # #146's resolution exemption: a claim filling an open thunk resolves it, so
             # binding the thunk to a modeled character is reconciliation's to judge (#154,
             # #165), not a permission denial.

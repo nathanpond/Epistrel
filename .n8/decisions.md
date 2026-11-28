@@ -16708,3 +16708,18 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   **Issue:** #1060
 - **Decision (Rule 3, CI red):** `test_c_15__scenario_field_classes` pins every scenario field's class and use. It gains `story_settings_defaults.directive_support` (configuration, story setting), and docs/03 §FR-SCEN's story-settings-defaults list names it, with an ADR-222 marker. C-15: 12 passed locally.
   **Issue:** #1060
+
+## /n8-exec M12 — 2026-11-28 (round 17: verify round 13's licence bugs)
+
+- **Decision:** Scope is #1093, #1094 and #1095 (sev:high), plus #1096 (sev:low, in the same files). Branch `milestone/m12-round17`. #1043 (the owner's decision), #1064 (low), #1091 and #1092 (needs-triage) are not worked.
+  **Issue:** #1093, #1094, #1095, #1096
+- **Decision (Rule 1):** The protected guard sits in `verify_detected` (one `_licensed(claim, licensed)` helper used at both licence sites), not in `pipeline._licensed`. Any caller's licence then gets it, and it holds under both `directive_support` values because the verify layer never sees the mode. The issue asked for a played-turn test. A played protected value needs a protected index and another character's secret through `respond`, which is heavy, so the test is at the `verify_detected` level. It uses a licence built from `licensed.directed` under each mode, for both a normalized and an unnormalizable protected claim. The issue's mutant fails 4 of the 4 cases.
+  **Issue:** #1093
+- **Decision (Rule 1):** `content_words(names=)` drops the cast's name and alias words (possessive too) on both sides of the overlap. `pipeline._licensed` passes `TurnRead.name_words`, the same set the ladder's `name_only` reads. I also fixed the issue's lower-priority echo point: an echo needs one non-name content word, so a bare "Flynn" or "Maren's" restates nothing. "It's time to vote" and "stands by the fire" still echo. The crude stemmer doesn't map "settle" to "settles" (it leaves short stems alone). That isn't this bug, so the played-turn positive case uses "Maren settles in, then speaks."
+  **Issue:** #1094
+- **Decision:** `_remainders` now reads the licence context variable (#1096 item 3). ADR-222 says a licensed claim "takes `pass` when it ends `uncertain`". A partly covered claim whose remainder is uncertain ends uncertain, and its parts already took `pass`, so repairing the whole sentence contradicted the ADR. Repairing it would fail safe, but it would also be inconsistent with how the parts are recorded.
+  **Issue:** #1096
+- **Decision:** No `MODEL_CALL_REVISION` bump. Revision 9 (round 16) has not been released (v0.4.4 shipped at 8), and these fixes only narrow and complete revision 9's licence before it ships. No guarded constant or source changed, so `test_model_call_revision` stays green with the snapshot unchanged. ADR-222 gets inline *[corrected 2026-11-28, #1093/#1094/#1096]* markers, not a new ADR. The fixes make the code do what ADR-222 already decided (its "too broad" alternative and its "the consumer's words can still … tell another character's secret" clause), so no decision changes.
+  **Issue:** #1093, #1094, #1096
+- **Decision:** Mutation check on the new tests. #1093's mutant (no protected guard) fails 4. M6 (`disposition=None` at the normalized licence site) fails 3. M8 (the ContextVar read dropped) fails 3. The reset replaced with `pass` fails 1. `_remainders` back to the profile's disposition fails 1. cv3 (the licence stamped on every verdict, so a contradicted result records `pass`) fails 1. #1094's mutant (names not passed in `pipeline._licensed`) fails the played "Maren, keep it short." case.
+  **Issue:** #1093, #1094, #1095, #1096

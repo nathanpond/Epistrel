@@ -2893,10 +2893,14 @@ def _licensed(read: TurnRead, rendered: Rendered) -> Callable[[DetectedClaim], b
         if text is None or claim.speaker != actor.id:
             return False
         span = text[claim.span[1] : claim.span[2]]
-        if licensed_claims.echoes(span, read.input_lines):
+        if licensed_claims.echoes(span, read.input_lines, names=read.name_words):
             return True
         return bool(steers) and licensed_claims.directed(
-            span, steers, mode=read.directive_support, about_actor=about_actor(claim)
+            span,
+            steers,
+            mode=read.directive_support,
+            about_actor=about_actor(claim),
+            names=read.name_words,
         )
 
     return licensed

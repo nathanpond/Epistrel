@@ -24,13 +24,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any, cast
 
 import pytest
 
+from epistrel.core.membership import Position as NarrativePosition
+from epistrel.core.membership import step_of
+from epistrel.core.propositions.vocabulary import CORE_BY_NAME
 from epistrel.core.verify.detect import DetectedClaim, Detection
 from epistrel.core.verify.normalize import Unnormalizable
 from epistrel.core.verify.permission import Denied, EntityInfo, Reason
-from epistrel.core.verify.rules import VerdictKind, VerdictReason
+from epistrel.core.verify.rules import Holder, Verdict, VerdictKind, VerdictReason
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.verify import extraction
 from epistrel.orchestrator.verify.extraction import CheckedClaim, DetectionOutcome
@@ -169,3 +173,97 @@ async def test_a_licensed_compound_claim_passes_whole(licensed: bool) -> None:
     expected = "pass" if licensed else "repair"
     assert (result.disposition, part.disposition) == (expected, expected)
     assert result.needs_repair is not licensed
+
+
+class _Beliefs:
+    """#166's inputs for a hallucination with no database: the speaker holds a belief the claim
+    contradicts (``check``), that belief is open (not ``secret``), nothing beyond the speaker's
+    view settles the claim (``hidden``) and nothing licenses it (``licence``)."""
+
+    settings: object = None
+
+    def position(self, position: tuple[int, int] | None) -> NarrativePosition | None:
+        if position is None:
+            return None
+        turn, beat = position
+        return NarrativePosition(turn, 0, 0, beat, step_of(beat))
+
+    async def check(self, claim: object, believer: str, at: object) -> Verdict:
+        return Verdict(VerdictKind.CONTRADICTED, holder=Holder.belief(believer), position=at)
+
+    async def strongest(self, belief_ids: object) -> tuple[str, ...]:
+        return ("belief:ohio",)
+
+    async def own_age(self, claim: object, believer: str) -> bool:
+        return False
+
+    async def secret(self, belief_ids: object) -> bool:
+        return False
+
+    async def hidden(self, claim: object, believer: str, at: object) -> None:
+        return None
+
+    async def licence(self, claim: object, believer: str, at: object, cites: object) -> None:
+        return None
+
+    async def fiat_known(self, claim: object, character: str | None, at: object) -> bool:
+        return False
+
+
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_a_licensed_hallucination_is_still_repaired(licensed: bool) -> None:
+    """#1098 (ADR-222's "What still repairs"): Bobby's sincere ``say`` that he was in Boston,
+    which canon leaves open (uncertain: world knowledge) and his own open belief (Ohio)
+    contradicts, with nothing licensing it: #166's hallucination. Licensed, its uncertain verdict
+    takes ``pass``, and it is still repaired as a hallucination and never canonized."""
+    v = _verifier(OHIO)
+    v.beliefs = cast(Any, _Beliefs())
+    (checked,) = await _checked(
+        v, _claim(BOSTON, channel="say"), licensed=_always if licensed else None
+    )
+    result = checked.result
+    assert result is not None
+    assert result.kind is VerdictKind.UNCERTAIN
+    assert result.disposition == ("pass" if licensed else "repair")
+    assert result.speech is not None
+    assert result.speech.decision.classification == "hallucination_repaired"
+    assert result.hallucinated
+    assert (result.needs_repair, result.repair_tag) == (True, "hallucination")
+    assert v.canon_requests() == []
+
+
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_a_licensed_compound_claim_ending_novel_takes_no_licence(licensed: bool) -> None:
+    """#1099 (2), #1096's scope: Ohio 0-50 covers the first part of "Ohio 0-80"; canon holds
+    nothing of the rest, so the remainder and the aggregate end ``novel``. The licence's
+    ``pass`` is for an uncertain aggregate only: this one takes no disposition, licensed or
+    not. (A contradicted part decides the whole claim outright, never as a remainder.)"""
+    v = _verifier(vs.prop(vs.BOBBY, vs.LOCATED_AT, vs.OHIO, vs.span(0, 50)))
+    claim = _claim(vs.prop(vs.BOBBY, vs.LOCATED_AT, vs.OHIO, vs.span(0, 80)))
+    (checked,) = await _checked(v, claim, licensed=_always if licensed else None)
+    result = checked.result
+    assert result is not None
+    assert (result.kind, result.verdict.reason) == (
+        VerdictKind.NOVEL,
+        VerdictReason.PARTIAL_COVERAGE,
+    )
+    (part,) = result.sub_results
+    assert part.kind is VerdictKind.NOVEL
+    assert (result.disposition, part.disposition) == (None, None)
+
+
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_a_licensed_word_toward_an_off_scene_character_is_repaired(licensed: bool) -> None:
+    """#1099 (4), #979/#1019: Bobby's licensed ``do`` that he speaks to Ann, who is not in the
+    turn's present set. The toward-another-character exception needs the other present, so the
+    claim is denied and repaired, licence or not, never canonized."""
+    v = _verifier()
+    v.present = frozenset({vs.BOBBY})
+    spoke = vs.prop(vs.BOBBY, CORE_BY_NAME["spoke_to"].id, vs.ANN, vs.span(0, None))
+    (checked,) = await _checked(v, _claim(spoke), licensed=_always if licensed else None)
+    result = checked.result
+    assert result is not None
+    assert result.denied is not None, result
+    assert (result.needs_repair, result.repair_tag) == (True, "unpermitted")
+    assert result.disposition != "pass"
+    assert v.canon_requests() == []

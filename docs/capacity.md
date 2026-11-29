@@ -4,11 +4,11 @@
 
 P-06's vector-scale curve (NFR-SCALE-1). Capacity is claimed **only for the measured range**: up to ~50k memories in one story, where NFR-PERF-1's p95 ≤ 150 ms applies. That budget is gated only on the reference host (ADR-190): on any other host, the GitHub-hosted runner included, the figures are reported, not gated, and the Gated column says so. The 100k point is measured and reported but never gated. Any larger figure is an unvalidated estimate until a benchmark measures it. P-10 (`python -m epistrel.tools.capacity --up-to N`, informational and run by hand) extends the curve and writes `docs/capacity-exploration.md`. The dev/hobby concurrency target (NFR-PERF-4: 10 stories in active play on the reference host) is a separate statement, not a capacity figure.
 
-**Host: github-runner (not the reference host).** Postgres 16.16, pgvector 0.8.7, `shared_buffers` 128MB, `maintenance_work_mem` 1GB and no parallel workers for each index build (4 vCPU, 15.6 GB RAM). One story, 2,000 events, 200 queries a step; the index is rebuilt at each step the way a pin builds it.
+**Host: github-runner (not the reference host).** Postgres 16.16, pgvector 0.8.7, `shared_buffers` 128MB, `maintenance_work_mem` 1GB and no parallel workers for each index build (4 vCPU, 15.3 GB RAM). One story, 2,000 events, 200 queries a step; the index is rebuilt at each step the way a pin builds it.
 
 | Memories | HNSW build (s) | Index size (MiB) | p50 (ms) | p95 (ms) | p99 (ms) | Gated | Within 150 ms |
 |---|---|---|---|---|---|---|---|
-| 1,000 | 0.4 | 3.9 | 50.4 | 71.9 | 176.1 | no (reported) | yes |
-| 10,000 | 6.6 | 39.1 | 68.2 | 87.7 | 189.5 | no (reported) | yes |
-| 50,000 | 49.7 | 195.3 | 95.9 | 124.2 | 220.0 | no (reported) | yes |
-| 100,000 | 116.8 | 390.6 | 126.1 | 256.7 | 327.0 | no (reported) | **no** |
+| 1,000 | 0.3 | 3.9 | 44.8 | 65.5 | 138.4 | no (reported) | yes |
+| 10,000 | 5.7 | 39.1 | 59.8 | 81.8 | 160.6 | no (reported) | yes |
+| 50,000 | 37.2 | 195.3 | 81.5 | 107.1 | 119.9 | no (reported) | yes |
+| 100,000 | 89.6 | 390.6 | 110.2 | 197.0 | 229.2 | no (reported) | **no** |

@@ -16723,3 +16723,24 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   **Issue:** #1093, #1094, #1096
 - **Decision:** Mutation check on the new tests. #1093's mutant (no protected guard) fails 4. M6 (`disposition=None` at the normalized licence site) fails 3. M8 (the ContextVar read dropped) fails 3. The reset replaced with `pass` fails 1. `_remainders` back to the profile's disposition fails 1. cv3 (the licence stamped on every verdict, so a contradicted result records `pass`) fails 1. #1094's mutant (names not passed in `pipeline._licensed`) fails the played "Maren, keep it short." case.
   **Issue:** #1093, #1094, #1095, #1096
+
+## /n8-exec M12 — 2026-11-28 (round 18: verify round 14's licence gaps)
+
+- **Decision:** #1098's test drives `verify_detected` with a stand-in `BeliefSource` (`_Beliefs` in `tests/test_licensed_verify.py`: the speaker's open belief contradicts the claim, nothing licenses it). A database-backed played turn was the alternative.
+  **Why:** the unit verifier has no belief source (the real one reads Postgres), and the issue's Fix names that file. The stand-in feeds the real `_speech` → `speech_acts.classify` path. The mutant `return not self.surfaced and self.disposition != "pass"` fails the licensed case. The cost if wrong is small: the classifier's own inputs are pinned by test_u_05.
+  **Issue:** #1098
+- **Decision:** #1099 item 2 is pinned with a compound claim that ends `novel` ("Ohio 0-80" against Ohio 0-50), not one that ends contradicted as the issue worded it.
+  **Why:** a probe showed that a contradicted part decides the whole claim outright in `rules.check` (no `sub_results`), so `_remainders` never sees a contradicted aggregate. `novel` is the reachable non-uncertain aggregate, and the issue's mutant (`else _UNCERTAIN_DISPOSITION.get()`) fails it.
+  **Issue:** #1099
+- **Decision:** #1099 item 3's played turn builds its protected value from an open thunk with a text-only candidate ("the courier"), and licenses it by echoing the input. The test runs under `support` and `selfonly`.
+  **Why:** `detect._protected` makes an unnormalizable `protected_value` claim only for a term with no proposition, which is a thunk candidate with no entity. The claim has no sketch, so `about_actor` is False; under `selfonly` only the echo can license it, which is why the echo is used in both modes. Removing #1093's `not claim.protected` guard fails both cases.
+  **Issue:** #1099, #1093
+- **Decision:** the plan comments on #1098/#1099 were posted after the probes, not before the first code.
+  **Why:** I probed the verifier's shape before deciding where the tests could live. The tests were written to the comment's plan, and the comments record that.
+  **Issue:** #1098, #1099
+- **Decision:** the gate is the targeted set locally (135 passed: the licence, #1060, selfjustify, same-turn-belief, I-12, permission, U-04, U-05 files) plus CI's sharded full suite.
+  **Why:** a serial local full run takes about 6 h (as in earlier rounds). The change is test-only, with no `src/` diff.
+  **Issue:** #1098, #1099
+- **Decision:** PR #1100's CI pending budget is 64 min.
+  **Why:** 1.5 × the longest check on PR #1097, the last merged milestone PR (43 min), per `reference/github.md` → *Waiting on CI*.
+  **Issue:** #1098, #1099

@@ -16235,7 +16235,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   **Why:** The plan's discretion and the orchestrator's brief.
   **Issue:** #1017
 
-## Ad-hoc — 2026-11-24 (consumer-written subject prompts; ADR-214)
+## Ad-hoc — 2026-11-24 (consumer-written subject prompts; ADR-214) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** `POST /subject-images` takes an optional `prompt`, the consumer's whole image prompt. No `image_prompt` call is made. The prompt is sent minus its written ages, with nothing appended, under the same prompt check, figure classification and output check. A minor's prompt is judged by true age, not refused. Assets record `prompt_source`, and a consumer-prompt subject asset has `source = generated_from_consumer_prompt`. Evals and certification make no quality claim for a consumer prompt.
   **Why:** The owner's decision of 2026-11-23 while triaging #1012 (#1017).
@@ -16670,7 +16670,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision (Rule 3):** CI attempt 1 (run 46071259086) went red on `lint`. Two new asserts joined with `and` broke PT018. My local lint step had chained ruff, format, mypy and lint-imports in one `{ …; }` block and printed only the last exit code, so the ruff failure was hidden. Both asserts are now split. Each check was re-run separately: ruff, format, mypy and import contracts are clean. Every other job on attempt 1 passed (25 of 27). The CI budget is 85 min, which is 1.5 × PR #1083's longest check (57 min).
   **Issue:** #1084, #1085
 
-## Ad-hoc — 2026-11-27 (release reuses the edge gate; I-tests shard; ADR-221)
+## Ad-hoc — 2026-11-27 (release reuses the edge gate; I-tests shard; ADR-221) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** `release.yml` gains a `prior` job (`python -m tools.release prior-gate`). It waits up to 120 minutes for the tagged commit's `publish-edge.yml` push run's `ci / gate`. When that gate passed, the release skips its own `ci.yml` run. Any other outcome runs it as before. `validate` (C-18 certification gate), `smoke` (C-10) and `publish` are unchanged. `ci.yml`'s `integration-i-z` shard is split into `integration-i` (`test_i_*`) and `integration-j-z`.
   **Why:** The owner, after v0.4.4's release took about 90 minutes (2026-11-27): "do the first two together". The release re-ran a gate that had already passed on exactly that commit, and the 53–56 minute i-z shard was the gate's critical path.
@@ -16699,7 +16699,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** Mutation check. With `licensed=None` at the `verify_detected` call, 5 of the 12 new integration tests fail (every positive case). With the `selfonly` subject rule removed, 1 fails (`selfonly` with a claim about something else).
   **Issue:** #1060
 
-## Ad-hoc — 2026-11-28 (directive_support story setting; input-echo pass; ADR-222)
+## Ad-hoc — 2026-11-28 (directive_support story setting; input-echo pass; ADR-222) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** A new story setting `directive_support` (`support` | `selfonly`, default `support`). A pending ephemeral directive now licenses an uncertain claim of the actor's beat that its words bear on (only one about the actor itself under `selfonly`), and an uncertain claim of the actor's beat that restates its own input this turn passes. FR-VERIFY-8 and FR-DIRECT-2 amended, MODEL_CALL_REVISION 9, and the OpenAPI document gains the setting.
   **Why:** The owner's decisions on #1060's deferred questions (2026-11-28), to stop SocialGambit#509's remaining safe-fallback rejections at councils.
@@ -16745,7 +16745,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   **Why:** 1.5 × the longest check on PR #1097, the last merged milestone PR (43 min), per `reference/github.md` → *Waiting on CI*.
   **Issue:** #1098, #1099
 
-## Ad-hoc — 2026-11-29 (Interactive latency epic #1101; progressive turns planned)
+## Ad-hoc — 2026-11-29 (Interactive latency epic #1101; progressive turns planned) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** new M12 epic #1101 "Interactive latency" (#1102–#1118). It plans:
   - progressive turns: a staged turn whose stages are its primaries, each delivered over SSE once committed (`delivery: progressive`, sequential only)
@@ -16768,3 +16768,18 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   - **M13 (Audit):** its integration, authorization and 508 scope gains the SSE route and the new settings.
   - **Consumers:** SocialGambit and Console need stream consumers once #1115 lands.
   - **No project invariant changes.**
+
+## /n8-replan M13 — 2026-11-29
+
+- **Decision:** M13 (Audit, storyless) gets one appended emphasis paragraph in its milestone description. Its issues are unchanged; it has none.
+  **Why:** four ad-hoc entries name M13 or add what it must audit:
+  - 2026-11-24 (ADR-214): consumer-written subject prompts carry no eval or certification quality claim
+  - 2026-11-27 (ADR-221): a release reuses the edge gate; the I-tests shard was split
+  - 2026-11-28 (ADR-222): the `directive_support` licence as a verification-weakening surface
+  - 2026-11-29 (#1101): progressive turns, the SSE route, deferred settlement, concurrency and speculation, declared salience, the new settings, `turn_deadline_exceeded`, and content-free spans and labels
+
+  Git since the last verify (1da8f6b7) has only the ledger commit (0706c4f5), so no story drift was found. The 2026-11-22 entry (ADR-208's waiver) doesn't touch M13 and stays unreconciled.
+  **Issue:** #1101
+- **Decision:** the four entries are marked reconciled for this repo's plans. Their Console items are not planned here; they belong in nathanpond/Epistrel-Console: the subject-image `prompt` field and `prompt_source` display (ADR-214), the `directive_support` story setting (ADR-222), and later the progressive-turn stream view (#1115).
+  **Why:** the owner approved the change set as proposed (2026-11-29).
+  **Issue:** #1101, #1115

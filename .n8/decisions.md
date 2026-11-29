@@ -16741,3 +16741,6 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** the gate is the targeted set locally (135 passed: the licence, #1060, selfjustify, same-turn-belief, I-12, permission, U-04, U-05 files) plus CI's sharded full suite.
   **Why:** a serial local full run takes about 6 h (as in earlier rounds). The change is test-only, with no `src/` diff.
   **Issue:** #1098, #1099
+- **Decision:** PR #1100's CI pending budget is 64 min.
+  **Why:** 1.5 × the longest check on PR #1097, the last merged milestone PR (43 min), per `reference/github.md` → *Waiting on CI*.
+  **Issue:** #1098, #1099

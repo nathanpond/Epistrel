@@ -16744,3 +16744,27 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** PR #1100's CI pending budget is 64 min.
   **Why:** 1.5 × the longest check on PR #1097, the last merged milestone PR (43 min), per `reference/github.md` → *Waiting on CI*.
   **Issue:** #1098, #1099
+
+## Ad-hoc — 2026-11-29 (Interactive latency epic #1101; progressive turns planned)
+
+- **Change:** new M12 epic #1101 "Interactive latency" (#1102–#1118). It plans:
+  - progressive turns: a staged turn whose stages are its primaries, each delivered over SSE once committed (`delivery: progressive`, sequential only)
+  - deferred settlement: the epistemic work runs after the last delivery, inside the held slot
+  - declared salience (`commitment.salience: declared`), with model salience as a gated, shadow-measured backstop
+  - an Interactive seed profile (gated extraction plus declared salience)
+  - addressed primary selection (`multi.primaries`, `multi.max_primaries`)
+  - next-speaker speculation (`multi.speculate`), with `TurnBudget` made concurrency-safe first
+  - a distinct `turn_deadline_exceeded` error (#1104)
+  - the new NFR-PERF-9 (p50 time-to-first-delivery ≤ 3.5 s)
+
+  **Why:**
+  - **The incident:** SocialGambit chats on 2026-11-28 took a median of ~26 s in the Engine; 16 serial model calls per three-speaker turn, on Haiku 0.4.4 on OKD.
+  - **The target:** the owner set 3–4 s per visible message on 2026-11-29, accepting configurable core changes: "We need more substantive changes. Even if it requires making more architecture configurable."
+  - **What stays:** the per-character render (whitepaper §89), verify-before-delivery and delivered = committed. Every mode is off by default.
+  - **Faster-model routing** is the owner's separate track.
+
+  **Affects:**
+  - **ADRs and requirements:** FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5/NFR-REL-1 and docs/02 §8 get progressive-mode amendments (#1111). NFR-QUAL-4 is measured for declared salience (#1108). `docs/guarantees.md` is updated.
+  - **M13 (Audit):** its integration, authorization and 508 scope gains the SSE route and the new settings.
+  - **Consumers:** SocialGambit and Console need stream consumers once #1115 lands.
+  - **No project invariant changes.**

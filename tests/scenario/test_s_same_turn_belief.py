@@ -34,7 +34,8 @@ staged_beat``, ``{operation_id, variant, beat}``) at ``(turn, 2, 1)``, and both 
 turn. Variant: in a world where the bridge is author-locked ``intact``, Bobby's claim is refused
 (``locked_canon``) and his beat is regenerated without it before Jenni renders: her prompt never
 holds the rejected version and she forms no belief from it (no antecedent). Variant: a turn
-abandoned because Jenni's render fails leaves no belief, no transition and no beat of it.
+abandoned because Jenni's render fails (a model error, #1092) leaves no belief, no transition
+and no beat of it.
 
 ``__simultaneous`` (#175; FR-EPI-14, FR-MULTI-11): the same exchange in ``simultaneous`` mode.
 Jenni cannot cite Bobby's same-turn beat: it is not in her context, no acceptance forms at
@@ -66,6 +67,7 @@ from epistrel.core.membership import POSITION_MAX, Position, beat_steps
 from epistrel.core.propositions import registry, store
 from epistrel.core.propositions.model import Interval, Proposition
 from epistrel.core.tables import events
+from epistrel.orchestrator.models.stub import FaultKind
 from tests import canon_support as canon
 from tests import multi_support as ms
 from tests import partition_support as ps_partitions
@@ -733,13 +735,22 @@ async def test_s_same_turn_belief__beats(
         ms.renders_for(
             stub, "Bobby", ms.render(beat("say", COLLAPSED, intent="sincere", propositions=[SEEN]))
         )
-        ms.renders_for(stub, "Jenni", "not a render")
+        # Jenni's render (every generation call after Bobby's) fails as a model error: a
+        # render that only never validates would release her safe fallback instead (#1092).
+        generations = iter(range(1_000))
+
+        def fail_after_bobby(purpose: str) -> FaultKind | None:
+            return "http_401" if purpose == "generation" and next(generations) > 0 else None
+
+        stub.fault_hook = fail_after_bobby
         stub.script("salience_detection", [_salient(2)])
         before = await scalar(
             engine, "SELECT count(*) FROM belief_transitions WHERE story_id = :s", s=world.story_id
         )
         response = await respond(client, world.story_id, _sequential(world))
+        stub.fault_hook = None
         assert response.status_code == 503, response.text
+        assert response.json()["error"]["details"]["reason"] != "invalid_structure"
         assert await _jenni_on_bridge(engine, world) == []
         after = await scalar(
             engine, "SELECT count(*) FROM belief_transitions WHERE story_id = :s", s=world.story_id

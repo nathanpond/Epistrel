@@ -21,6 +21,12 @@ appearance (a mention in narration, a jogger seen running past):
   scriptable), a render introduces it (#150's ``introduces``: the character is modeled at
   creation), or the author directs it (``POST /stories/{id}/entities/{eid}/model``).
 
+**A name word is its person** (#1091). A phrase that names a person (by a canonical name or alias,
+or, failing that, by one word of a person's multi-word name: "Avery" for Avery Quill, the
+resolver's ``implicit_token`` rule) is that person, so a first name never models a new "the
+Avery". A name word two or more people share ("Alex" for Alex Kim and Alex Reyes) is none of
+them and is never modeled as someone new either (``Party.shared_name``): never a guess.
+
 ``maybe_model(entity, trigger)`` is the one gate: an ``appearance`` trigger, an entity already
 modeled (its ``entities.character_id`` is set), the player or a story that refuses new arrivals
 (``allow_new_arrivals = false``) models nothing. Modeling creates the ``characters`` row (its
@@ -85,7 +91,14 @@ from epistrel.core.ids import new_ulid
 from epistrel.core.membership import Position, step_of
 from epistrel.core.profiles.capabilities import module_on
 from epistrel.core.profiles.schema import ProfileSettings
-from epistrel.core.resolution.entities import EntitySpec, add_entities, descriptors_of
+from epistrel.core.resolution.entities import (
+    EntitySpec,
+    add_entities,
+    descriptors_of,
+    normalize,
+    words_of,
+)
+from epistrel.core.resolution.entities import lexicon as resolver_lexicon
 from epistrel.core.resolution.types import Mention
 from epistrel.core.settings_schema import DEFAULT_MINOR_HOT_BUDGET_FRACTION
 from epistrel.core.tables import characters, entities, entity_aliases, events
@@ -233,6 +246,9 @@ class Party:
     uncertain_of: tuple[str, ...] = ()
     """#171: the entities an ambiguous mention of the phrase had as candidates (a description
     that uncertainly matched existing ones); empty otherwise."""
+    shared_name: tuple[str, ...] = ()
+    """#1091: the people a name word two or more of them share names ("Alex" for Alex Kim and
+    Alex Reyes): never a guess, and never a new person either."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,29 +280,80 @@ def _mention_at(mentions: Sequence[Mention], start: int, *, end: bool = False) -
     return None
 
 
+def _span_of(folded: str, pos: int, key: str, *, ending: bool) -> tuple[int, int] | None:
+    """Where ``key`` stands as whole words starting at ``pos`` (or ending there) in ``folded``."""
+    start = pos - len(key) if ending else pos
+    stop = start + len(key)
+    if start < 0 or folded[start:stop] != key:
+        return None
+    if (start > 0 and folded[start - 1].isalnum()) or (
+        stop < len(folded) and folded[stop].isalnum()
+    ):
+        return None
+    return start, stop
+
+
+def _name_words(info: EntityInfo) -> set[str]:
+    """#1091: the words of a person's multi-word names a single word names them by ("Avery" of
+    "Avery Quill"), as the resolver's ``implicit_token`` reads them: never a stopword or an
+    honorific."""
+    if info.kind != "person":
+        return set()
+    lex = resolver_lexicon()
+    found: set[str] = set()
+    for name in {info.name, *info.names}:
+        words = words_of(name)
+        if len(words) > 1:
+            found.update(w for w in words if w not in lex.stopwords and w not in lex.honorifics)
+    return found
+
+
 def _name_at(
     text: str, pos: int, entities: Mapping[str, EntityInfo], *, ending: bool = False
 ) -> Party | None:
     """An entity named (by a canonical name or alias, whole words, longest first) starting at
-    ``pos`` (or ending there, ``ending``)."""
+    ``pos`` (or ending there, ``ending``). Failing that (#1091), one word of a person's
+    multi-word name ("Avery" for Avery Quill) is that person; a word several people's names
+    share is none of them (``shared_name``: never a guess, never a new person)."""
     best: tuple[int, Party] | None = None
     folded = text.casefold()
     for info in entities.values():
         for name in {info.name, *info.names}:
             key = name.strip().casefold()
-            if not key:
-                continue
-            start = pos - len(key) if ending else pos
-            if start < 0 or folded[start : start + len(key)] != key:
-                continue
-            stop = start + len(key)
-            if (start > 0 and folded[start - 1].isalnum()) or (
-                stop < len(folded) and folded[stop].isalnum()
-            ):
+            span = _span_of(folded, pos, key, ending=ending) if key else None
+            if span is None:
                 continue
             if best is None or len(key) > best[0]:
-                best = (len(key), Party(info.id, text[start:stop], (start, stop)))
-    return None if best is None else best[1]
+                best = (len(key), Party(info.id, text[span[0] : span[1]], span))
+    if best is not None:
+        return best[1]
+    word = _word_at(text, pos, ending=ending)
+    if word is None:
+        return None
+    key = normalize(text[word[0] : word[1]])
+    owners = sorted(i for i, info in entities.items() if key in _name_words(info))
+    if not owners:
+        return None
+    phrase = text[word[0] : word[1]]
+    if len(owners) == 1:
+        return Party(owners[0], phrase, word)
+    return Party(None, phrase, word, shared_name=tuple(owners))
+
+
+def _word_at(text: str, pos: int, *, ending: bool) -> tuple[int, int] | None:
+    """The span of the one word starting at ``pos`` (or ending there, ``ending``)."""
+    if ending:
+        found = [m for m in _WORD.finditer(text, 0, pos) if m.end() == pos]
+        hit = found[-1] if found else None
+        if hit is not None and hit.start() > 0 and text[hit.start() - 1].isalnum():
+            return None
+    else:
+        hit = _WORD.match(text, pos)
+        if hit is not None and pos > 0 and text[pos - 1].isalnum():
+            return None
+    if hit is None or (hit.end() < len(text) and text[hit.end()].isalnum()):
+        return None
+    return hit.start(), hit.end()
 
 
 def _description_at(text: str, pos: int, lex: Lexicon, *, bare: bool = False) -> Party | None:
@@ -576,8 +643,8 @@ class Candidate:
 
 
 def _unmodeled_person(party: Party | None, entities: Mapping[str, EntityInfo]) -> bool:
-    if party is None:
-        return False
+    if party is None or party.shared_name:
+        return False  # #1091: a name word people share is one of them, never someone new
     if party.entity_id is None:
         return bool(party.phrase.strip())
     info = entities.get(party.entity_id)

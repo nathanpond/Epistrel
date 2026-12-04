@@ -32,7 +32,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
 | FR-DIRECT | §12 | 220, 222 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 223 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
@@ -56,7 +56,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-REL | §20 | 045, 054, 127, 175 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
-| NFR-PORT | §20 | 150 |
+| NFR-PORT | §20 | 150, 223 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
 
@@ -266,7 +266,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 198 | A composition polish that keeps the draft's words is an identity observation | Current | — |
 | 199 | The structured commit batches its epistemic writes | Current | — |
 | 200 | A certification covers the engine's model-call revision, and a certified model is certified at the presets' current fingerprints | Partly superseded | — |
-| 201 | Structured calls get token headroom, and calls to api.anthropic.com disable thinking | Current | — |
+| 201 | Structured calls get token headroom, and calls to api.anthropic.com disable thinking | Amended | 223 |
 | 202 | E-06's repeatability counts only on a host that honours temperature 0 | Current | — |
 | 203 | E-06 judges structure on the model's render, and a released fallback is reported apart | Current | — |
 | 204 | E-03's faithfulness counts only when its judge agrees with the labelled pairs, and entailment may have a judge of its own | Partly superseded | — |
@@ -288,6 +288,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
+| 223 | A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request | Current | — |
 
 ---
 
@@ -2263,6 +2264,7 @@ Tuning and its exit certification come after every milestone that may change a p
 
 ### ADR-201 — Structured calls get token headroom, and calls to api.anthropic.com disable thinking
 **Status:** Accepted.
+**Amended by:** ADR-223 — the `thinking` extra becomes the default (`reasoning: null`) of a per-model-row `reasoning` param that also maps openrouter.ai and api.deepseek.com; the 400 fallback covers whichever extra was sent.
 **Context:** #735. On `claude-haiku-5-5` a structured render's `max_tokens` (four times the Lite length mapping, #464) ran out before its JSON closed: the model spent most of the cap on reasoning it never shows (about 1.1 visible characters per output token by default, about 2.5 with thinking disabled, in the 2026-11-05 probe). The #818 baseline still had E-06 model errors on 13–22% of cases and `parse_error` on the same seven e12/e13 scenarios on every preset. The owner chose option (c), both remedies, on 2026-11-09, and decided at `/n8-plan M11` round two (2026-11-16) that both bump `MODEL_CALL_REVISION`.
 **Decision:** Applied by #735 (FR-RESP-3, FR-MODEL-7, NFR-QUAL-7).
 - `STRUCTURED_HEADROOM_TOKENS` (1,024) is added once to every structured call's `max_tokens`, on every attempt (retries, corrections, the fallback after a `response_format` 400), and clamped to `MAX_COMPLETION_TOKENS` (4,000). A call that sends no `max_tokens` still sends none. The caller's figure is still the length target: `max_chars` holds a render to its length as before (#464). Prose calls (Lite generation, the composition polish) get no headroom.
@@ -2695,6 +2697,35 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A licensed claim's beat sends no `regeneration` call for it and no generic constraint, so `MODEL_CALL_REVISION` moves to 9 (like #978's pass at 6). The guarded snapshot is re-taken, and `docs/evals/INDEX.md` and `docs/openapi.json` (the setting and the settings description) are regenerated.
 - A consumer that wants the strict reading sets `directive_support: selfonly`. Neither value changes Lite or a story with verification off.
 - Tests: `tests/integration/test_m12_1060_licensed.py` covers, on the stub, a say and a do echo, each with the complement of the same beat after a different input; another character's echo; and the directive under both values, with the complements of no directive, a directive whose words do not bear on the claim, and a claim about something else under `selfonly`. It also checks the setting's default, its two values and a 422 for anything else. `tests/test_licensed.py` covers the text rules and their complements.
+
+### ADR-223 — A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request
+**Status:** Accepted. Amends ADR-201 (which endpoints get a reasoning control, and what the 400 fallback covers).
+**Context:** #1120. ADR-201 turned hidden reasoning off for api.anthropic.com only, and `ModelParams` (`extra="forbid"`) had no field an operator could set, so a reasoning model served through OpenRouter or DeepSeek reasoned on every structured call. The owner's benchmark on Epistrel-shaped calls (real 0.4.4 schemas, n=12 per config) measured DeepSeek V4.1 Flash at p50 4.3 s and 1,912 reasoning tokens per call by default, and p50 1.1 s with no reasoning tokens with `reasoning: {"enabled": false}` on OpenRouter; Qwen3.5 models were 25–80 s by default and 1.7–3.9 s with reasoning off. A structured turn makes 15–17 calls in sequence, so the setting decides whether a cheaper model is usable. The same benchmark had one call hang for 36 minutes: OpenRouter's keep-alive padding kept a per-read socket timeout from firing. The owner moved the issue into M12 under the Interactive latency epic (#1101) on 2026-12-04.
+**Decision:** Applied by #1120 (FR-MODEL-1, FR-MODEL-12, NFR-PORT-1).
+- `ModelParams.reasoning` is `off`, `low`, `medium`, `high` or `null` (default). It is set on a model-config row through `PUT /admin/model-config/{purpose}` like the other params (any other value is a 422 at `body.params.reasoning`; the `embedding` port refuses it), inherits per key like them, and a call's own params win. Profile routes (`RouteParams`) do not carry it.
+- The adapter maps it per endpoint, by exact host (`openai_compatible.reasoning_extras`, `provider_schema.reasoning_endpoint`), into the body through the SDK's `extra_body`:
+
+  | Endpoint | `null` | `off` | `low` / `medium` / `high` |
+  |---|---|---|---|
+  | api.anthropic.com | `thinking: {"type": "disabled"}` (ADR-201) | the same | nothing (the model's own default) |
+  | openrouter.ai | nothing | `reasoning: {"enabled": false}` | `reasoning: {"effort": <level>}` |
+  | api.deepseek.com | nothing | `thinking: {"type": "disabled"}` | nothing (the model's own default) |
+  | any other | nothing | nothing | nothing |
+
+  `null` therefore sends every endpoint the exact body it got before the param existed. A level on api.anthropic.com or api.deepseek.com means "do not turn reasoning off": neither takes a depth over the OpenAI-compatible protocol that Epistrel has verified, so none is sent.
+- An endpoint with no mapping is sent nothing. The configuration logs `model_config_reasoning_unmapped purpose=<label> host=<host>` once for each chat purpose whose effective endpoint is unmapped while its effective `reasoning` is set: on the first read after start-up, and after each `PUT` or `DELETE` of a model-config row (`config.warn_unmapped_reasoning`). The line carries the purpose label and host only (invariant 3).
+- ADR-201's 400 fallback now covers whichever extra was sent: a 400 naming `thinking` or `reasoning` is retried once without it and remembered per endpoint and model until the `config_revision` moves. The log line is unchanged (`model_call_thinking_fallback`).
+- A reply's `usage.completion_tokens_details.reasoning_tokens` is kept as `ModelResult.reasoning_tokens` and recorded on the `model_call` span as `epistrel.reasoning_tokens` (an integer; absent when the provider sends none). It is not added to the turn response's `model_calls`, so the API contract is unchanged.
+- **The timeout is a total deadline.** The `openai` SDK's `timeout=` is httpx's per-phase timeout (connect, read, write, pool), so a server that sends a byte inside every read window never trips it; `tests/test_reasoning_param.py::test_the_sdks_own_timeout_is_per_read` shows such a call still running after five times its timeout. Every story call was already bounded in total by `ModelAccessLayer.send`'s `asyncio.timeout` (and probes and warm-up by theirs), but the adapter itself was not, which left `tools.model_probe` and any direct adapter caller exposed. The adapter now runs each HTTP request under `asyncio.timeout(timeout)` too, and its expiry raises the SDK's `APITimeoutError`, which the Model Access Layer maps to `ModelUnavailable(timeout)` as before.
+**Alternatives considered:**
+- A boolean `thinking_disabled`: it cannot ask OpenRouter for a depth, and the issue's benchmark shows the levels matter there.
+- Sending OpenRouter's unified `reasoning` object to every unknown endpoint: a strict server would answer it with a 400 on every call, and the fallback would add a round trip per model per revision. Sending nothing and warning is cheaper and visible.
+- `thinking: {"type": "enabled", "budget_tokens": N}` for a level on api.anthropic.com: current Claude models refuse `budget_tokens`, and a budget must stay below `max_tokens`, which the length-sized renders would break.
+- Reporting `reasoning_tokens` in `model_calls`: it widens the turn response for a diagnostic the span and the eval trace (`completion_tokens_details`, #737) already carry.
+**Consequences:**
+- An existing row is unchanged (`reasoning` absent is `null`). `MODEL_CALL_REVISION` is not bumped by this ADR: with `null` no request changes, and the param is deployment configuration. The guarded snapshot moves because the body builders' sources (`request_body`, `sdk_args`) changed, and `provider_schema` gained constants; the integrator re-takes it with the round's other changes.
+- `docs/openapi.json` gains `ModelParams.reasoning` and the `Reasoning` enum.
+- Tests: `tests/test_reasoning_param.py` (each endpoint × value; `null` builds today's exact body on every endpoint, with and without a schema, and the same bytes over HTTP; refused values; the call param over the row; the `reasoning` and DeepSeek `thinking` 400 fallbacks and their complements; `reasoning_tokens` on the result and the span, and its absence; the configuration warning and its complements; the per-read finding, the adapter's total deadline and the Model Access Layer's `timeout` against a server that trickles one byte every 50 ms), `tests/integration/test_model_config_api.py` (the admin API takes, lists, inherits and records `reasoning`, refuses unknown values and the `embedding` port, and warns at write time for an unmapped endpoint only).
 
 ---
 

@@ -4742,7 +4742,14 @@ class Engine:
                 },
             )
         self.warmup.changed()
+        await self._config_written()
         return written
+
+    async def _config_written(self) -> None:
+        """#1120: re-read the model configuration now, so a ``reasoning`` param set for an
+        endpoint without a mapping is warned about at write time (``ConfigCache`` warns once
+        per revision), not at the next call."""
+        await self.models.cache.rows(self.db)
 
     async def _probe_embedding_change(
         self, purpose: str, body: model_config.ConfigReplacement
@@ -4887,6 +4894,7 @@ class Engine:
             material={"purpose": purpose},
         )
         self.warmup.changed()
+        await self._config_written()
         return written
 
     async def set_model_api_key(

@@ -155,6 +155,8 @@ async def test_put_records_a_prospective_change(
         ({"params": {"temperature": 3}}, "body.params.temperature"),
         ({"params": {"max_tokens": 0}}, "body.params.max_tokens"),
         ({"params": {"frequency": 1}}, "body.params.frequency"),
+        ({"params": {"reasoning": "max"}}, "body.params.reasoning"),  # #1120
+        ({"params": {"reasoning": False}}, "body.params.reasoning"),
         ({"api_key": "sk-in-the-body"}, "body.api_key"),
     ],
 )
@@ -249,6 +251,65 @@ async def test_api_key_without_config_key(pg_url: str, engine: AsyncEngine) -> N
             assert response.status_code == 503
             assert response.json()["error"]["code"] == "config_key_missing"
             assert (await listing(client))["purposes"]["generation"]["api_key"] is None
+
+
+async def test_reasoning_is_accepted_listed_and_recorded(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """#1120: each level and ``off`` is taken on a model row, listed as the row's own param and
+    recorded as a prospective change; a level on ``default`` is inherited."""
+    before = (await listing(client))["config_revision"]
+    for value in ("off", "low", "medium", "high"):
+        await put(client, "generation", {"params": {"reasoning": value}})
+        generation = (await listing(client))["purposes"]["generation"]
+        assert generation["params"]["reasoning"] == value
+        assert generation["sources"]["params"]["reasoning"] == "own"
+    rows = await changes(engine, before)
+    assert {r["setting"] for r in rows} == {"model_config:generation.params"}
+    assert rows[-1]["new"] == {"reasoning": "high"}
+    await put(client, "generation", {})
+    await put(client, "default", {"params": {"reasoning": "off"}})
+    inherited = (await listing(client))["purposes"]["guardrail_check"]
+    assert inherited["params"]["reasoning"] == "off"
+    assert inherited["sources"]["params"]["reasoning"] == "default"
+    refused = await client.put(
+        "/admin/model-config/embedding",
+        json={"params": {"reasoning": "off"}},
+        headers=OPERATOR_HEADERS,
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["details"]["field"] == "body.params.reasoning"
+
+
+async def test_reasoning_on_an_unmapped_endpoint_warns_at_write_time(
+    client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#1120: a ``reasoning`` param on a purpose whose endpoint has no mapping is warned about
+    when it is written, naming the purpose and host only. Complement: on openrouter.ai (mapped)
+    and with ``reasoning`` cleared, nothing is warned."""
+    await put(client, "default", {"base_url": "https://openrouter.ai/api/v1", "model": "m"})
+    with caplog.at_level("WARNING", logger="epistrel.orchestrator.models.config"):
+        await put(client, "generation", {"params": {"reasoning": "off"}})
+    assert not [r for r in caplog.records if "reasoning_unmapped" in r.getMessage()]
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="epistrel.orchestrator.models.config"):
+        await put(
+            client,
+            "generation",
+            {"base_url": "http://gw.example:1234/v1", "params": {"reasoning": "off"}},
+        )
+    lines = [r.getMessage() for r in caplog.records if "reasoning_unmapped" in r.getMessage()]
+    # ``generation`` and the purposes that inherit its row (``parent_of``).
+    assert lines[0] == (
+        "model_config_reasoning_unmapped purpose=generation host=gw.example; this endpoint "
+        "has no reasoning mapping, so the reasoning param is not sent"
+    )
+    assert all(" host=gw.example; " in line for line in lines)
+    assert not any("purpose=default " in line for line in lines)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="epistrel.orchestrator.models.config"):
+        await put(client, "generation", {"base_url": "http://gw.example:1234/v1"})
+    assert not [r for r in caplog.records if "reasoning_unmapped" in r.getMessage()]
 
 
 async def test_delete_override(client: httpx.AsyncClient, engine: AsyncEngine) -> None:

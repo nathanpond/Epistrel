@@ -38,7 +38,7 @@ Every other endpoint gets the schema exactly as Pydantic generates it, with no `
 from __future__ import annotations
 
 import urllib.parse
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -69,6 +69,31 @@ _SCHEMA_VALUES = frozenset({"items", "not", "contains"})
 def is_anthropic(base_url: str) -> bool:
     """Whether ``base_url`` is api.anthropic.com (the host ``provider_headers`` keys on, #235)."""
     return (urllib.parse.urlsplit(base_url).hostname or "") == ANTHROPIC_HOST
+
+
+OPENROUTER_HOST = "openrouter.ai"
+DEEPSEEK_HOST = "api.deepseek.com"
+
+type ReasoningEndpoint = Literal["anthropic", "openrouter", "deepseek"]
+
+
+def reasoning_endpoint(base_url: str) -> ReasoningEndpoint | None:
+    """The endpoint family whose reasoning control Epistrel knows for ``base_url`` (by exact
+    host: api.anthropic.com, openrouter.ai, api.deepseek.com), or ``None`` (#1120, ADR-223)."""
+    if is_anthropic(base_url):
+        return "anthropic"
+    host = urllib.parse.urlsplit(base_url).hostname or ""
+    if host == OPENROUTER_HOST:
+        return "openrouter"
+    if host == DEEPSEEK_HOST:
+        return "deepseek"
+    return None
+
+
+def reasoning_unmapped(base_url: str | None, reasoning: str | None) -> bool:
+    """Whether ``reasoning`` is set for an endpoint with no mapping for it, so nothing is sent
+    (#1120: the configuration warns, ``config.warn_unmapped_reasoning``)."""
+    return reasoning is not None and base_url is not None and reasoning_endpoint(base_url) is None
 
 
 class _NoWireForm(Exception):
@@ -169,12 +194,16 @@ def json_schema_mode(base_url: str, schema: type[BaseModel]) -> bool:
 
 __all__ = [
     "ANTHROPIC_HOST",
+    "DEEPSEEK_HOST",
     "GRAMMAR_TOO_LARGE",
+    "OPENROUTER_HOST",
     "TOO_MANY_UNIONS",
     "UNION_LIMIT",
     "UNSUPPORTED_BOUNDS",
     "is_anthropic",
     "json_schema_mode",
+    "reasoning_endpoint",
+    "reasoning_unmapped",
     "rejects_grammar_size",
     "strict_wire_schema",
     "union_parameters",

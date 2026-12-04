@@ -517,7 +517,8 @@ class ModelAccessLayer:
                 request_id=result.request_id,
                 finish_reason=result.finish_reason,
                 stage=stage,
-            )
+            ),
+            reasoning_tokens=result.reasoning_tokens,
         )
         version = result.reported_version or await self._listed_version(
             purpose, model or result.model

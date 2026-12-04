@@ -23427,6 +23427,17 @@
             ],
             "title": "Max Tokens"
           },
+          "reasoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reasoning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's hidden reasoning (#1120): `off`, `low`, `medium` or `high`; `null` keeps the endpoint's default (api.anthropic.com: off). Sent to api.anthropic.com and api.deepseek.com (`off` only) and openrouter.ai (`off` and the levels); any other endpoint is sent nothing for it, and the configuration logs a warning."
+          },
           "seed": {
             "anyOf": [
               {
@@ -36641,6 +36652,15 @@
         ],
         "title": "ReadSetBody",
         "type": "object"
+      },
+      "Reasoning": {
+        "enum": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "type": "string"
       },
       "RebuildQueuedResponse": {
         "description": "The ``rebuild_projections`` job a large story's rebuild was handed to (202), with the\nstory's revision when it was queued.",

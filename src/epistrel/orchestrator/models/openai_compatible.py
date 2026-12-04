@@ -5,9 +5,13 @@ Each call resolves its purpose's effective configuration, then sends one Chat Co
 request (``stream=False``) to that purpose's ``base_url`` — a hosted provider, an enterprise
 gateway, or LM Studio at ``http://host.docker.internal:1234/v1``. The SDK's own retries are off
 (``max_retries=0``): the turn budget owns every attempt. The timeout comes from the effective
-params (default 60 s). One ``AsyncOpenAI`` client exists per distinct ``(base_url, api_key)``
-at the current ``config_revision``; when the revision moves, the next call builds new clients and
-each old one is closed as soon as its in-flight calls finish (FR-MODEL-4).
+params (default 60 s) and is a total deadline for each HTTP request (#1120): the SDK's own
+``timeout`` is httpx's per-phase timeout, which a server trickling bytes (OpenRouter's keep-alive
+padding) never trips, so each request also runs under ``asyncio.timeout`` and its expiry raises
+the SDK's ``APITimeoutError``. One ``AsyncOpenAI`` client exists per distinct
+``(base_url, api_key)`` at the current ``config_revision``; when the revision moves, the next
+call builds new clients and each old one is closed as soon as its in-flight calls finish
+(FR-MODEL-4).
 
 ``max_tokens`` is sent as ``max_completion_tokens``; an endpoint that answers that with a 400
 is retried once with the legacy ``max_tokens`` and remembered (a 400 about ``response_format``
@@ -22,7 +26,12 @@ unchanged. Every chat call to ``api.anthropic.com`` (probe, capability and judge
 also sends ``thinking: {"type": "disabled"}`` (#735, ADR-201): the model's hidden reasoning
 counted against ``max_tokens`` and ended short structured renders before their JSON closed. A
 400 naming ``thinking`` is retried once without it and remembered per endpoint and model until
-the ``config_revision`` moves; the trace keeps both requests (#737). SDK
+the ``config_revision`` moves; the trace keeps both requests (#737). #1120 (ADR-223) generalises
+that extra into the purpose's ``reasoning`` param (``reasoning_extras``): ``null`` keeps every
+endpoint's request exactly as before, and ``off`` or a level is mapped for api.anthropic.com,
+openrouter.ai and api.deepseek.com; any other endpoint is sent nothing for it. A 400 naming the
+extra that was sent (``thinking`` or ``reasoning``) takes the same fallback. A reply's
+``usage.completion_tokens_details.reasoning_tokens`` is kept as ``reasoning_tokens``. SDK
 exceptions escape as themselves; the Model Access Layer maps them
 (``errors.map_provider_error``), and a 200 that is not a chat completion raises
 ``ProviderGarbage``.
@@ -33,13 +42,15 @@ text (invariant 3).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import httpx2
 import openai
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel
@@ -54,12 +65,17 @@ from epistrel.orchestrator.models.adapter import (
     ModelResult,
     ModelUnavailable,
     ProbeResult,
+    Reasoning,
 )
 from epistrel.orchestrator.models.config import EffectiveConfig, KeyBox, key_fingerprint
 from epistrel.orchestrator.models.errors import ProviderGarbage
 from epistrel.orchestrator.models.metrics import purpose_label
 from epistrel.orchestrator.models.provider_schema import (
+    DEEPSEEK_HOST,
+    OPENROUTER_HOST,
     is_anthropic,
+    reasoning_endpoint,
+    reasoning_unmapped,
     rejects_grammar_size,
     strict_wire_schema,
 )
@@ -79,6 +95,7 @@ def request_body(
     sampling: bool = True,
     strict: bool = False,
     thinking: bool = False,
+    extras: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The Chat Completions arguments (everything but the timeout); without ``sampling``, no
     ``temperature`` or ``top_p``. With a ``response_schema``, ``response_format`` is
@@ -88,7 +105,8 @@ def request_body(
     as without ``strict``; ``structured_call`` never asks for one (``json_schema_mode``). A
     message with image parts is sent as a content array of ``text`` and ``image_url`` parts
     (#258). With ``thinking`` (an api.anthropic.com endpoint, #735) the body carries
-    ``THINKING_DISABLED`` as ``thinking``; ``_send`` passes it through the SDK's ``extra_body``."""
+    ``THINKING_DISABLED`` as ``thinking``; ``_send`` passes it through the SDK's ``extra_body``.
+    ``extras`` (#1120, ``reasoning_extras``) are added at the same place, after ``stream``."""
     body: dict[str, Any] = {
         "model": model,
         # A multimodal message's parts go as OpenAI's content array (#258).
@@ -97,6 +115,8 @@ def request_body(
     }
     if thinking:
         body["thinking"] = dict(THINKING_DISABLED)
+    for key, value in (extras or {}).items():
+        body[key] = json.loads(json.dumps(value))  # a copy the caller cannot mutate
     if sampling and params.temperature is not None:
         body["temperature"] = params.temperature
     if sampling and params.top_p is not None:
@@ -137,6 +157,53 @@ def sends_thinking(base_url: str) -> bool:
     """Whether a chat call to ``base_url`` carries ``THINKING_DISABLED`` (api.anthropic.com
     only, #735)."""
     return is_anthropic(base_url)
+
+
+EXTRA_BODY_KEYS = ("thinking", "reasoning")
+"""Body keys the SDK does not name; ``sdk_args`` sends them through ``extra_body``."""
+
+
+def reasoning_extras(base_url: str, reasoning: Reasoning | None) -> dict[str, Any]:
+    """The body keys a chat call to ``base_url`` carries for ``reasoning`` (#1120, ADR-223).
+
+    ``None`` keeps each endpoint's request as it was before the param existed: api.anthropic.com
+    ``thinking: {"type": "disabled"}`` (#735), every other endpoint nothing. ``off`` sends
+    api.anthropic.com's and api.deepseek.com's ``thinking: {"type": "disabled"}`` and
+    openrouter.ai's ``reasoning: {"enabled": false}``. A level sends openrouter.ai's
+    ``reasoning: {"effort": <level>}``; api.anthropic.com and api.deepseek.com take no depth
+    over this protocol, so a level sends nothing there and the model reasons at its own default.
+    An endpoint with no mapping is sent nothing (``reasoning_unmapped`` warns about it)."""
+    endpoint = reasoning_endpoint(base_url)
+    if endpoint == "anthropic":
+        return {"thinking": dict(THINKING_DISABLED)} if reasoning in (None, "off") else {}
+    if reasoning is None or endpoint is None:
+        return {}
+    if endpoint == "openrouter":
+        if reasoning == "off":
+            return {"reasoning": {"enabled": False}}
+        return {"reasoning": {"effort": reasoning}}
+    return {"thinking": dict(THINKING_DISABLED)} if reasoning == "off" else {}
+
+
+def rejects_extra(exc: openai.BadRequestError, keys: Sequence[str]) -> bool:
+    """Whether a 400 names one of ``keys`` (the reasoning extras sent; case-insensitive, in its
+    message or JSON body)."""
+    try:
+        body = json.dumps(exc.body) if exc.body is not None else ""
+    except TypeError, ValueError:
+        body = ""
+    text = f"{exc.message} {body}".casefold()
+    return any(key.casefold() in text for key in keys)
+
+
+def reasoning_tokens(usage: object) -> int | None:
+    """``usage.completion_tokens_details.reasoning_tokens`` when the provider reports a count
+    (#1120), else ``None``."""
+    details = getattr(usage, "completion_tokens_details", None)
+    count = getattr(details, "reasoning_tokens", None)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return None
+    return count
 
 
 def rejects_thinking(exc: openai.BadRequestError) -> bool:
@@ -314,7 +381,11 @@ class OpenAICompatibleAdapter:
         timeout = effective.timeout or DEFAULT_TIMEOUT_S
         legacy = base_url in self._legacy_max_tokens
         sampling = (base_url, model) not in self._default_sampling
-        thinking = sends_thinking(base_url) and (base_url, model) not in self._no_thinking
+        extras = (
+            reasoning_extras(base_url, effective.reasoning)
+            if (base_url, model) not in self._no_thinking
+            else {}
+        )
         started = time.perf_counter()
         while True:
             body = request_body(
@@ -325,12 +396,16 @@ class OpenAICompatibleAdapter:
                 legacy_max_tokens=legacy,
                 sampling=sampling,
                 strict=is_anthropic(base_url),
-                thinking=thinking,
+                extras=extras,
             )
             traced = call_trace.exchange(body)
             sent_at = time.perf_counter()
             try:
-                completion = await client.chat.completions.create(**sdk_args(body), timeout=timeout)
+                completion = await _within(
+                    client.chat.completions.create(**sdk_args(body), timeout=timeout),
+                    timeout,
+                    base_url,
+                )
                 if traced is not None:
                     traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
                     traced.response = traced_response(completion)
@@ -343,9 +418,9 @@ class OpenAICompatibleAdapter:
                     raise
                 if rejects_grammar_size(exc.message):
                     raise  # #1009: the schema, not a body setting; structured_call falls back
-                if thinking and rejects_thinking(exc):
+                if extras and rejects_extra(exc, tuple(extras)):
                     self._no_thinking.add((base_url, model))
-                    thinking = False
+                    extras = {}
                     log.info(
                         "model_call_thinking_fallback purpose=%s model=%s",
                         purpose_label(purpose),
@@ -382,6 +457,7 @@ class OpenAICompatibleAdapter:
             cost=reported_cost(usage),
             request_id=completion.id or None,
             reported_version=getattr(completion, "system_fingerprint", None) or None,
+            reasoning_tokens=reasoning_tokens(usage),
         )
         log.info(
             "model call purpose=%s model=%s latency_ms=%d key=%s",
@@ -434,17 +510,42 @@ class OpenAICompatibleAdapter:
 
 def sdk_args(body: dict[str, Any]) -> dict[str, Any]:
     """``body`` as ``chat.completions.create`` keyword arguments: a key the SDK does not name
-    (``thinking``) goes through ``extra_body``, so the wire body is ``body`` itself."""
-    args = {k: v for k, v in body.items() if k != "thinking"}
-    if "thinking" in body:
-        args["extra_body"] = {"thinking": body["thinking"]}
+    (``EXTRA_BODY_KEYS``: ``thinking``, ``reasoning``) goes through ``extra_body``, so the wire
+    body is ``body`` itself."""
+    args = {k: v for k, v in body.items() if k not in EXTRA_BODY_KEYS}
+    extra = {k: body[k] for k in EXTRA_BODY_KEYS if k in body}
+    if extra:
+        args["extra_body"] = extra
     return args
 
 
+async def _within[T](call: Awaitable[T], seconds: float, base_url: str) -> T:
+    """``call`` under a total deadline of ``seconds`` (#1120): the SDK's ``timeout`` is
+    httpx's per-read one, which a server that keeps trickling bytes never trips. Expiry raises
+    the SDK's ``APITimeoutError``, as its own timeout does."""
+    deadline = asyncio.timeout(seconds)
+    try:
+        async with deadline:
+            return await call
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        request = httpx2.Request("POST", f"{base_url.rstrip('/')}/chat/completions")
+        raise openai.APITimeoutError(request=request) from None
+
+
 __all__ = [
+    "DEEPSEEK_HOST",
+    "EXTRA_BODY_KEYS",
+    "OPENROUTER_HOST",
     "THINKING_DISABLED",
     "OpenAICompatibleAdapter",
     "provider_headers",
+    "reasoning_endpoint",
+    "reasoning_extras",
+    "reasoning_tokens",
+    "reasoning_unmapped",
+    "rejects_extra",
     "rejects_sampling",
     "rejects_thinking",
     "reported_cost",

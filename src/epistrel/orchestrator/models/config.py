@@ -97,6 +97,8 @@ from epistrel.orchestrator.images.params import (
 )
 from epistrel.orchestrator.models import registry
 from epistrel.orchestrator.models.adapter import ModelParams, ModelUnavailable
+from epistrel.orchestrator.models.metrics import purpose_label
+from epistrel.orchestrator.models.provider_schema import reasoning_unmapped
 from epistrel.orchestrator.models.registry import (
     DEFAULT_MODEL_KEY,
     DELIVERED,
@@ -525,6 +527,39 @@ async def read_settings_views(
     return structured_settings(document), latency_estimates(document)
 
 
+def unmapped_reasoning(rows: Mapping[str, ConfigRow]) -> list[tuple[str, str]]:
+    """#1120 (ADR-223): each chat purpose whose effective ``params.reasoning`` is set while its
+    effective endpoint has no reasoning mapping (so nothing is sent for it), as ``(purpose
+    label, host)``, sorted. Ports and a deployment without a ``default`` row are skipped."""
+    names = {DEFAULT_MODEL_KEY, *DELIVERED, *rows} - set(PORTS)
+    found: set[tuple[str, str]] = set()
+    for purpose in names:
+        try:
+            default = _default_row(rows, purpose)
+            own = rows.get(purpose) if purpose != DEFAULT_MODEL_KEY else None
+            effective = resolve(purpose, own, default, 0, _parent_row(rows, purpose))
+        except ModelUnavailable:
+            continue
+        if reasoning_unmapped(effective.base_url, effective.params.reasoning):
+            label = purpose if purpose == DEFAULT_MODEL_KEY else purpose_label(purpose)
+            found.add((label, endpoint_of(effective.base_url) or "unknown"))
+    return sorted(found)
+
+
+def warn_unmapped_reasoning(rows: Mapping[str, ConfigRow]) -> list[tuple[str, str]]:
+    """Log one warning per purpose ``unmapped_reasoning`` names: its label and host only, never
+    a prompt or a key (invariant 3). Returns what it warned about."""
+    found = unmapped_reasoning(rows)
+    for purpose, host in found:
+        log.warning(
+            "model_config_reasoning_unmapped purpose=%s host=%s; "
+            "this endpoint has no reasoning mapping, so the reasoning param is not sent",
+            purpose,
+            host,
+        )
+    return found
+
+
 class ConfigCache:
     """The rows (and the structured-output settings) as of one ``config_revision``. Every
     lookup reads the revision first, on its own short connection, and re-reads the rows only
@@ -552,6 +587,8 @@ class ConfigCache:
                 structured, estimates = await read_settings_views(conn)
             self._revision, self._rows, self._structured = revision, rows, structured
             self._estimates = estimates
+            # #1120: the first read after start-up and the first after every write.
+            warn_unmapped_reasoning(rows)
         return revision
 
     async def rows(self, db: AsyncEngine) -> tuple[int, dict[str, ConfigRow]]:

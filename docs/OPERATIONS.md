@@ -324,3 +324,14 @@ So an `api` or `all` process warms that grammar itself (ADR-212). Once it is up,
 - **Cost.** One call per start, or restart, of each `api`/`all` process, per listed schema and per configured api.anthropic.com endpoint and model: a one-line prompt and at most 64 output tokens. At the default configuration that is none today (ADR-213). The call does not count toward the model-call metrics or any response's `model_calls`. With tracing on, it is a `model_call` span with purpose `warmup`. Its own timeout is 210 s.
 - **After a configuration change.** Every `/admin/model-config` write runs the warm-up again. Only an endpoint and model this process has not warmed yet costs a call. A params-only change sends nothing.
 - **Turning it off.** Set `EPISTREL_MODEL_WARMUP=0` (or `false` or `off`). It is on by default, and the stub adapter never warms.
+
+## Traces
+
+Tracing is off unless `EPISTREL_OTLP_ENDPOINT` is set (FR-OBS-1). With it set, Epistrel exports over OTLP/HTTP: a server span per request, a span per `Engine` call, job and queued turn, a `commit` span per commit transaction, and a `model_call` span per model-call attempt (`epistrel.purpose`, `epistrel.model`, `epistrel.attempt`, `epistrel.outcome`).
+
+A structured turn adds two kinds of span (#1102). Their names and attributes are stable:
+
+- `turn.stage.<stage>`: one span each time a stage of `turn_report.eval_hooks.latency_ms_by_stage` is timed. `<stage>` is `plan`, `render`, `normalize`, `detection`, `verify`, `entailment`, `repair`, `composition` or `commit`, and the span's one attribute is `epistrel.stage`, with the same value. A stage can run several times in a turn, so it can have several spans. Stages nest where the work does: a follow-up render's checks sit under its `render` span, a repair's re-checks under `repair`, and each entailment call under `verify`.
+- `turn.primary`: one span per primary's iteration of the turn, with `epistrel.primary_index` (0 for the first) and `epistrel.character_id`. The primary's `render` stage, its checks and, for every primary but the last, its repair nest under it. The last primary's repair runs with the follow-up, after the primaries, under the turn's `repair` stage.
+
+A `model_call` span nests under the stage and primary span in effect when the call is made, so a three-primary turn shows three `turn.primary` spans, each with its stage and model-call children. Every attribute is an id, an enum or a number. A span processor in front of the exporter drops content attributes, span events and status descriptions, and cuts any unvetted string to 64 characters, so no story text reaches a span (invariant 3). With tracing off, stage and primary spans come from the no-op tracer and cost nothing.

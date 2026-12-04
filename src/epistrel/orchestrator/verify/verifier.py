@@ -214,7 +214,7 @@ from epistrel.core.verify.rules import (
 from epistrel.core.visibility import Visibility
 from epistrel.core.world_clock import schedule_statements as schedules
 from epistrel.core.world_clock.anchor import Anchor
-from epistrel.observability import stages
+from epistrel.observability import stages, tracing
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.access import ModelAccessLayer, routing
 from epistrel.orchestrator.models.adapter import ModelParams
@@ -2534,7 +2534,11 @@ class Verifier:
         params = BUILT_IN_PARAMS.merged(route.params if route is not None else None)
         asking = time.perf_counter()
         try:
-            with routing(self.routes or {}):
+            # #1102: the entailment stage's span; its model call nests under it.
+            with (
+                routing(self.routes or {}),
+                tracing.span(tracing.TURN_STAGE + "entailment", {"epistrel.stage": "entailment"}),
+            ):
                 answer = await self.models.structured_call(
                     ENTAILMENT.name,
                     EntailmentVerdict,

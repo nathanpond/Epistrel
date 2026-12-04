@@ -18,6 +18,11 @@
   (the entailment calls), ``repair`` (#151's ladder, its re-checks included), ``composition``
   (#152) and ``commit`` (the commit's steps until the report is written). A model call's
   latency counts in its stage's.
+
+#1102: a stage is also a trace span, ``turn.stage.<stage>`` (``observability.tracing``): it
+opens where the stage's timer starts (``StageClock.begin``, or ``timing``) and ends when its
+time is booked (``add``). The ``entailment`` stage's spans open around each entailment call
+(``orchestrator.verify.verifier``), inside ``verify``'s. With tracing off nothing is opened.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
+
+from epistrel.observability import tracing
 
 STAGES: tuple[str, ...] = (
     "plan",
@@ -42,21 +49,44 @@ VERDICT_SECTIONS: tuple[str, ...] = ("verify", "verify_follow_up")
 
 
 class StageClock:
-    """Wall time by stage (see the module docstring)."""
+    """Wall time by stage, and each timed stage's span (see the module docstring)."""
 
     def __init__(self) -> None:
         self.seconds: dict[str, float] = dict.fromkeys(STAGES, 0.0)
+        self.open: list[tuple[str, tracing.OpenSpan]] = []
 
     def reset(self) -> None:
+        """A new attempt: zero time, and any span an aborted attempt left open ends (status
+        ``ERROR``) without touching the current context, which its exception already
+        unwound."""
+        while self.open:
+            self.open.pop()[1].close(error=True, restore=False)
         self.seconds = dict.fromkeys(STAGES, 0.0)
+
+    def begin(self, stage: str) -> None:
+        """#1102: ``stage``'s timer starts: its ``turn.stage.<stage>`` span opens and is current
+        until ``add`` books the stage's time."""
+        if stage not in self.seconds:
+            raise ValueError(f"unknown stage {stage!r}")
+        self.open.append((stage, tracing.turn_stage(stage)))
+
+    def end(self, stage: str) -> None:
+        """Close ``stage``'s innermost open span, and any opened inside it (no time booked)."""
+        for index in range(len(self.open) - 1, -1, -1):
+            if self.open[index][0] == stage:
+                while len(self.open) > index:
+                    self.open.pop()[1].close()
+                return
 
     def add(self, stage: str, seconds: float) -> None:
         if stage not in self.seconds:
             raise ValueError(f"unknown stage {stage!r}")
         self.seconds[stage] += max(0.0, seconds)
+        self.end(stage)
 
     @contextmanager
     def timing(self, stage: str) -> Iterator[None]:
+        self.begin(stage)
         started = time.perf_counter()
         try:
             yield

@@ -16783,3 +16783,28 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** the four entries are marked reconciled for this repo's plans. Their Console items are not planned here; they belong in nathanpond/Epistrel-Console: the subject-image `prompt` field and `prompt_source` display (ADR-214), the `directive_support` story setting (ADR-222), and later the progressive-turn stream view (#1115).
   **Why:** the owner approved the change set as proposed (2026-11-29).
   **Issue:** #1101, #1115
+
+## /n8-exec M12 round 19 — 2026-12-04
+
+- **Decision:** M12's 24 open issues are executed in four rounds, each with its own milestone PR, as rounds 1–18 were: round 19 is the bugs, Phase 0 and #1120; round 20 is #943 plus Phases 1–3 with their paid evals; round 21 is Phase 4 (progressive turns); round 22 is Phase 5.
+  **Why:** a single branch would carry all 24 issues and a core architecture change through one CI gate. Merging each round keeps failures traceable to their stories, and later phases build on earlier ones (#1106 needs #1103's codes; #1117 needs #1116, #1112 and #1106).
+  **Issue:** #1101, #1015
+- **Decision:** a round's stories are built by subagents in isolated git worktrees, each on its own branch from main. I merge them into `milestone/m12-round19`, do the one `MODEL_CALL_REVISION` bump and snapshot/INDEX regeneration myself, then run the targeted set, with CI's sharded full suite as the gate.
+  **Why:** each worktree's tests start their own throwaway Postgres container, so concurrent runs don't share state. A serial local full run takes ~6 h (round 4's measure); `exec.full_suite: sequential` is honoured through CI's full suite on the merged branch.
+  **Issue:** round 19
+- **Decision:** #976 re-indexes incrementally, not in deferred maintenance work.
+  **Why:** a deferred re-index leaves a window where erasure misses the new subject's references (NFR-PRIV). Recorded on the issue.
+  **Issue:** #976
+- **Decision:** the owner's 2026-12-04 answers apply throughout:
+  - a $50 cap on paid evals
+  - one release at the end
+  - NFR-PERF-9 measured on Haiku 5.5
+  - 504 `turn_deadline_exceeded`
+  - a shared repair budget for #1043
+  - all of #1064 fixed
+  - #1091 and #1092 at sev:high
+  - #1120 under #1101
+  - all three #943 shapes
+
+  **Why:** the owner's answers before `/n8-exec M12`, recorded on each issue.
+  **Issue:** #1101, #1104, #1043, #1064, #1091, #1092, #1120, #943

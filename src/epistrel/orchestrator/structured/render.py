@@ -64,6 +64,14 @@ wrong and is retried within the deployment's ``structured_retry_budget``:
   them), counted as ``narrator_kinds_dropped`` (the turn's ``narrator_kind_dropped``
   degradation). An answer with no other beat is still refused. A character's render keeps the
   plain refusal;
+- #1092 (FR-MULTI-9): a character render's beat attributed to someone else (``actor_character_id``
+  naming another cast member, the player or no one known, as when an author direction asks for
+  another character's answer) is refused with one dedicated correction
+  (``FOREIGN_ACTOR_CORRECTION``, ``FOREIGN_ACTOR``), sent once per call: a later attempt that
+  still carries one has it dropped (``drop_foreign_beats``; its reaction and ``illustrate`` hint
+  go with it), counted as ``foreign_beats_dropped`` (the turn's ``foreign_beat_dropped``
+  degradation). An answer with no other beat is still refused. A beat naming the rendering
+  character by name (``resolve_cast``) is its own;
 - ``propositions`` are #140's text sketches (subject, relation, object, time, negated, and the
   predicate's qualifiers it names, #151);
 - ``introduces`` names each new character a beat introduces (``{name, age?, age_range?,
@@ -87,7 +95,12 @@ of the response length, plus ``structured``'s ``STRUCTURED_HEADROOM_TOKENS`` on 
 (#735: a model's hidden reasoning spends the same cap, so the figure is a ceiling, not the
 reply's length); a ``length`` finish is invalid structure. When the retries are spent the
 turn fails: 503 ``model_unavailable`` with ``details.reason = invalid_structure`` and
-``details.structural_errors`` (what was wrong, never the answer's text), and nothing is recorded.
+``details.structural_errors`` (what was wrong, never the answer's text; a ``length`` finish is
+``finish_reason: length``), and nothing is recorded but why (#1092: ``failure_record``, the
+render, reason, attempts and ``structural_codes``, content-free, on the failed operation's
+``turn_report.failure`` and one WARNING line). #1092: in a turn with several primaries, a
+primary's render that never validates releases that primary's safe fallback instead
+(``orchestrator.structured.pipeline``).
 
 **The length** (#464, FR-RESP-3): ``max_tokens`` covers the JSON, not the reply, so the
 character render's prompt names the requested length as a target in words (``length_line``)
@@ -370,6 +383,22 @@ call)."""
 NARRATOR_KIND_DROPPED = "narrator_kind_dropped"
 """#1059 degradation: a narrator's render still returned a beat of a kind it may not return
 after its correction, and that beat was dropped (``drop_narrator_kinds``)."""
+FOREIGN_ACTOR = "foreign_actor"
+"""#1092: the error type of a character render's beat attributed to someone else
+(``correct_once``)."""
+FOREIGN_ACTOR_CORRECTION = (
+    "A character's render returns only that character's own beats: another character's line,"
+    " action or thought is that character's own render (leave actor_character_id out)."
+)
+"""#1092 (FR-MULTI-9): the correction a character render's beat of another actor is sent (once
+per call)."""
+FOREIGN_BEAT_DROPPED = "foreign_beat_dropped"
+"""#1092 degradation: a character's render still attributed a beat to someone else after its
+correction, and that beat was dropped (``drop_foreign_beats``)."""
+RENDER_INVALID_STRUCTURE = "render_invalid_structure"
+"""#1092 degradation: a primary's render of a turn with several primaries never validated, so
+that primary released its safe fallback line instead of failing the whole turn (FR-MULTI-11,
+FR-GUARD-6, FR-MODEL-6)."""
 
 
 def changes_clock(kind: Any, state: Any, counterparty: Any, delta: Any) -> bool:
@@ -424,20 +453,52 @@ def drop_narrator_kinds(
     if not isinstance(beats, list) or not corrected(info.context, NARRATOR_KIND):
         return data, 0
     keep = [n for n, b in enumerate(beats) if not isinstance(b, dict) or b.get("kind") in allowed]
+    return _kept(data, beats, keep)
+
+
+def foreign_actor(beat: Any, actor_id: str | None) -> bool:
+    """#1092: whether a character render's raw beat names an actor other than the rendering
+    character (another cast member, the player or anyone else)."""
+    if not isinstance(beat, dict):
+        return False
+    named = beat.get("actor_character_id")
+    return named is not None and named != actor_id
+
+
+def drop_foreign_beats(
+    data: dict[str, Any], actor_id: str | None, info: ValidationInfo
+) -> tuple[dict[str, Any], int]:
+    """#1092: a character render's raw answer without its beats attributed to someone else,
+    once their correction was sent in this call (``corrected``), and how many went; unchanged
+    before that, or when no beat would be left (the validators refuse them with
+    ``FOREIGN_ACTOR_CORRECTION``). The ``illustrate`` hints and the reactions' ``reacts_to``
+    follow their beats' new indices (a dropped beat's hint or reaction goes with it)."""
+    beats = data.get("beats")
+    if not isinstance(beats, list) or not corrected(info.context, FOREIGN_ACTOR):
+        return data, 0
+    keep = [n for n, b in enumerate(beats) if not foreign_actor(b, actor_id)]
+    return _kept(data, beats, keep)
+
+
+def _kept(data: dict[str, Any], beats: list[Any], keep: list[int]) -> tuple[dict[str, Any], int]:
+    """A raw answer with only the beats at ``keep`` (#1059, #1092), its ``illustrate`` hints
+    and its reactions' ``reacts_to`` moved to the kept beats' new indices; unchanged when every
+    beat or none would be kept."""
     if not keep or len(keep) == len(beats):
         return data, 0
     out = {**data, "beats": [beats[n] for n in keep]}
-    hints = data.get("illustrate")
-    if isinstance(hints, list):
-        moved = {old: new for new, old in enumerate(keep)}
-        out["illustrate"] = [
-            {**h, "beat_index": moved[h["beat_index"]]}
-            if isinstance(h, dict) and isinstance(h.get("beat_index"), int)
-            else h
-            for h in hints
-            if not (isinstance(h, dict) and isinstance(h.get("beat_index"), int))
-            or h["beat_index"] in moved
-        ]
+    moved = {old: new for new, old in enumerate(keep)}
+    for key, field_ in (("illustrate", "beat_index"), ("reactions", "reacts_to")):
+        items = data.get(key)
+        if isinstance(items, list):
+            out[key] = [
+                {**h, field_: moved[h[field_]]}
+                if isinstance(h, dict) and isinstance(h.get(field_), int)
+                else h
+                for h in items
+                if not (isinstance(h, dict) and isinstance(h.get(field_), int))
+                or h[field_] in moved
+            ]
     return out, len(beats) - len(keep)
 
 
@@ -1122,6 +1183,7 @@ class RenderedBeats(_Strict):
     _latent_holder_repairs: int = PrivateAttr(default=0)
     _clock_drops: int = PrivateAttr(default=0)
     _kind_drops: int = PrivateAttr(default=0)
+    _foreign_drops: int = PrivateAttr(default=0)
 
     actor_id: ClassVar[str | None] = None
     """The rendering character (``None``: the narrator's render)."""
@@ -1160,8 +1222,10 @@ class RenderedBeats(_Strict):
     ) -> Self:
         """#750: cast names to ids, and a latent's named holder repaired (module docstring).
         #996: a world-clock change dropped once its correction was sent. #1059: a narrator's beat
-        of a kind it may not return dropped once its correction was sent."""
-        repairs = drops = kinds = 0
+        of a kind it may not return dropped once its correction was sent. #1092: a character
+        render's beat naming its actor by name gets the id; one attributed to someone else is
+        dropped once its correction was sent."""
+        repairs = drops = kinds = foreign = 0
         if cls.actor_id is None and isinstance(data, dict):
             data, kinds = drop_narrator_kinds(data, cls.allowed, info)
         if isinstance(data, dict) and isinstance(data.get("beats"), list):
@@ -1169,6 +1233,15 @@ class RenderedBeats(_Strict):
             beats: list[Any] = []
             for beat in data["beats"]:
                 fixed, repaired = _resolve_beat(beat, keys)
+                if (
+                    cls.actor_id is not None
+                    and isinstance(fixed, dict)
+                    and isinstance(fixed.get("actor_character_id"), str)
+                ):
+                    fixed = {
+                        **fixed,
+                        "actor_character_id": resolve_cast(fixed["actor_character_id"], keys),
+                    }
                 if isinstance(fixed, dict) and "effects" in fixed:
                     effects, dropped = drop_clock_effects(fixed["effects"], info)
                     if dropped:
@@ -1177,16 +1250,25 @@ class RenderedBeats(_Strict):
                 beats.append(fixed)
                 repairs += repaired
             data = {**data, "beats": beats}
+            if cls.actor_id is not None:
+                data, foreign = drop_foreign_beats(data, cls.actor_id, info)
         found = handler(data)
         found._latent_holder_repairs = repairs
         found._clock_drops = drops
         found._kind_drops = kinds
+        found._foreign_drops = foreign
         return found
 
     @property
     def clock_effects_dropped(self) -> int:
         """#996: the world-clock changes dropped after their correction."""
         return self._clock_drops
+
+    @property
+    def foreign_beats_dropped(self) -> int:
+        """#1092: the character render's beats attributed to someone else, dropped after their
+        correction."""
+        return self._foreign_drops
 
     @property
     def narrator_kinds_dropped(self) -> int:
@@ -1229,6 +1311,13 @@ class RenderedBeats(_Strict):
                 or beat.actor_character_id != cls.actor_id
                 or beat.actor_character_id == cls.player_id
             ):
+                if not narrator:
+                    # #1092: corrected once, then dropped (``drop_foreign_beats``).
+                    raise correct_once(
+                        FOREIGN_ACTOR,
+                        f"{where}.actor_character_id: not the rendering character."
+                        f" {FOREIGN_ACTOR_CORRECTION}",
+                    )
                 raise ValueError(f"{where}.actor_character_id: not the rendering character")
             if beat.intent is not None and beat.kind != "say":
                 raise ValueError(f"{where}.intent: only a say declares an intent")
@@ -1677,18 +1766,66 @@ def _unavailable(reason: str, found: Uncertain, failures: Sequence[str]) -> Mode
     return error
 
 
+STRUCTURAL_CODE_MAX = 120
+"""#1092: the longest structural error code kept (``structural_codes``)."""
+_PATH = re.compile(r"^[A-Za-z0-9_.\[\]-]+$")
+_NOISE = ("the object: ", "Value error, ")
+
+
+def structural_codes(failures: Sequence[str]) -> list[str]:
+    """#1092 (invariant 3): a failed render's structural errors as content-free codes, each
+    ``<JSON path>: <rule>`` (or the rule alone), once each in order: the rule is the error's
+    first sentence, cut before any quote or parenthesis (a remedy naming the cast, an input
+    value), so no generated text and no story content survives. ``turn_report`` and the warning
+    log line carry these, never the errors themselves."""
+    found: list[str] = []
+    for failure in failures:
+        for part in failure.split("; "):
+            text = part.strip()
+            for noise in _NOISE:
+                text = text.removeprefix(noise)
+            path, sep, rule = text.partition(": ")
+            if not sep or not _PATH.match(path):
+                path, rule = "", text
+            rule = re.split(r"\s[\"']|\(|\. ", rule, maxsplit=1)[0].strip().rstrip(".,:;")
+            code = f"{path}: {rule}" if path and rule else path or rule
+            code = code[:STRUCTURAL_CODE_MAX]
+            if code and code not in found:
+                found.append(code)
+    return found
+
+
+def failure_record(error: ModelUnavailable, render: str | None) -> dict[str, Any]:
+    """#1092: what a render that never validated records (``turn_report.structure_failures``,
+    a failed turn's ``turn_report.failure``): the render (a character id, ``narrator``), the
+    reason, the attempts and the content-free ``structural_codes``."""
+    details = error.details
+    return {
+        "render": render,
+        "reason": error.reason,
+        "attempts": details.get("attempts"),
+        "structural_errors": structural_codes(
+            [str(e) for e in details.get("structural_errors") or ()]
+        ),
+    }
+
+
 __all__ = [
     "AGE_REPAIR",
     "AGE_UNREPAIRED",
     "CLOCK_CORRECTION",
     "CLOCK_EFFECT",
     "CLOCK_EFFECT_DROPPED",
+    "FOREIGN_ACTOR",
+    "FOREIGN_ACTOR_CORRECTION",
+    "FOREIGN_BEAT_DROPPED",
     "INVALID_STRUCTURE",
     "LATENT_HOLDER_REPAIRED",
     "NARRATOR",
     "NARRATOR_KIND",
     "NARRATOR_KIND_CORRECTION",
     "NARRATOR_KIND_DROPPED",
+    "RENDER_INVALID_STRUCTURE",
     "RENDER_TOKEN_FACTOR",
     "STRUCTURED",
     "AgeMatch",
@@ -1709,8 +1846,11 @@ __all__ = [
     "clock_offence",
     "clock_refusal",
     "drop_clock_effects",
+    "drop_foreign_beats",
     "drop_narrator_kinds",
     "effect_errors",
+    "failure_record",
+    "foreign_actor",
     "hold_length",
     "length_chars",
     "length_line",
@@ -1721,4 +1861,5 @@ __all__ = [
     "render_schema",
     "repair_ages",
     "resolve_cast",
+    "structural_codes",
 ]

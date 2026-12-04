@@ -89,7 +89,14 @@ retrieval's, detection's, verification's, salience's and the ledger's).
 
 A render that stays malformed after #53's retries fails the turn: 503 ``model_unavailable``,
 ``details.reason = invalid_structure`` (``age_unrepaired`` for the age repair) with
-``details.structural_errors``; the operation ends ``failed`` and nothing is recorded.
+``details.structural_errors``; the operation ends ``failed`` and nothing is recorded but why
+(#1092, ``_record_structure_failure``: ``turn_report.failure`` = ``render.failure_record``, the
+render, reason, attempts and content-free structural codes, and one WARNING line with the same).
+#1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): in a turn with several primaries, a primary's render
+that never validates (``invalid_structure``) releases that primary's safe fallback line instead
+(``safe_fallback`` with cause ``invalid_structure``, and ``render_invalid_structure``), and the
+other primaries' renders stand; ``turn_report.structure_failures`` lists each such render. A
+single primary's keeps the 503 (#157, E-07).
 
 **Repair** (#151, ``repair_turn``, after the follow-up render and before the commit): when the
 profile's ``repair`` module is on, every rendered beat with a claim that ``needs_repair``
@@ -404,8 +411,10 @@ from epistrel.orchestrator.models.registry import PlayerInput as PromptPlayer
 from epistrel.orchestrator.policies.check import refuse_withheld
 from epistrel.orchestrator.policies.implication import Implicator, draft_context, threshold_of
 from epistrel.orchestrator.policies.output_gate import (
+    STRUCTURE_CAUSE,
     Draft,
     FallbackLines,
+    FallbackSource,
     Gated,
     gate_output,
     output_policies,
@@ -446,8 +455,11 @@ from epistrel.orchestrator.structured.eval_hooks import StageClock, eval_hooks
 from epistrel.orchestrator.structured.render import (
     AGE_UNREPAIRED,
     CLOCK_EFFECT_DROPPED,
+    FOREIGN_BEAT_DROPPED,
+    INVALID_STRUCTURE,
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
+    RENDER_INVALID_STRUCTURE,
     STRUCTURED,
     BeatDecl,
     IntroductionDecl,
@@ -456,6 +468,7 @@ from epistrel.orchestrator.structured.render import (
     StepDecl,
     advances_of,
     declared_of,
+    failure_record,
     hold_length,
     length_chars,
     length_line,
@@ -1269,6 +1282,9 @@ class Rendered:
     """#996: the renders' world-clock changes dropped after their correction."""
     narrator_kinds_dropped: int = 0
     """#1059: the narrator's beats of a kind it may not return, dropped after their
+    correction."""
+    foreign_beats_dropped: int = 0
+    """#1092: the character renders' beats attributed to someone else, dropped after their
     correction."""
     narrator: bool = False
     model: str | None = None
@@ -4657,6 +4673,7 @@ def _merged_rendered(renders: Sequence[Rendered]) -> Rendered:
         latent_holder_repairs=sum(r.latent_holder_repairs for r in renders),
         clock_effects_dropped=sum(r.clock_effects_dropped for r in renders),
         narrator_kinds_dropped=sum(r.narrator_kinds_dropped for r in renders),
+        foreign_beats_dropped=sum(r.foreign_beats_dropped for r in renders),
         narrator=any(r.narrator for r in renders),
         model=renders[-1].model or first.model,
         prompt_hash=renders[-1].prompt_hash or first.prompt_hash,
@@ -4733,6 +4750,11 @@ async def play(
     """Whether the narrator renders (#156: its render and extraction reserved), once decided."""
     planned: list[tuple[str, str]] = []
     """The plan's own degradation (``narrator_skipped``, ``beat_replaced_safe_fallback``)."""
+    structure_failures: list[dict[str, Any]] = []
+    """#1092: the attempt's renders that never validated and degraded to their safe fallback
+    (``render.failure_record``; ``turn_report.structure_failures``)."""
+    rendering: list[str] = []
+    """#1092: the render being made (a character id, ``narrator``), for a failure's record."""
     staging: list[TurnStage] = []
     """#174: the turn's staged beats (a ``sequential`` turn's earlier primaries)."""
     multis: list[multi.MultiReport] = []
@@ -5499,6 +5521,7 @@ async def play(
         policies = output_policies(context, cast_.render_ids)
         rounds.append(1)
         planned.clear()
+        structure_failures.clear()
         if not narrating:
             narrating.append(
                 bool(read.triggers) and (plan is None or planner.reserve_narrator(budget, plan))
@@ -5773,6 +5796,7 @@ async def play(
                     narrator_inputs = prompts.narrator_inputs(
                         sections, read.actor, say=say, do=do, budget=budget_tokens
                     )
+                    rendering[:] = [NARRATOR_VARIANT]
                     with budget.charging(NARRATOR_RENDER):
                         narr, n = await render_beats(
                             models,
@@ -5834,6 +5858,7 @@ async def play(
                 )
                 # #994: the lines this prompt showed, for the commit's cite resolution.
                 knowing = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
+                rendering[:] = [read_k.character.id]
                 char_render, n = await render_beats(
                     models,
                     inputs,
@@ -5880,6 +5905,7 @@ async def play(
                     latent_holder_repairs=sum(r.latent_holder_repairs for r, _ in renders),
                     clock_effects_dropped=sum(r.clock_effects_dropped for r, _ in renders),
                     narrator_kinds_dropped=sum(r.narrator_kinds_dropped for r, _ in renders),
+                    foreign_beats_dropped=sum(r.foreign_beats_dropped for r, _ in renders),
                     narrator=narrate and first,
                     model=calls.calls[-1].model if calls.calls else None,
                     prompt_hash=prompt_hash(messages),
@@ -5905,24 +5931,60 @@ async def play(
 
             gating = time.perf_counter()
             clock.begin("render")
-            outcome = await gate_output(
-                models,
-                context,
-                policies,
-                produce,
-                budget=budget,
-                retry_budget=lite.polish_budget(settings),
-                fallback=fallback_k,
-                implicate=Implicator(
-                    db,
-                    story_id,
-                    turn_operation_id=op.operation_id,
-                    threshold=threshold_of(settings),
-                    policies=policies,
-                ),
-                withheld=partial(refuse_withheld, db),
-                context_of=draft_guard,
-            )
+            try:
+                outcome = await gate_output(
+                    models,
+                    context,
+                    policies,
+                    produce,
+                    budget=budget,
+                    retry_budget=lite.polish_budget(settings),
+                    fallback=fallback_k,
+                    implicate=Implicator(
+                        db,
+                        story_id,
+                        turn_operation_id=op.operation_id,
+                        threshold=threshold_of(settings),
+                        policies=policies,
+                    ),
+                    withheld=partial(refuse_withheld, db),
+                    context_of=draft_guard,
+                )
+            except ModelUnavailable as exc:
+                if exc.reason != INVALID_STRUCTURE or len(order) < 2:
+                    raise
+                # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
+                # whose render never validated releases its safe fallback line (never its
+                # answer) instead of failing the turn and every other primary's render.
+                record = failure_record(exc, rendering[0] if rendering else None)
+                structure_failures.append(record)
+                planned.append((RENDER_INVALID_STRUCTURE, "structure"))
+                log.warning(
+                    "structured turn %s: render %s never validated after %s attempts (%s); "
+                    "released its safe fallback; structural errors: %s",
+                    op.operation_id,
+                    record["render"],
+                    record["attempts"],
+                    record["reason"],
+                    record["structural_errors"],
+                )
+                released_k = _replaced_render(read_k, fallback_k, policies, start=start)
+                line = released_k.beats[0].text
+                source: FallbackSource = next(
+                    (s for s, t in fallback_k.candidates() if t == line), "last_resort"
+                )
+                timing.policy_check_s += time.perf_counter() - gating
+                clock.add("render", time.perf_counter() - gating)
+                return (
+                    released_k,
+                    Gated(
+                        draft=Draft(text=line),
+                        fallback_used=True,
+                        fallback_source=source,
+                        fallback_cause=STRUCTURE_CAUSE,
+                    ),
+                    False,
+                )
             timing.policy_check_s += time.perf_counter() - gating
             clock.add("render", time.perf_counter() - gating)
             rendered = by_draft.get(id(outcome.draft))
@@ -7329,6 +7391,10 @@ async def play(
             # #168: the render's declared causal steps (#174: every primary's).
             "steps": _steps_report(checked),
         }
+        if structure_failures:
+            # #1092: the renders that never validated and released their safe fallback
+            # (codes and JSON paths only, never the answer's text: invariant 3).
+            report["structure_failures"] = list(structure_failures)
         if timings[0] is not None:
             # #194: the turn's pacing and in-turn timing.
             report["clock"] = clocking.report(timings[0])
@@ -8039,13 +8105,20 @@ async def play(
         registry_turn_cache(),
         turn_memo.scope(),
     ):
-        await run_with_revalidation(
-            op,
-            begin=begin,
-            generate=generate,
-            read_set=read_set,
-            config_recheck=output_recheck(db, models, budget),
-        )
+        try:
+            await run_with_revalidation(
+                op,
+                begin=begin,
+                generate=generate,
+                read_set=read_set,
+                config_recheck=output_recheck(db, models, budget),
+            )
+        except ModelUnavailable as exc:
+            if exc.reason in (INVALID_STRUCTURE, AGE_UNREPAIRED):
+                await _record_structure_failure(
+                    db, op.operation_id, failure_record(exc, rendering[0] if rendering else None)
+                )
+            raise
         if op.is_staged_turn and op.status is OperationStatus.COMMITTED:
             # #212: the intent committed; the turn waits on the game, then completes.
             try:
@@ -8071,6 +8144,33 @@ async def play(
         stored: RespondResult = call.committed_value
         return stored
     return await result(db, op)
+
+
+async def _record_structure_failure(
+    db: AsyncEngine, operation_id: str, record: Mapping[str, Any]
+) -> None:
+    """#1092: a turn that failed because a render never validated keeps why, readable after the
+    fact: its operation's ``turn_report.failure`` (``render.failure_record``: the render, the
+    reason, the attempts and content-free structural codes) and one WARNING line with the same
+    (invariant 3: no generated text). Recording never masks the turn's own error."""
+    log.warning(
+        "structured turn %s failed: render %s never validated after %s attempts (%s); "
+        "structural errors: %s",
+        operation_id,
+        record.get("render"),
+        record.get("attempts"),
+        record.get("reason"),
+        record.get("structural_errors"),
+    )
+    try:
+        async with db.begin() as conn:
+            await conn.execute(
+                update(operations)
+                .where(operations.c.operation_id == operation_id)
+                .values(turn_report={"failure": dict(record)})
+            )
+    except Exception as exc:  # the turn's own error is the one raised
+        log.warning("could not record the failed turn's structure: %s", type(exc).__name__)
 
 
 async def _retiring(db: AsyncEngine, story_id: str, turn: int) -> tuple[str, ...]:
@@ -8205,6 +8305,8 @@ def _degradation(
             extra.append((CLOCK_EFFECT_DROPPED, "state"))  # #996
         if rendered.narrator_kinds_dropped:
             extra.append((NARRATOR_KIND_DROPPED, "narrator"))  # #1059
+        if rendered.foreign_beats_dropped:
+            extra.append((FOREIGN_BEAT_DROPPED, "render"))  # #1092
     if checked is not None:
         extra += checked.degradation
     for step, cause in extra:

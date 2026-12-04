@@ -32,7 +32,9 @@ them, ``core.epistemic.stage.TurnStage``) → its gated render → detection and
 against its own beliefs and canon (#166) → its own repair (#151) → staged. A later primary sees
 only staged beats, never a rejected or regenerated-away version, and never another character's
 ``think`` or ``latent``. Everything commits as one turn (one ``message_rendered`` naming every
-primary in order); a later render that fails fails the whole turn with nothing recorded.
+primary in order); a later render that fails fails the whole turn with nothing recorded,
+except one that never validates, which releases that primary's safe fallback (#1092,
+``render_invalid_structure``).
 
 **Copied lines** (#1013, FR-MULTI-8,11; ``orchestrator.structured.copies``): with several
 primaries, each ``say`` and ``do`` beat is checked, after its verification and before its own

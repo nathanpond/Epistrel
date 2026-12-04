@@ -441,6 +441,9 @@ async def structured_messages[T: BaseModel](
             except ModelUnavailable as exc:
                 raise exc.with_attempts(attempts) from None
             if result.refused or result.finish_reason == "length":
+                if failures is not None:
+                    # #1092: say which, so a report tells a cut-off answer from a bad one.
+                    failures.append("refused" if result.refused else "finish_reason: length")
                 return Uncertain("parse_error", attempts)
             outcome = parse(result.text, schema, seen)
             if isinstance(outcome, _Failure) and failures is not None:

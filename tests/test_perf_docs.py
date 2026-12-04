@@ -295,6 +295,37 @@ def test_history_keeps_every_run(tmp_path: Path) -> None:
     assert perf_docs.NOT_MEASURED in page
 
 
+def test_the_stub_latency_baseline_survives_a_render(tmp_path: Path) -> None:
+    """#1105: the hand-recorded stub-latency baseline block is carried over unchanged by every
+    render, before the history.
+
+    Complement asserted: a page without the block gains none."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    results = _results(tmp_path)
+    perf_docs.render(results, docs)
+    assert perf_docs.BASELINE_START not in (docs / "perf.md").read_text()
+    block = "\n".join(
+        [
+            perf_docs.BASELINE_START,
+            "## Stub-latency baseline (#1105)",
+            "",
+            "| Primaries | Wall p50 (ms) |",
+            "|---|---|",
+            "| 3 | 20000 |",
+            perf_docs.BASELINE_END,
+        ]
+    )
+    page = (docs / "perf.md").read_text().replace("## History", block + "\n\n## History")
+    (docs / "perf.md").write_text(page)
+    perf_docs.render(results, docs)
+    perf_docs.render(results, docs)
+    page = (docs / "perf.md").read_text()
+    assert page.count(block) == 1
+    assert page.index(block) < page.index("## History")
+    assert len(perf_docs.history_rows(page)) == 3
+
+
 def test_the_structured_workload_is_summarised(tmp_path: Path) -> None:
     """#153: P-04's structured run (its sidecar as ``p_04_structured.json``) is summarised in
     docs/perf.md: the verdict with its host class, the aggregate criteria with the retrieval

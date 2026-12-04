@@ -1848,7 +1848,7 @@ async def test_i_29__m9_call_refusals(
     pinned, inputs that do not fit 422 (``too_large``, ``too_deep``, an unknown rating, a
     template that does not render: ``template_render_error``), all before any model call; an
     answer that never matches the schema is 502 ``model_output_invalid``; a passed deadline is
-    503 ``model_unavailable`` with ``reason: deadline``.
+    504 ``turn_deadline_exceeded`` with ``reason: deadline`` (#1104, ADR-223).
 
     Complement asserted: inputs exactly at the size limit pass the size check."""
     client, lib = served
@@ -1901,7 +1901,9 @@ async def test_i_29__m9_call_refusals(
     lib.models.stub.fault(name, "hang")
     late = await call(client, name, {**CALL, "deadline_ms": 300})
     status, code, details = reason_of(late)
-    assert (status, code, details["reason"]) == (503, "model_unavailable", "deadline")
+    assert (status, code, details["reason"]) == (504, "turn_deadline_exceeded", "deadline")
+    assert details["deadline_s"] == 0.3
+    assert details["elapsed_ms"] >= 300
 
     archived = await client.post(f"/admin/purposes/{name}/archive", headers=OPERATOR)
     assert archived.status_code == 200, archived.text

@@ -448,6 +448,8 @@ ERROR_STATUS: dict[str, int] = {
     "original_in_flight_timeout": 503,
     "provider_unavailable": 503,
     "turn_interrupted": 503,
+    # #1104 (ADR-223): a turn or call that ran out of its deadline, apart from a provider outage.
+    "turn_deadline_exceeded": 504,
 }
 """Every error code a route documents, with its status. ``config_conflict`` stands for the 409
 a configuration write the current state refuses (its ``code`` is ``validation_error``, with
@@ -468,10 +470,12 @@ STATUS_TEXT = {
     423: "The story is busy",
     502: "The model's answer was unusable; nothing was written",
     503: "Unavailable; nothing was written",
+    504: "The deadline passed before an answer; nothing was written",
 }
 
 _TURN = (
     "model_unavailable",
+    "turn_deadline_exceeded",
     "provider_unavailable",
     "budget_exhausted",
     "turn_interrupted",
@@ -494,7 +498,12 @@ _UPLOADED = (
     "erased_subject_referenced",
 )
 """What storing an upload can answer, directly or from a resumable session (#105, #107)."""
-_GATED = ("guardrail_violation", "budget_below_safety_minimum", "model_unavailable")
+_GATED = (
+    "guardrail_violation",
+    "budget_below_safety_minimum",
+    "model_unavailable",
+    "turn_deadline_exceeded",
+)
 _SCENARIO_SAVE = (
     "draft_too_large",
     "cast_limit_exceeded",
@@ -906,6 +915,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "rewrite_reach_failed",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "rewrite_apply_failed",
         "external_value_not_overridable",
     ),
@@ -921,6 +931,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "budget_below_safety_minimum",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "rewrite_apply_failed",
         "rewrite_question_superseded",
     ),
@@ -946,6 +957,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "invalid_amendment_part",
         "rewrite_apply_failed",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "erased_subject_referenced",
         # #885: a held directed regeneration replayed at the apply (#712) is refused on an
         # archived story and passes the input gate again.
@@ -967,6 +979,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "author_fact_limit",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "state_constraint_violation",
         "state_unpermitted",
         "state_derived",

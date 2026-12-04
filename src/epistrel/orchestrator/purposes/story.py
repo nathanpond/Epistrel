@@ -112,7 +112,6 @@ from epistrel.core.tables.memories import TEXT_MAX
 from epistrel.core.turns import CastEntry
 from epistrel.core.world_clock.slots import open_inter_turn
 from epistrel.orchestrator.models.access import ModelAccessLayer
-from epistrel.orchestrator.models.errors import ModelUnavailable
 from epistrel.orchestrator.models.metrics import recording
 from epistrel.orchestrator.policies.store import guard_context
 from epistrel.orchestrator.purposes import call as purpose_call
@@ -209,8 +208,9 @@ class StoryPurposeCall(BaseModel):
         ge=1,
         le=MAX_DEADLINE_MS,
         description="The call's deadline, from its start, the input gate and the viewpoint "
-        "included (default 60 000, at most 300 000). Once it passes, the call is 503 "
-        "`model_unavailable` with `details.reason: deadline`.",
+        "included (default 60 000, at most 300 000). Once it passes, the call is 504 "
+        "`turn_deadline_exceeded` with `details.elapsed_ms`, `model_calls`, `deadline_s` and "
+        "`stage`.",
     )
     store_as_memory: StoreAsMemory | None = Field(
         default=None,
@@ -628,7 +628,7 @@ async def call_story_purpose(
             prepared, request.inputs, viewpoint=viewpoint, story=context_story
         )
         if prepared.expired():
-            raise ModelUnavailable(name, "deadline", attempts=0)
+            raise prepared.exceeded(0, "viewpoint")
         produced = await purpose_call.produce(
             db, models, prepared, messages, principal=principal, story_id=story_id
         )

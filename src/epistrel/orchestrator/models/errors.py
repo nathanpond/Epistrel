@@ -10,6 +10,12 @@ every one through ``map_provider_error``, so a caller only ever sees a ``ModelEr
   made). A 429's ``Retry-After`` is passed through as a response header, never on other
   statuses. The provider's own message is never copied: it can echo the prompt, so the error
   names only the exception class's reason (invariant 3).
+- ``TurnDeadlineExceeded`` (504 ``turn_deadline_exceeded``, #1104, ADR-223): the turn's (or the
+  call's) deadline passed before a usable answer. It is a ``ModelUnavailable`` with
+  ``reason=deadline``, so every caller that degrades on a deadline still sees one; only its code
+  and status differ, so a consumer can tell "too slow" from "the provider is down".
+  ``details``: ``purpose``, ``reason``, ``elapsed_ms``, ``model_calls``, ``deadline_s`` and
+  ``stage`` (the budget's stage when the deadline hit, ``null`` when none was charging).
 - ``EmptyCompletion`` (503 ``model_unavailable``, ``reason=empty``): an unstructured call
   answered nothing but whitespace. A caller may regenerate once (#57) before letting it out.
 - ``ResponseFormatRejected``: the endpoint answered ``response_format`` with a 400; the
@@ -26,12 +32,15 @@ from __future__ import annotations
 import json
 import logging
 from json import JSONDecodeError
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import openai
 
 from epistrel.core.errors import EpistrelError
 from epistrel.orchestrator.models.provider_schema import rejects_grammar_size
+
+if TYPE_CHECKING:
+    from epistrel.orchestrator.budget import TurnBudget
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +101,62 @@ class ModelUnavailable(ModelError):
 
     def response_headers(self) -> dict[str, str]:
         return {"Retry-After": self.retry_after} if self.retry_after else {}
+
+
+class TurnDeadlineExceeded(ModelUnavailable):
+    """The turn's or the call's deadline passed (#1104, ADR-223): 504 ``turn_deadline_exceeded``.
+    ``details``: ``purpose``, ``reason`` (``deadline``), ``elapsed_ms``, ``deadline_s``,
+    ``stage`` (the budget's stage when the deadline hit, else the purpose), ``model_calls`` (the
+    operation's recorded calls, as a failed turn reports them, #69) and, when the caller counts
+    them, ``attempts``."""
+
+    code = "turn_deadline_exceeded"
+    http_status = 504
+
+    def __init__(
+        self,
+        purpose: str,
+        *,
+        elapsed_ms: int | None = None,
+        deadline_s: float | None = None,
+        stage: str | None = None,
+        attempts: int | None = None,
+    ) -> None:
+        super().__init__(
+            purpose,
+            "deadline",
+            f"the deadline passed before {purpose!r} answered",
+            attempts=attempts,
+        )
+        self.details.update(
+            {"elapsed_ms": elapsed_ms, "deadline_s": deadline_s, "stage": stage or purpose}
+        )
+        self.observed()
+
+    def observed(self) -> TurnDeadlineExceeded:
+        """``details.model_calls``: the calls the current operation has recorded so far
+        (``metrics.recording``; empty outside one). Called again once the failed attempt
+        itself is recorded."""
+        # Imported here: ``metrics`` imports this module.
+        from epistrel.orchestrator.models.metrics import CALL_LOG
+
+        log = CALL_LOG.get()
+        calls = [] if log is None else [c.model_dump(mode="json") for c in log.calls]
+        self.details["model_calls"] = calls
+        return self
+
+    @classmethod
+    def of(
+        cls, purpose: str, budget: TurnBudget, *, attempts: int | None = None
+    ) -> TurnDeadlineExceeded:
+        """The error for ``budget``'s deadline passing during ``purpose``'s call."""
+        return cls(
+            purpose,
+            elapsed_ms=budget.elapsed_ms(),
+            deadline_s=budget.deadline_s,
+            stage=budget.kind_of(purpose),
+            attempts=attempts,
+        )
 
 
 class ResponseFormatRejected(ModelUnavailable):
@@ -217,6 +282,7 @@ __all__ = [
     "ProviderGarbage",
     "ResponseFormatRejected",
     "SchemaTooLarge",
+    "TurnDeadlineExceeded",
     "UnavailableReason",
     "map_provider_error",
 ]

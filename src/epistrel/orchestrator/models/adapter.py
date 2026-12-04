@@ -57,6 +57,11 @@ class Message(BaseModel):
         return {"role": self.role, "content": parts}
 
 
+type Reasoning = Literal["off", "low", "medium", "high"]
+"""A model's hidden-reasoning setting (#1120)."""
+REASONING_LEVELS: tuple[Reasoning, ...] = ("off", "low", "medium", "high")
+
+
 class ModelParams(BaseModel):
     """Generation parameters; ``None`` inherits (call → purpose row → ``default`` row)."""
 
@@ -70,6 +75,18 @@ class ModelParams(BaseModel):
     seed: StrictInt | None = Field(default=None, ge=0, le=MAX_SEED)
     """The provider's sampling seed (OpenAI ``seed``), for reproducible runs; the eval harness
     sets one per run seed (#134). Providers treat it as best effort."""
+    reasoning: Reasoning | None = Field(
+        default=None,
+        description="The model's hidden reasoning (#1120): `off`, `low`, `medium` or `high`; "
+        "`null` keeps the endpoint's default (api.anthropic.com: off). Sent to "
+        "api.anthropic.com and api.deepseek.com (`off` only) and openrouter.ai (`off` and the "
+        "levels); any other endpoint is sent nothing for it, and the configuration logs a "
+        "warning.",
+    )
+    """#1120 (ADR-224): the model's hidden reasoning. ``off`` turns it off, a level asks for
+    that depth, and ``None`` keeps each endpoint's own default (api.anthropic.com: off, #735).
+    The adapter maps it per endpoint (``openai_compatible.reasoning_extras``); an endpoint with
+    no mapping is sent nothing for it."""
 
     def merged(self, override: ModelParams | None) -> ModelParams:
         """These params with every key ``override`` sets replacing ours."""
@@ -103,6 +120,9 @@ class ModelResult(BaseModel):
     it as unparseable)."""
     reported_version: str | None = None
     """#234: the version the provider reported for the model (``system_fingerprint``)."""
+    reasoning_tokens: int | None = None
+    """#1120: the hidden-reasoning share of ``tokens_out``, when the provider reports it
+    (``usage.completion_tokens_details.reasoning_tokens``)."""
 
 
 class UnknownPurpose(InvalidRequest):
@@ -169,6 +189,7 @@ __all__ = [
     "MAX_SEED",
     "PROBE_MESSAGES",
     "PROBE_TIMEOUT_S",
+    "REASONING_LEVELS",
     "REQUEST_FIELDS",
     "Message",
     "ModelAdapter",
@@ -177,6 +198,7 @@ __all__ = [
     "ModelResult",
     "ModelUnavailable",
     "ProbeResult",
+    "Reasoning",
     "UndeclaredInput",
     "UnknownPurpose",
     "eval_case_of",

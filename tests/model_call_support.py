@@ -141,6 +141,8 @@ SOURCES = (
     "epistrel.orchestrator.models.openai_compatible.provider_headers",
     "epistrel.orchestrator.models.openai_compatible.sends_thinking",
     "epistrel.orchestrator.models.openai_compatible.sdk_args",
+    "epistrel.orchestrator.models.openai_compatible.reasoning_extras",  # #1120
+    "epistrel.orchestrator.models.provider_schema.reasoning_endpoint",
     "epistrel.orchestrator.models.structured.with_headroom",
     "epistrel.orchestrator.compose.compose.polish_params",
     "epistrel.orchestrator.lite.prompt.model_params",

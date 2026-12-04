@@ -67,7 +67,7 @@ from epistrel.core.canon.facts import OBJECTIVE, Fact, FactOperation, Visibility
 from epistrel.core.enums import Authority, CharacterWeight, Provenance, RecordProvenance
 from epistrel.core.epistemic.perception import Qualifiers
 from epistrel.core.erasure import guard
-from epistrel.core.erasure.index import index_records, reindex_story
+from epistrel.core.erasure.index import index_records, reindex_story_subjects
 from epistrel.core.erasure.records import character_record
 from epistrel.core.errors import InvalidRequest
 from epistrel.core.events import Operation
@@ -677,8 +677,8 @@ async def write_introductions(
             for r in rows
         ],
     )
-    # The new names may already be in the story's records (FR-ADMIN-6; #123).
-    await reindex_story(conn, story_id)
+    # The new names may already be in the story's records (FR-ADMIN-6; #123; #976).
+    await reindex_story_subjects(conn, story_id, [i.character_id for i in fresh])
     written = await write_character_facts(
         conn, operation, [(i.character_id, i.age, i.beat) for i in fresh]
     )

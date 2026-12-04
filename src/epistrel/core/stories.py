@@ -87,7 +87,7 @@ from epistrel.core.enums import (
 )
 from epistrel.core.epistemic import modeling
 from epistrel.core.erasure import ledger as erasure_ledger
-from epistrel.core.erasure.index import drop_many, reindex_story
+from epistrel.core.erasure.index import drop_many, reindex_story_subjects
 from epistrel.core.erasure.records import character_record, idempotency_id, index_rows, story_record
 from epistrel.core.errors import (
     AlreadyBenched,
@@ -1235,14 +1235,15 @@ async def add_story_character(
             )
         )
         # The character's entity (FR-PROP-6; #139), then the new name may already be in the
-        # story's records: they are scanned again (FR-ADMIN-6; #123), the new rows with them.
+        # story's records: the records it (or a name whose parts it changes) touches are
+        # scanned again (FR-ADMIN-6; #123; #976: not the whole story), the new rows with them.
         await add_entities(
             conn,
             story_id,
             [character_spec(character_id, request.name)],
             operation_id=op.operation_id,
         )
-        await reindex_story(conn, story_id)
+        await reindex_story_subjects(conn, story_id, [character_id])
 
     async with op:
         op.append(
@@ -1517,7 +1518,7 @@ async def model_entity(
             )
         made.append(found)
         await write_character_facts(conn, op, [(found.character_id, request.true_age, 0)])
-        await reindex_story(conn, story_id)
+        await reindex_story_subjects(conn, story_id, [found.character_id])
 
     async with op:
         op.add_commit_step(model)

@@ -76,7 +76,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from epistrel.core import turn_memo
 from epistrel.core.enums import Authority, CharacterWeight, Provenance
 from epistrel.core.erasure import guard
-from epistrel.core.erasure.index import index_records, reindex_story
+from epistrel.core.erasure.index import index_records, reindex_story_subjects
 from epistrel.core.erasure.records import character_record, entity_record, event_record
 from epistrel.core.errors import InvalidRequest
 from epistrel.core.events.registry import EventPayload, lookup, validate
@@ -1017,7 +1017,7 @@ async def model_all(
         if found is not None:
             made.append(found)
     if made and operation.story_id is not None:
-        await reindex_story(conn, operation.story_id)
+        await reindex_story_subjects(conn, operation.story_id, [m.character_id for m in made])
         # #171: a minted character that uncertainly matched an existing one may be it: an
         # identity proposal per pair, never a merge (M7's amendments merge).
         from epistrel.core.propositions.registry import file_identity_proposal

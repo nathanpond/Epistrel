@@ -2960,7 +2960,8 @@ async def repair_turn(
     candidate's State effects are dry-run again with the turn's other beats (``book``,
     ``stage``). #1014 (FR-REPAIR-5): each render has its own ``repair.max_attempts``: the
     narrator's beats are one render, the follow-up's another when ``follow_up_render`` (a turn
-    with several primaries), the rest the calling primary's (with the reactions it narrates);
+    with several primaries; with one, the follow-up's narration shares the narrator's, #1043),
+    the rest the calling primary's (with the reactions it narrates);
     then the drop rule runs over the whole of ``checked`` (``drop_fallbacks``), counting
     ``before``'s beats (a staged turn's intent, for its outcome step). #1013 (FR-MULTI-8,11):
     with ``copies`` (a turn with several primaries) each beat, in beat order and just before
@@ -6245,7 +6246,9 @@ async def play(
             ),
             book=book,
             stage=turn_stage,
-            # #1014: with several primaries the follow-up is its own render.
+            # #1014: with several primaries the follow-up is its own render; with one it shares
+            # the narrator's (#1043, ADR-223). The narrator's own beats were repaired with the
+            # first primary's, so with several the flag only names the follow-up's key.
             follow_up_render=sequential,
             # #1013: the last primary's beats, then the follow-up's, checked for copied lines.
             copies=copy_scope if sequential else None,

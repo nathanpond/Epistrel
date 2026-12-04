@@ -28,7 +28,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
-| FR-REPAIR | §10 | 207, 210, 217 |
+| FR-REPAIR | §10 | 207, 210, 217, 223 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
 | FR-DIRECT | §12 | 220, 222 |
 | FR-REWRITE | §12.1 | 144 |
@@ -275,7 +275,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 207 | A real-use fixes milestone follows performance tuning: real-use fixes are M12 and the audit M13 | Partly superseded | 210 |
 | 208 | An owner waiver lets one named version release without current certification records | Current | — |
 | 209 | E-03's judge is trusted only on at least 200 labelled pairs | Current | — |
-| 210 | The repair budget is per render, and a failed beat beside its speaker's real line is dropped | Amended | 216 |
+| 210 | The repair budget is per render, and a failed beat beside its speaker's real line is dropped | Partly superseded | 216, 223 |
 | 211 | A player's message writes memories without a response, and they follow the message, not its response | Current | — |
 | 212 | Slow strict grammars are warmed at start-up, in the background | Amended | 213 |
 | 213 | A strict schema over 16 union-typed parameters goes as parse-validate-retry | Current | — |
@@ -288,6 +288,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
+| 223 | In a turn with one character render, the follow-up shares the narrator's repair budget | Current | — |
 
 ---
 
@@ -2429,10 +2430,10 @@ Tuning and its exit certification come after every milestone that may change a p
 
 ### ADR-210 — The repair budget is per render, and a failed beat beside its speaker's real line is dropped
 **Status:** Accepted. Amends ADR-010 (the safe fallback as the last rung) and ADR-207 (M12 carries no requirements).
-**Amended by:** ADR-216 — a beat that copies another speaker's line in a turn with several primaries is a violation of its own (`copied_line`): one regeneration, else it is dropped (`repair_dropped`, cause `copied_line`), and the drop rule's post-pass counts it neither way.
+**Amended by:** ADR-216 — a beat that copies another speaker's line in a turn with several primaries is a violation of its own (`copied_line`): one regeneration, else it is dropped (`repair_dropped`, cause `copied_line`), and the drop rule's post-pass counts it neither way; ADR-223 — in a turn with one character render the follow-up shares the narrator's attempts, not the character render's.
 **Context:** #1014, from real use (a consumer's simulated two-character conversation under Full, 2026-11-23). Three of six reply beats were *"Ethan Brooks changes the subject."*, one speaker had the line as both a `do` and a `say` next to a real `say`, and the consumer could not tell why any beat was flagged. #151's ladder counted `repair.max_attempts` per ladder, and a ladder spanned more than one render: the narrator's render shared the first primary's, and the last primary's shared the follow-up's. Full's `max_attempts: 1` then meant one regeneration for two renders, and every other flagged beat went to the fallback line, which FR-REPAIR-3 and the ladder released whatever else its speaker said.
 **Decision:** The owner's decisions at the triage of #1014 (2026-11-23), applied by #1014 (FR-REPAIR-5, new; FR-REPAIR-3 notes it).
-- **Budget per render.** `repair.max_attempts` counts each render's regenerations: the narrator's, each primary's (with the reactions it narrates), each escalated reactor's and, with several primaries, the follow-up's. A turn with one character render (`combined`) keeps one budget for the characters and the follow-up, and the narrator's is its own. A time-stop repair, an outcome-step repair and `regenerate` keep a ladder of their own, as before. The setting's range, default and preset values are unchanged; Full's 1 now means one per render. The turn's call budget (`try_optional`, or a due-event stop's reserved slot) and deadline still decide whether a regeneration starts.
+- **Budget per render.** `repair.max_attempts` counts each render's regenerations: the narrator's, each primary's (with the reactions it narrates), each escalated reactor's and, with several primaries, the follow-up's. A turn with one character render (`combined`) keeps one budget for the characters and the follow-up, and the narrator's is its own. *[superseded by ADR-223: the follow-up shares the narrator's attempts; the character render's are its own]* A time-stop repair, an outcome-step repair and `regenerate` keep a ladder of their own, as before. The setting's range, default and preset values are unchanged; Full's 1 now means one per render. The turn's call budget (`try_optional`, or a due-event stop's reserved slot) and deadline still decide whether a regeneration starts.
 - **The drop rule.** Once a render's beats have been through the ladder, and again over the whole turn before its commit, a `say`, `do` or narration beat that became the fallback line is dropped (`repair_dropped`, `speaker_has_line`) when its speaker (the narrator, for narration) has a committed `say`, `do` or narration beat that is not a fallback line or a State finding's deterministic outcome (#187). When every beat of the speaker failed, its first fallback line is kept and the others dropped (`duplicate_fallback`). An already staged beat leaves the turn stage too. A staged turn's outcome step counts the intent's beats. If a later step removes the beat that justified a drop, the speaker may end with no line: silence is preferred over a fallback line, and nothing re-runs.
 - **The cause per beat.** Each ladder entry in `degradation_details` (`repair_deterministic`, `repair_unextracted`, `safe_fallback`, `repair_dropped`) is per beat and carries `beat`, `character_id` (`null` for the narrator), `rung` (`narrowing`, `substitution`, `regeneration`, `safe_fallback`, `state_settled`, `dropped`) and `violations` (the flagged claims' codes: `contradicted`, `uncertain`, `unpermitted:<reason>`, the repair tags, `hidden_conflict`, `unchecked`). Codes and ids only. The flat `degradation` list stays once per step. The history read's turn summary carries the stored entries, filtered by the viewpoint as `state_effects` are: a beat the viewpoint cannot see has no entry, and a dropped beat's shows when the viewpoint sees a beat of the same speaker.
 - **Metrics.** `epistrel_repair_regenerations_total{outcome}` (`accepted`, `failed`, `skipped_max_attempts`, `skipped_budget`), `epistrel_repair_renders_total{regenerated}`, and `rung="dropped"` on `epistrel_repairs_total` for a dropped line (counted only there). `turn_report.repair` gives the turn's `renders`, `renders_regenerated`, `regenerations`, `fallbacks` and `dropped`.
@@ -2695,6 +2696,21 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A licensed claim's beat sends no `regeneration` call for it and no generic constraint, so `MODEL_CALL_REVISION` moves to 9 (like #978's pass at 6). The guarded snapshot is re-taken, and `docs/evals/INDEX.md` and `docs/openapi.json` (the setting and the settings description) are regenerated.
 - A consumer that wants the strict reading sets `directive_support: selfonly`. Neither value changes Lite or a story with verification off.
 - Tests: `tests/integration/test_m12_1060_licensed.py` covers, on the stub, a say and a do echo, each with the complement of the same beat after a different input; another character's echo; and the directive under both values, with the complements of no directive, a directive whose words do not bear on the claim, and a claim about something else under `selfonly`. It also checks the setting's default, its two values and a 422 for anything else. `tests/test_licensed.py` covers the text rules and their complements.
+
+---
+
+### ADR-223 — In a turn with one character render, the follow-up shares the narrator's repair budget
+**Status:** Accepted. Amends FR-REPAIR-5(a) and ADR-210 (which render a single-primary turn's follow-up shares).
+**Context:** #1043, found while working #1039. ADR-210 and FR-REPAIR-5(a) say a turn with one character render keeps one `repair.max_attempts` budget for the character and the follow-up, with the narrator's its own; #1014's acceptance criteria said every render, the follow-up included, has its own; #1014's planner note said "two budgets: narrator; characters with the follow-up". The code does none of these for that shape: the follow-up render is the narrator's (its beats are narration), and the final `repair_turn` keys its beats as the narrator's unless the turn has several primaries (`follow_up_render`), so the narrator's render and the follow-up share one budget. `/n8-verify M12` round 6 reproduced it: one primary, the narrator's and the follow-up's beats both flagged under `max_attempts: 1` gives one regeneration, and the follow-up's beat is `repair_deterministic` (`max_attempts`), then dropped.
+**Decision:** The owner's decision on #1043 (2026-12-04): **shared, as the code does.** In a turn with one character render (one primary; `combined` renders always have one), the narrator's render and the follow-up render count against one `repair.max_attempts`, and the character's render (with the reactions it narrates) keeps its own. With several primaries nothing changes: the narrator's beats are repaired with the first primary's render, and the last primary's render and the follow-up each have their own (ADR-210, #1039). No code changes.
+**Alternatives considered:**
+- The follow-up as its own render in every turn (`follow_up_render=True` always), as #1014's acceptance criteria read: one more regeneration per turn at most, and the owner prefers the lower cap, which also suits the interactive-latency work (#1101).
+- The follow-up sharing the character render's budget, as ADR-210 and FR-REPAIR-5(a) read: the follow-up is a narrator render, and pairing it with the character would need a key of its own for one shape.
+**Consequences:**
+- docs/03 FR-REPAIR-5 gains an *[amended by ADR-223]* marker; ADR-210 gains an Amended-by line and a superseded marker on its single-render clause. `docs/OPERATIONS.md` and docs/04's I-12 M12 part say the same.
+- No prompt or call changes, so `MODEL_CALL_REVISION` stays where it is.
+- `follow_up_render=sequential` in `respond_turn`'s final `repair_turn` behaves as `False` would: with several primaries the narrator's own beats never reach that call (character renders cannot return narration), so the follow-up's beats are the only narrator-keyed ones in it. The flag keeps the follow-up's key distinct should that change. The `True` mutant is killed by the test below.
+- Tests: `tests/integration/test_i_12.py::test_i_12__m12_render_budget_follow_up_single_primary` (under `per_character` and `combined`): the narrator's and the follow-up's flagged beats give one regeneration and a dropped follow-up beat; complement, the character's and the follow-up's flagged beats regenerate one each. `::test_i_12__m12_render_budget_follow_up` keeps the several-primary split.
 
 ---
 

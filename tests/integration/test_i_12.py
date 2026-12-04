@@ -938,6 +938,123 @@ async def test_i_12__m12_render_budget_follow_up(
         assert "repair_deterministic" not in played["degradation"]
 
 
+async def _knock_story(client: Any, engine: AsyncEngine, mode: str) -> tuple[str, dict[str, str]]:
+    """Ada and Bo under ``mode`` renders, with the knock fixture's ``door``, ``mailman`` and
+    ``knocked_at``."""
+    story, ids = await _cast(client, engine, "Ada", "Bo", multi_character={"renders": mode})
+    async with engine.begin() as conn:
+        await store.add_entity(conn, story, "item", "door")
+        await store.add_entity(conn, story, "person", "mailman")
+        await registry.auto_register(conn, story, "knocked_at")
+    return story, ids
+
+
+def _knock_follow_up(stub: Any, knock: int) -> None:
+    """Bo's knock (beat ``knock``) owes a follow-up, which narrates a flagged beat ("Bo is
+    seventy…")."""
+    stub.when(
+        "## Settle now",
+        es.render(
+            beat(
+                "narration",
+                "The mailman knocked at the door.",
+                propositions=[claim("mailman", "knocked_at", "door")],
+            ),
+            _narrated_old("Bo"),
+        ),
+        purpose="generation",
+    )
+    stub.when(
+        KNOCK_TEXT,
+        commit_support.salience_answer((knock, KNOCK_TEXT, commit_support.KNOCK)),
+        purpose="salience_detection",
+    )
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+@pytest.mark.parametrize("mode", ["per_character", "combined"])
+async def test_i_12__m12_render_budget_follow_up_single_primary(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None, mode: str
+) -> None:
+    """#1043 (FR-REPAIR-5(a), the owner's decision 2026-12-04): in a turn with one primary the
+    follow-up render shares the narrator's ``repair.max_attempts``. One primary (Bo), the
+    narrator renders (``do``), ``max_attempts: 1``: the narrator's flagged beat regenerates,
+    the follow-up's flagged beat finds the shared attempt spent (``repair_deterministic``,
+    ``max_attempts``) and, the narrator having a line, is dropped. One render, one
+    regeneration. Kills ``follow_up_render=True`` at ``respond_turn``'s final ``repair_turn``.
+    Complement: the character's render is its own, so Bo's flagged ``say`` and the
+    follow-up's flagged narration each regenerate (two renders, nothing skipped)."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+
+        # -- the narrator and the follow-up: one shared attempt
+        story, ids = await _knock_story(client, engine, mode)
+        stub.reset()
+        es.narrator(stub, es.render(_narrated_old("Ada")))
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK_TEXT)))
+        _knock_follow_up(stub, 3)
+        stub.when("Ada is seventy", _regenerated(NARRATION_REGENERATED), purpose="regeneration")
+        stub.when("Bo is seventy", _regenerated(RAIN), purpose="regeneration")
+        skipped = _regenerations("skipped_max_attempts")
+        answer = await respond(
+            client,
+            story,
+            body(ids["Wren"], None, do="looks around", render_character_ids=[ids["Bo"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        report = await turn_report(engine, story)
+        follow = report["commit"]["follow_up"]
+        assert follow["ran"] is True, follow
+        texts = _texts(played)
+        assert NARRATION_REGENERATED in texts, texts
+        assert RAIN not in texts, texts
+        assert sum(1 for c in stub.calls if c.purpose == "regeneration") == 1
+        details = _repair_details(played)
+        late = [d for d in details if d["beat"] in follow["beats"]]
+        assert {(d["step"], d["cause"]) for d in late} == {
+            ("repair_deterministic", "max_attempts"),
+            ("repair_dropped", "speaker_has_line"),
+        }, details
+        assert report["repair"] == {
+            "renders": 1,
+            "renders_regenerated": 1,
+            "regenerations": 1,
+            "fallbacks": 0,
+            "dropped": 1,
+        }
+        assert _regenerations("skipped_max_attempts") - skipped == 1
+
+        # -- complement: the character's render and the follow-up are two budgets
+        story, ids = await _knock_story(client, engine, mode)
+        stub.reset()
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK_TEXT), _old()))
+        _knock_follow_up(stub, 2)
+        # The first match wins: the follow-up's regeneration prompt holds Bo's line before it.
+        stub.when("Bo is seventy", _regenerated(RAIN), purpose="regeneration")
+        stub.when(SEVENTY, _regenerated(SAY_REGENERATED), purpose="regeneration")
+        skipped = _regenerations("skipped_max_attempts")
+        answer = await respond(
+            client, story, body(ids["Wren"], "Well?", render_character_ids=[ids["Bo"]])
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        report = await turn_report(engine, story)
+        assert report["commit"]["follow_up"]["ran"] is True
+        texts = _texts(played)
+        assert SAY_REGENERATED in texts, texts
+        assert RAIN in texts, texts
+        assert sum(1 for c in stub.calls if c.purpose == "regeneration") == 2
+        assert report["repair"] == {
+            "renders": 2,
+            "renders_regenerated": 2,
+            "regenerations": 2,
+            "fallbacks": 0,
+            "dropped": 0,
+        }
+        assert _regenerations("skipped_max_attempts") == skipped
+
+
 @pytest.mark.part("M12", "FR-REPAIR-5")
 async def test_i_12__m12_drop_rule(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None

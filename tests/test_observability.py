@@ -270,3 +270,50 @@ def test_background_work_is_counted(captured: io.StringIO) -> None:
 
 def test_settings_field_names_are_documented() -> None:
     assert {"content_debug_logging", "otlp_endpoint"} <= set(Settings.model_fields)
+
+
+def test_regeneration_code_is_bounded() -> None:
+    """#1103: ``epistrel_repair_regenerations_total``'s ``code`` label is a known violation
+    code or ``other``: a made-up code (or a story id) counts as ``other``, never as itself;
+    an unknown outcome is still refused."""
+    known = "unpermitted:other_character_secret"
+    assert metrics.regeneration_code(known) == known
+    for made_up in ("unpermitted:made_up_reason", "01J9Z8Q4N5V6W7X8Y9Z0A1B2C3", "a quiet harbour"):
+        assert metrics.regeneration_code(made_up) == metrics.REGENERATION_OTHER
+    other = metrics.REPAIR_REGENERATIONS.labels(outcome="failed", code="other")
+    before = other._value.get()
+    metrics.count_regeneration("failed", "made_up_code")
+    assert other._value.get() == before + 1
+    assert all(
+        sample.labels["code"] != "made_up_code"
+        for family in metrics.REPAIR_REGENERATIONS.collect()
+        for sample in family.samples
+    )
+    with pytest.raises(ValueError, match="unknown regeneration outcome"):
+        metrics.count_regeneration("made_up_outcome", known)
+
+
+def test_regeneration_codes_cover_every_violation_code() -> None:
+    """#1103: ``REGENERATION_CODES`` holds every code ``ladder.violation_code`` can return:
+    each denial reason, each verifier repair tag, each State finding tag and each verdict."""
+    from epistrel.core.states.effects import TAGS
+    from epistrel.core.verify.permission import Reason
+    from epistrel.core.verify.rules import VerdictKind
+    from epistrel.orchestrator.repair import ladder
+    from epistrel.orchestrator.verify import verifier
+
+    expected = {
+        verifier.UNPERMITTED,
+        *(f"{verifier.UNPERMITTED}:{reason.value}" for reason in Reason),
+        "hallucinated",
+        verifier.THINK_LEAK,
+        verifier.CONFABULATION,
+        verifier.RESOLUTION_CONFLICT,
+        verifier.COPIED_LINE,
+        *TAGS,
+        "hidden_conflict",
+        *(kind.value for kind in VerdictKind),
+        ladder.UNCHECKED,
+    }
+    assert expected == metrics.REGENERATION_CODES
+    assert metrics.REGENERATION_OTHER not in metrics.REGENERATION_CODES

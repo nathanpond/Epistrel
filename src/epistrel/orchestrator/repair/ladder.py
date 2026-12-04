@@ -523,13 +523,16 @@ class RepairResult:
         ]
 
     def report(self) -> list[dict[str, Any]]:
-        """``turn_report.repairs`` entries, one per violation: ids, codes and counts only."""
+        """``turn_report.repairs`` entries, one per violation: ids, codes and counts only.
+        #1103: ``codes`` lists the violation codes of the entry's claim (``violation_code``:
+        ``unpermitted:<reason>`` for a denial, where ``tag`` is the bare ``unpermitted``)."""
         return [
             {
                 "beat": self.original.beat,
                 "claim": v.claim_id,
                 "verdict": v.verdict,
                 "tag": None if v.result is None else v.result.repair_tag,
+                "codes": [violation_code(v)],
                 "rung": self.rung,
                 "class": self.repair_class.value,
                 "attempts": self.attempts,
@@ -1094,15 +1097,17 @@ class RepairLadder:
                     return result(SUBSTITUTION, found.beat, found, chosen)
         # Rung 3: regeneration, while the turn can reserve it and the render has attempts left.
         inputs = self.inputs_of(beat)
+        # #1103: the regeneration counter's class label, the first violation's code.
+        code = violation_code(violations[0]) if violations else UNCHECKED
         while inputs is not None:
             if self.used.get(render, 0) >= self.max_attempts:
                 degradation.append((REPAIR_DETERMINISTIC, "max_attempts"))
-                count_regeneration("skipped_max_attempts")
+                count_regeneration("skipped_max_attempts", code)
                 break
             held = budget.held
             if not self._reserve(budget, stating):
                 degradation.append((REPAIR_DETERMINISTIC, "budget"))
-                count_regeneration("skipped_budget")
+                count_regeneration("skipped_budget", code)
                 break
             self.used[render] = self.used.get(render, 0) + 1
             attempts += 1
@@ -1126,7 +1131,7 @@ class RepairLadder:
             finally:
                 budget.release_to(min(budget.held, held))
             # #1014: unusable output, a model error or a rejected candidate all fail.
-            count_regeneration("failed" if found is None else "accepted")
+            count_regeneration("failed" if found is None else "accepted", code)
             if found is not None:
                 if EXTRACTION_DEGRADED in found.degradation:
                     degradation.append((REPAIR_UNEXTRACTED, "budget"))

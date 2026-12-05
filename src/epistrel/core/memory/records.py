@@ -1178,6 +1178,8 @@ async def write_consolidated(
     ids = tuple(str(r["id"]) for r in written)
     inputs = sorted(set(covered))
     if inputs:
+        # #1124: the rows' locks in id order first, the order every memory writer takes them.
+        await lock_in_id_order(conn, story_id, inputs)
         await conn.execute(
             update(memories)
             .where(memories.c.story_id == story_id, memories.c.id.in_(inputs))
@@ -1985,6 +1987,21 @@ async def has_unscored(conn: AsyncConnection, story_id: str) -> bool:
     return bool(found)
 
 
+async def lock_in_id_order(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> None:
+    """#1124: take the row locks of the memories ``ids`` in id order (``SELECT … ORDER BY id
+    FOR UPDATE``) before a multi-row ``UPDATE … WHERE id IN (…)``, whose own lock order is the
+    plan's scan order. Every memory writer locks in id order (``set_importance`` and the vector
+    writes go row by row in id order), and a retrieval's touch never waits on a lock, so two
+    of them cannot deadlock on the same rows."""
+    if ids:
+        await conn.execute(
+            select(memories.c.id)
+            .where(memories.c.story_id == story_id, memories.c.id.in_(sorted(set(ids))))
+            .order_by(memories.c.id)
+            .with_for_update()
+        )
+
+
 async def set_importance(conn: AsyncConnection, story_id: str, scores: Mapping[str, float]) -> int:
     """Write each scored memory's importance (clamped to 0..1), with ``importance_at`` its own
     turn (or, position-less, the story's committed turns now), only where no importance is set
@@ -2148,6 +2165,7 @@ __all__ = [
     "follow_messages",
     "half_life_turns",
     "has_unscored",
+    "lock_in_id_order",
     "memories_by_id",
     "memories_linked",
     "memories_through",

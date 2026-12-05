@@ -14,7 +14,11 @@ live connection (a SQLSTATE outside class 08 and the shutdown codes: a statement
 answered the same way, but the pool is kept (#452): disposing it would drop every healthy
 connection and make each request under load connect again. A story commit that times out on
 the story lock never reaches this handler: the commit raises 423 ``story_busy`` with
-``Retry-After`` instead (#472).
+``Retry-After`` instead (#472). A transaction Postgres aborted to break a deadlock
+(``40P01``) or for a serialization failure (``40001``) is 503 ``database_unavailable`` with
+``details.reason`` ``conflict`` (#1124): nothing was written, the connection is fine and the
+pool is kept, and a retry under the same ``Idempotency-Key`` is expected to succeed. It is
+never ``model_unavailable``.
 """
 
 from __future__ import annotations
@@ -91,15 +95,30 @@ def connection_lost(exc: Exception) -> bool:
     return sqlstate is None or str(sqlstate).startswith("08") or sqlstate in SERVER_GONE
 
 
+TRANSACTION_CONFLICT = frozenset({"40P01", "40001"})
+"""``deadlock_detected``, ``serialization_failure``: Postgres rolled the transaction back to
+let a concurrent one through (#1124)."""
+
+
+def transaction_conflict(exc: Exception) -> bool:
+    """Whether ``exc`` is a deadlock or a serialization failure (``TRANSACTION_CONFLICT``)."""
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    return sqlstate is not None and str(sqlstate) in TRANSACTION_CONFLICT
+
+
 async def database_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """A lost database connection: 503 ``database_unavailable``, and a fresh pool (see the
-    module docstring); the pool is kept when the connection was not lost."""
+    module docstring); the pool is kept when the connection was not lost. A deadlock or a
+    serialization failure is ``details.reason`` ``conflict`` (#1124)."""
     engine = getattr(request.app.state, "engine", None)
     if engine is not None and connection_lost(exc):
         await engine.dispose()
+    conflict = transaction_conflict(exc)
     error = DatabaseUnavailable(
-        "the database is unavailable; retry with the same Idempotency-Key",
-        {"reason": "connection"},
+        "the database is unavailable; retry with the same Idempotency-Key"
+        if not conflict
+        else "a concurrent transaction conflicted; retry with the same Idempotency-Key",
+        {"reason": "conflict" if conflict else "connection"},
     )
     return JSONResponse(error.envelope(), status_code=error.http_status)
 
@@ -122,7 +141,7 @@ async def http_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
 
 
-__all__ = ["connection_lost", "field_path", "install"]
+__all__ = ["connection_lost", "field_path", "install", "transaction_conflict"]
 
 
 def install(app: FastAPI) -> None:

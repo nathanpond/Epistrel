@@ -18,9 +18,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229 |
 | FR-BITEMP | §3 | 189 |
-| FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
+| FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211 |
@@ -293,6 +293,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
+| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Current | — |
 
 ---
 
@@ -2799,6 +2800,26 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
 - `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
 - Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
+
+### ADR-229 — A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict`
+
+**Status:** Accepted.
+**Context:** #1124. A live SocialGambit council turn (26 s, 15 paid calls) failed with 503 on Postgres `deadlock detected`. The killed statement was retrieval's touch, `UPDATE memories SET last_accessed_at … WHERE id IN (…)`, run by the turn's deferred touches (`flush_touches`, #618) in the turn's `finally`. It took its row locks in the plan's scan order while a background memory writer (an `importance_scoring` or `consolidation` commit) held one of the rows and then asked for another the touch held. The writers serialize with each other on the story row lock (FR-CONC-2); the touch takes no story lock, so it was the one statement that could form a cycle with them. A database error escaping the touch also replaced a turn that had already committed and answered. Such an error reached the consumer as 503 `database_unavailable` with `details.reason` `connection`, the same as a lost connection.
+**Decision:**
+- **The touch never waits on a row lock.** `_touch` locks the rows it can in id order and skips any row another transaction holds (`UPDATE … WHERE id IN (SELECT id … ORDER BY id FOR UPDATE SKIP LOCKED)`). A statement that never waits cannot be one side of a deadlock. A skipped row keeps its old `last_accessed_at`, which is a recency hint (FR-MEM-8's "oldest last access"), not truth.
+- **A touch never fails a turn.** The deferred touches run in their own short transaction per story after the turn's work. A database error there is logged (class name, SQLSTATE and story id, no content: invariant 3) and dropped. A touch outside a deferral scope runs under a savepoint in the caller's transaction, so a serialization failure under a snapshot rolls back only the touch.
+- **Memory writers lock in id order.** `records.lock_in_id_order` takes the locks of a multi-row `UPDATE … WHERE id IN (…)` in id order first; consolidation's coverage update uses it. `set_importance` and the vector writes already write one row at a time in id order.
+- **A deadlock (`40P01`) or serialization failure (`40001`) that reaches REST is 503 `database_unavailable` with `details.reason` `conflict`.** The pool is kept, and nothing was written. A retry under the same `Idempotency-Key` is expected to succeed. It was never `model_unavailable`: the code was already distinct, and only the reason was misleading.
+
+**Alternatives considered:**
+- Ordered locks that still wait (`ORDER BY id FOR UPDATE`, no `SKIP LOCKED`): consistent order prevents a cycle only if every writer of those rows locks in the same order through every statement it runs. The touch would still wait behind a long commit, so the turn's answer would wait too.
+- Swallowing errors without `SKIP LOCKED`: the turn survives, but Postgres still aborts one side of the deadlock, and that side may be the background job's commit. It also waits up to `deadlock_timeout` first.
+- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path.
+
+**Consequences:**
+- Nothing a model call sends changes. No schema change.
+- `DatabaseUnavailable`'s docstring, `api/errors.py`'s module docs and its handler name the new reason. The OpenAPI tables already list `database_unavailable` on every route, so `docs/openapi.json` is unchanged.
+- Tests: `tests/integration/test_touch_deadlock.py` (the control: opposite-order waiting locks deadlock on real Postgres; the touch under the same interleaving returns at once and the writer commits; the complement: free rows are touched and counted; a failed flush is logged content-free and never raised; an inline touch's serialization failure is dropped at its savepoint; `lock_in_id_order` holds the lower id while it waits on the higher) and `tests/test_db.py` (40P01/40001 are `reason: conflict` with the pool kept; a lost connection and a statement timeout stay `connection`).
 
 ---
 

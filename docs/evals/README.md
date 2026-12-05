@@ -41,8 +41,9 @@ No automated check spends money or calls a real model (the owner's decision, 202
        --hardware "<machine, memory>" --server-version "LM Studio <version>"
    ```
 
-   `--preset lite|standard|full|max` (#227, default `full`) picks the preset every scratch story
-   plays under and the fingerprint names; a suite that needs a module the preset leaves off is
+   `--preset lite|standard|full|max|interactive` (#227, default `full`; #1109 adds the
+   uncertified `interactive`) picks the preset every scratch story plays under and the
+   fingerprint names; a suite that needs a module the preset leaves off is
    reported `not_applicable`, with what it needs, and never runs (NFR-QUAL-11). Run each preset
    to compare them on quality as well as cost.
    An unreachable endpoint exits 1 before anything is written. `--sample N` runs a seeded

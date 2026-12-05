@@ -171,6 +171,28 @@ How to read it:
 - The stub's renders pass verification, so this run has no regenerations and no repairs. The real-model SocialGambit turn of 2026-11-28 regenerated about half its renders (16 calls for three speakers, #1101), so it sits above this baseline.
 - **Known gap (#1102):** `latency_ms_by_stage` times only the last primary's repair. Each earlier primary's repair runs inside the per-primary loop, outside `StageClock`. With repairs, the stage sum can fall further below the wall time than the ~0.4 s shown here.
 - Time to each delivery is a placeholder (`time_to_delivery_ms`) until progressive delivery exists (#1113, #1115).
+
+### Interactive against Full (#1109)
+
+**Run:** 2026-12-05, branch `m12r21/1109` over `1cde3b67`, the same host and scenario, the stub at **1.5 s per call**, 1 warm-up turn then 8 measured turns per scenario, both profiles in one run (`tests/perf/test_interactive_latency.py`; PR CI runs it at 0.3 s and 3 turns).
+
+```
+EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \
+EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_interactive_latency.py -s
+```
+
+The stub's default render declares no proposition, so every `say` and `do` beat is an incomplete parse that `gated` extraction reads. The run therefore plays two render variants: `complete`, where each character render declares a proposition canon holds on its `say` and `do` (as a render that follows the beat contract does), and the stub's default. `detection` per primary is the stage's mean ms divided by the primaries.
+
+| Renders | Primaries | Full: `detection` per primary (ms) | Interactive: `detection` per primary (ms) | Change | Full wall p50 (ms) | Interactive wall p50 (ms) |
+|---|---|---|---|---|---|---|
+| complete | 1 | 3,076 | 55 | −98 % | 11,319 | 8,254 |
+| complete | 3 | 3,107 | 54 | −98 % | 21,769 | 11,987 |
+| stub default | 1 | 3,068 | 1,562 | −49 % | 8,091 | 6,642 |
+| stub default | 3 | 3,069 | 1,564 | −49 % | 17,579 | 13,087 |
+
+- Full's detection stage makes two calls per primary (one `extraction_backstop`, one `salience_detection`). Interactive makes no `salience_detection` call in either variant (the renders declare salience or have no open reference). With complete renders gating calls no extraction in the detection stage; the one `extraction_backstop` left per turn is the composed message's, which is always read.
+- With the stub's default renders gating still reads every render (one call per primary), so only the salience call is saved: −49 %, just short of #1109's 50 %. The acceptance is asserted on the `complete` variant.
+- The `complete` variant adds 2 `belief_adjudication` calls per turn under both profiles (the declared location is testimony), which is why its wall times are above the default's.
 <!-- stub-latency-baseline:end -->
 
 ## History

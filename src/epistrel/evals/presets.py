@@ -1,6 +1,7 @@
 """The preset an eval run plays its scratch stories under (NFR-QUAL-11; #227).
 
-``epistrel evals run --preset lite|standard|full|max`` (default ``full``) selects the profile
+``epistrel evals run --preset lite|standard|full|max|interactive`` (default ``full``; #1109 adds
+``interactive``, which is not certified, ``index.CERTIFIED_PRESETS``) selects the profile
 every scratch story is assigned (``scenes.structured``) and the configuration the run's
 fingerprint names, in place of the seeded ``Structured`` profile. A suite runs only when the
 preset enables what it measures (``needs``): the structured pipeline (every suite plays
@@ -22,8 +23,8 @@ from epistrel.core.profiles.guarantees import GUARANTEE
 from epistrel.core.profiles.schema import ProfileSettings
 from epistrel.core.seeds import profiles as seeds
 
-PresetName = Literal["lite", "standard", "full", "max"]
-PRESET_NAMES: tuple[PresetName, ...] = ("lite", "standard", "full", "max")
+PresetName = Literal["lite", "standard", "full", "max", "interactive"]
+PRESET_NAMES: tuple[PresetName, ...] = ("lite", "standard", "full", "max", "interactive")
 DEFAULT_PRESET: PresetName = "full"
 STRUCTURED = "structured"
 
@@ -63,6 +64,12 @@ PRESETS: Mapping[PresetName, Preset] = {
         "full", seeds.FULL_NAME, seeds.FULL_PRESET_ID, seeds.FULL_SETTINGS, seeds.FULL_VERSION
     ),
     "max": Preset("max", seeds.MAX_NAME, seeds.MAX_PRESET_ID, seeds.MAX_SETTINGS),
+    "interactive": Preset(
+        "interactive",
+        seeds.INTERACTIVE_NAME,
+        seeds.INTERACTIVE_PRESET_ID,
+        seeds.INTERACTIVE_SETTINGS,
+    ),
 }
 
 RUN_PRESET: contextvars.ContextVar[Preset] = contextvars.ContextVar(

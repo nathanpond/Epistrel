@@ -24,10 +24,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228, 230 |
-| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233 |
+| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 235 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -42,7 +42,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
-| FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
+| FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200, 235 |
 | FR-LITE | §18.4 | 085, 086, 087, 178, 226 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
@@ -52,7 +52,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
 | NFR-DETERM | §20 | 045, 080, 232 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
-| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233 |
+| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
@@ -298,6 +298,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 | 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
+| 235 | The Interactive preset: Full with gated extraction and declared salience | Current | — |
 
 ---
 
@@ -2912,6 +2913,30 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
 - No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
 - Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
+
+### ADR-235 — The Interactive preset: Full with gated extraction and declared salience
+
+**Status:** Accepted.
+**Context:** #1109, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29). Under Full every primary's detection stage makes two serial model calls after its render: `extraction_backstop` on every render (`extraction_mode = always`) and `salience_detection` (`commitment.salience = rules_and_model`). Gated extraction (FR-VERIFY-13, ADR-158) and declared salience (#1108, ADR-233) each make one of them conditional, but no preset turns both on, so a chat consumer had to build a profile of its own. FR-PROF-3 asks for at least four presets, so a fifth needs no requirement change.
+**Decision:** applied by #1109 (FR-PROF-3, FR-VERIFY-13, FR-COMMIT-3; NFR-QUAL-4, NFR-QUAL-10, NFR-QUAL-11; no new requirement).
+- **A fifth system-owned preset, `Interactive`** (`core.seeds.profiles.INTERACTIVE_SETTINGS`, id `…PRF005`, version 1, seeded by migration `0156` as `0110` seeded Standard and Max: no `config_changes` row, `config_revision` unchanged, no story moved). Its settings are Full's (modules, repair, budgets and generation defaults) with exactly two changes: `verification.extraction_mode = gated` and `commitment.salience = declared`. A test pins that nothing else differs.
+- **`primary_selection` stays a story setting.** It is one in the schema (ADR-232: a flat story setting beside `interaction_mode`), and a profile cannot hold it without a schema change. It also decides who speaks, which is the consumer's call per story (a group scene where everyone should answer, or a chat that addresses one character), not an engine-cost dial. The preset's description tells consumers to set `primary_selection = addressed` on a story to render only whom the player addresses.
+- **Progressive delivery and speculation are not in it.** They do not exist yet (#1113, #1115 and the speculation stories of #1101); each is added to the preset, as a new version, when it lands. The description says so.
+- **The description is published in the guarantee table.** Profiles have no description column, and adding one is a schema change this story does not need. `docs/guarantees.md`'s Interactive section carries the description (`INTERACTIVE_DESCRIPTION`) and a table of each setting that differs from Full, with Full's value and the metric that measures the difference (`INTERACTIVE_DIFFERENCES`): gated extraction by NFR-QUAL-10 (E-10's `nfr_qual_10.recall_gated`; in production the extraction shadow sample, `GET /admin/evals/extraction-shadow`) and declared salience by NFR-QUAL-4 (E-05's `e05_declared`; in production the salience shadow sample, `GET /admin/evals/salience-shadow`). The generator refuses a listed difference that does not hold.
+- **The eval CLI runs it** (`run --preset interactive`; `certify --presets` accepts it too). It is not added to `index.CERTIFIED_PRESETS`, so the release gate does not require a certification of it, and `docs/evals/INDEX.md` lists it `uncertified` until one is committed.
+- **The stub-latency benchmark compares it with Full** (`tests/perf/test_interactive_latency.py`, `perf_smoke`). The stub's default render declares no proposition, so each of its `say` and `do` beats is an incomplete parse (`INCOMPLETE`) that `gated` extraction reads, and only the salience call is saved. The benchmark therefore plays two render variants: `complete`, where each character render declares a proposition canon holds on its `say` and `do` (what a render that follows the beat contract looks like to gating), and the stub's default. The acceptance (Interactive's per-primary detection at most half of Full's) is asserted on `complete`; on the default renders Interactive is asserted only to be below Full. At 1.5 s a call (8 turns) Interactive's per-primary detection was 55 ms against Full's 3,076 ms with one primary and 54 against 3,107 with three (−98 %), and with the stub's default renders 1,562 against 3,068 (−49 %); the figures are in `docs/perf.md`.
+- **Paid gates** (E-06 against Full on Haiku: zero leaks, released-fallback rate no worse; E-05 declared; the gated recall of NFR-QUAL-10) are run by the integrator under the owner's cap and reported on #1109. A failed gate leaves the preset shipped and its description marked `experimental`, with the failing number on #1109.
+
+**Alternatives considered:**
+- Putting `primary_selection` in the profile: a schema change (a story setting would become a profile dial too), and it would make a profile decide who speaks in every story it runs.
+- Converting Full in place: Full keeps its fingerprint and its eval history (NFR-QUAL-11 reports floors per preset), and a separate preset lets SocialGambit switch only when the evals hold.
+- Lowering `entailment_gate` or the repair attempts as well: they change what is verified or repaired, not only when detection calls the model, and the issue keeps Full's modules and repair.
+
+**Consequences:**
+- No prompt, template, schema or steering constant changes; what a model call sends under Full is unchanged. A story on Interactive sends what `gated` and `declared` already send.
+- `GET /engine-profiles?preset=true` lists five presets; `docs/openapi.json`'s description of the filter names Interactive.
+- `docs/evals/INDEX.md` gains an `uncertified` Interactive row when it is next regenerated.
+- Tests: `tests/test_m12_1109_interactive.py` (the settings are Full's but for the two, and validate; `primary_selection` is refused as a profile setting; the eval preset resolves and the measuring suites apply; the guarantee table's differences, and a false one refused), `tests/integration/test_m12_1109_interactive.py` (the seeded row through the API and a story's effective configuration, with Full as the complement; `0156` up, down and up with no `config_changes` row) and `tests/perf/test_interactive_latency.py` (the benchmark comparison).
 
 ---
 

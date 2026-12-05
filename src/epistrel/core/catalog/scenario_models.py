@@ -95,6 +95,7 @@ from epistrel.core.settings_schema import (
     PlayerView,
     PrimarySelection,
     SequenceOrder,
+    Speculate,
     TurnConcurrency,
 )
 
@@ -801,6 +802,9 @@ class StorySettingsDefaults(ScenarioModel):
     """How a structured turn is delivered (#1112, ADR-236): ``whole`` or ``progressive``.
     ``null`` leaves the story's default (``whole``). No effect under Lite, so applied to every
     story. ``progressive`` with ``interaction_mode = simultaneous`` is refused."""
+    speculate: Annotated[Speculate | None, FieldClass.configuration, Use.story_setting] = None
+    """Next-speaker speculation (#1117, ADR-240): ``off`` or ``on``. ``null`` leaves the
+    story's default (``off``). No effect under Lite, so applied to every story."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None

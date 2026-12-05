@@ -173,6 +173,7 @@ Logs carry ids and counts only (invariant 3).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
@@ -377,6 +378,7 @@ from epistrel.orchestrator.budget import (
     NARRATOR_RENDER,
     OUTCOME,
     SALIENCE,
+    SPECULATION,
     STOP,
     TurnBudget,
     counted_embedder,
@@ -449,6 +451,7 @@ from epistrel.orchestrator.structured import (
     multi,
     planner,
     progressive,
+    speculation,
     stopping,
     turn_edges,
 )
@@ -5645,6 +5648,8 @@ async def play(
 
     adjudicated: dict[str, tuple[Any, float] | None] = {}
     """#170: the needed exposures the model adjudicated this turn, by id (once per turn)."""
+    adjudicating: dict[str, asyncio.Lock] = {}
+    """#1117: one lock per exposure id, so two tasks needing it adjudicate it once."""
     context_degradation: list[tuple[str, str]] = []
     adjudicator = adjudicate.ExposureAdjudicator(models, settings, budget, context_degradation)
 
@@ -5652,16 +5657,35 @@ async def play(
         conn: AsyncConnection, item: Any, outcome: Any
     ) -> tuple[Any, float] | None:
         if item.id not in adjudicated:
-            adjudicated[item.id] = await adjudicator(conn, item, outcome)
+            # #1117: task-safe; the second task to need an exposure waits for the first's call.
+            async with adjudicating.setdefault(item.id, asyncio.Lock()):
+                if item.id not in adjudicated:
+                    adjudicated[item.id] = await adjudicator(conn, item, outcome)
         return adjudicated[item.id]
 
+    async def adjudicated_only(
+        conn: AsyncConnection, item: Any, outcome: Any
+    ) -> tuple[Any, float] | None:
+        """#1117: a speculative context reads the memo and never adjudicates (a model call,
+        a testimony charge and a degradation entry the settled path makes): an exposure not
+        adjudicated yet stops the speculation."""
+        del conn, outcome
+        if item.id in adjudicated:
+            return adjudicated[item.id]
+        raise speculation.Unsettled("exposure_adjudication")
+
     async def context_for(
-        read: TurnRead, narration: Sequence[TurnBeat], staged: TurnStage | None = None
+        read: TurnRead,
+        narration: Sequence[TurnBeat],
+        staged: TurnStage | None = None,
+        *,
+        scratch: StructuredReadSet | None = None,
     ) -> CharacterContext:
         """The rendering character's context (#170's ``build_context``): this turn's input and
         narration routed like history, retrieval under its viewpoint (the turn's read set,
         embedders counted); #174: in a ``sequential`` turn, the earlier primaries' staged beats
-        as it perceived them (``## Just now``)."""
+        as it perceived them (``## Just now``). ``scratch`` (#1117): a speculation's own read
+        set, its exposures read from the memo only (``adjudicated_only``)."""
         embeddings = models.embeddings
         pending = [
             # #572: the player's input with its validated qualifiers (a whisper's non-targets
@@ -5696,11 +5720,13 @@ async def play(
             location_name=read.location_name,
             present=read.present_ids,
             scene_text=read.scene,
-            read_set=read_set,
+            read_set=read_set if scratch is None else scratch,
             embed=counted_embedder(embeddings.query_embedder(), budget),
             embed_batch=counted_embedder(embeddings.batch_embedder(), budget),
             lexical=lexical,
-            adjudicate=adjudicate_needed if planner.adjudicates(settings) else None,
+            adjudicate=(adjudicate_needed if scratch is None else adjudicated_only)
+            if planner.adjudicates(settings)
+            else None,
             stage=staged if staged is not None and staged.beats else None,
         )
         building = time.perf_counter()
@@ -6050,11 +6076,76 @@ async def play(
             budget.reserve(EXTRACTION, extraction_each)
             return True
 
+        def character_prompt(
+            read_k: TurnRead, knowing: CharacterContext, constraints: tuple[str, ...], first: bool
+        ) -> tuple[GenerationInputs, CharacterContext, Any]:
+            """A character render's ``generation`` inputs over its context ``knowing``, the
+            context with the lines its prompt showed, and its sections (#1117: a speculative
+            render's prompt, rebuilt once the earlier primary settles, is built the same way)."""
+            steer = (prompts.TIME_STEERING,) if paused_mid_turn[0] and not first else ()
+            sections = replace(
+                base, constraints=(*constraints, *due_for(read_k.character.id), *steer)
+            )
+            inputs: GenerationInputs = prompts.character_inputs(
+                knowing,
+                sections,
+                read_k.character,
+                read.actor,
+                budget=budget_tokens,
+                others_present=() if turn_roles is None else turn_roles.others_present(),
+                interjections=turn_roles is not None and turn_roles.interjections,
+                player_requests=split.requests_for(read_k.character.id),
+            )
+            # #994: the lines this prompt showed, for the commit's cite resolution.
+            cited = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
+            return inputs, cited, sections
+
+        def schema_basis() -> tuple[Any, ...]:
+            """#1117: what a character render's schema is built from beyond the turn's fixed
+            inputs (compared before a speculative render is adopted)."""
+            return (
+                book.tracked(),
+                book.level,
+                book.clock_level,
+                book.clock_fixed,
+                id(book.index),
+                dict(read.names),
+            )
+
+        def replace_unextractable(
+            read_k: TurnRead, rendered: Rendered, start: int
+        ) -> tuple[Rendered, bool]:
+            """NFR-PERF-7 step 7 (#156): the renders' reserved extraction cannot start before
+            the deadline, so nothing they said is released: the safe fallback replaces them
+            before detection (its own record is layers a and b)."""
+            replaced = (
+                plan is not None
+                and plan.reservation.extraction > 0
+                and rendered.finish_reason != "fallback"
+                and not budget.can_start(EXTRACTION)
+            )
+            if replaced:
+                fallback_k = lite._fallback_lines(
+                    read.inputs, ResolvedCast(actor=read.actor, render=(read_k.character,))
+                )
+                rendered = _replaced_render(read_k, fallback_k, policies, start=start)
+                planned.append((planner.BEAT_REPLACED, "deadline"))
+            return rendered, replaced
+
         async def render_primary(
-            k: int, read_k: TurnRead, start: int
+            k: int,
+            read_k: TurnRead,
+            start: int,
+            *,
+            prebuilt: CharacterContext | None = None,
+            spec: speculation.Speculation | None = None,
         ) -> tuple[Rendered, Gated, bool]:
             """Primary ``k``'s render (the narrator's first, when it renders, before the first
-            primary), gated by #68's output check; ``True`` when the deadline replaced it."""
+            primary), gated by #68's output check; ``True`` when the deadline replaced it.
+            ``prebuilt`` (#1117): its first attempt's context, already built. ``spec`` (#1117):
+            a speculative render against ``spec``'s provisional stage and read set, which
+            raises instead of releasing a fallback and leaves the deadline's replacement to its
+            adoption."""
             first = k == 0
             fallback_k = lite._fallback_lines(
                 read.inputs, ResolvedCast(actor=read.actor, render=(read_k.character,))
@@ -6064,6 +6155,19 @@ async def play(
                 # #571: the draft's own beats are routed too, so a narration located in a
                 # minor's room makes her present for it; earlier primaries' beats as at k > 0.
                 drafted = by_draft.get(id(draft))
+                if spec is not None:
+                    # #1117: the earlier primary's beats are unchecked yet: routed as drafted.
+                    found = await turn_guard(
+                        db,
+                        story_id,
+                        read,
+                        list(spec.order),
+                        spec.before,
+                        [*spec.raw, *(() if drafted is None else drafted.beats)],
+                        {**spec.raw_sketches, **({} if drafted is None else drafted.sketches)},
+                    )
+                    spec.guards.append(found)
+                    return found
                 return await turn_guard(
                     db,
                     story_id,
@@ -6144,32 +6248,27 @@ async def play(
                 # #170 (NFR-PRIV-4): the character's knowledge sections, built structurally;
                 # #174: a later primary's with the staged beats before it; #175: in a
                 # simultaneous turn every primary's from the starting state (the input and the
-                # narration), with no staged beat of this turn.
-                knowing = await context_for(
-                    read_k,
-                    turn_narration if simultaneous and not first else narration,
-                    None if first or simultaneous else turn_stage,
-                )
+                # narration), with no staged beat of this turn. #1117: a speculative render's
+                # against its provisional stage, into its own read set.
+                if prebuilt is not None and attempt == 0:
+                    knowing = prebuilt
+                else:
+                    knowing = await context_for(
+                        read_k,
+                        turn_narration if simultaneous and not first else narration,
+                        None
+                        if first or simultaneous
+                        else (turn_stage if spec is None else spec.stage),
+                        scratch=None if spec is None else spec.read_set,
+                    )
+                if spec is not None and attempt == 0 and spec.log is not None:
+                    spec.context_mark = len(spec.log.calls)
                 if knowing.retrieval is not None:
                     retrievals.append(knowing.retrieval)
-                steer = (prompts.TIME_STEERING,) if paused_mid_turn[0] and not first else ()
-                sections = replace(
-                    base, constraints=(*constraints, *due_for(read_k.character.id), *steer)
-                )
-                timing.assemble_s += time.perf_counter() - assembling
-                inputs: GenerationInputs = prompts.character_inputs(
-                    knowing,
-                    sections,
-                    read_k.character,
-                    read.actor,
-                    budget=budget_tokens,
-                    others_present=() if turn_roles is None else turn_roles.others_present(),
-                    interjections=turn_roles is not None and turn_roles.interjections,
-                    player_requests=split.requests_for(read_k.character.id),
-                )
-                # #994: the lines this prompt showed, for the commit's cite resolution.
-                knowing = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
-                rendering[:] = [read_k.character.id]
+                inputs, knowing, sections = character_prompt(read_k, knowing, constraints, first)
+                if spec is None:
+                    timing.assemble_s += time.perf_counter() - assembling
+                    rendering[:] = [read_k.character.id]
                 char_render, n = await render_beats(
                     models,
                     inputs,
@@ -6205,6 +6304,7 @@ async def play(
                     models, read_k, renders, taken, base, params=params, budget=budget
                 )
                 _, _, messages = models.prepare("generation", inputs, variant=STRUCTURED)
+                log_ = calls if spec is None or spec.log is None else spec.log
                 rendered = Rendered(
                     beats=beats,
                     sketches=sketches,
@@ -6219,7 +6319,7 @@ async def play(
                     narrator_kinds_dropped=sum(r.narrator_kinds_dropped for r, _ in renders),
                     foreign_beats_dropped=sum(r.foreign_beats_dropped for r, _ in renders),
                     narrator=narrate and first,
-                    model=calls.calls[-1].model if calls.calls else None,
+                    model=log_.calls[-1].model if log_.calls else None,
                     prompt_hash=prompt_hash(messages),
                     finish_reason="stop",
                     character_inputs=inputs,
@@ -6242,11 +6342,12 @@ async def play(
                 return draft
 
             gating = time.perf_counter()
-            clock.begin("render")
+            if spec is None:
+                clock.begin("render")
             try:
                 outcome = await gate_output(
                     models,
-                    context,
+                    context if spec is None else spec.context,
                     policies,
                     produce,
                     budget=budget,
@@ -6264,7 +6365,11 @@ async def play(
                 )
             except ModelUnavailable as exc:
                 unafforded = exc.reason == RENDER_UNAFFORDED
-                if not (unafforded or exc.reason == INVALID_STRUCTURE) or len(order) < 2:
+                if (
+                    spec is not None
+                    or not (unafforded or exc.reason == INVALID_STRUCTURE)
+                    or len(order) < 2
+                ):
                     raise
                 # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
                 # whose render never validated releases its safe fallback line (never its
@@ -6308,6 +6413,13 @@ async def play(
                     ),
                     False,
                 )
+            if spec is not None:
+                # #1117: booked when it is adopted; never released as a fallback.
+                spec.render_s = time.perf_counter() - gating
+                found_render = by_draft.get(id(outcome.draft))
+                if found_render is None or outcome.fallback_used:
+                    raise speculation.Unsettled("fallback")
+                return found_render, outcome, False
             timing.policy_check_s += time.perf_counter() - gating
             clock.add("render", time.perf_counter() - gating)
             rendered = by_draft.get(id(outcome.draft))
@@ -6327,19 +6439,134 @@ async def play(
                     retrievals=[],
                     finish_reason="fallback",
                 )
-            replaced = (
-                plan is not None
-                and plan.reservation.extraction > 0
-                and rendered.finish_reason != "fallback"
-                and not budget.can_start(EXTRACTION)
-            )
-            if replaced:
-                # NFR-PERF-7 step 7 (#156): the renders' reserved extraction cannot start
-                # before the deadline, so nothing they said is released: the safe fallback
-                # replaces them before detection (its own record is layers a and b).
-                rendered = _replaced_render(read_k, fallback_k, policies, start=start)
-                planned.append((planner.BEAT_REPLACED, "deadline"))
+            rendered, replaced = replace_unextractable(read_k, rendered, start)
             return rendered, outcome, replaced
+
+        # #1117 (ADR-240): next-speaker speculation, in a sequential turn with several primaries.
+        speculating = speculation.enabled(story.settings) and not simultaneous and len(order) > 1
+        spec_report = speculation.Report()
+        pending_spec: list[speculation.Speculation] = []
+        """The speculation started for the next primary, until that primary's turn comes."""
+
+        async def speculate(spec: speculation.Speculation, k1: int, read_k1: TurnRead) -> Any:
+            """#1117: primary ``k1``'s context, render and first output check, in an isolated
+            budget branch with its own call log, against ``spec``'s provisional stage."""
+            with budget.branch(isolated=True), recording() as log:
+                spec.log = log
+                if not budget.try_optional(SPECULATION, 1 + output_checks):
+                    raise speculation.Unafforded
+                spec.granted = True
+                spec.context = await turn_guard(
+                    db, story_id, read, list(spec.order), spec.before, spec.raw, spec.raw_sketches
+                )
+                rendered_s, outcome_s, _ = await render_primary(k1, read_k1, spec.start, spec=spec)
+                return rendered_s, outcome_s
+
+        def start_speculation(k: int, rendered_k: Rendered, start: int) -> None:
+            """#1117: after primary ``k``'s output gate, start primary ``k + 1``'s render as a
+            task against ``k``'s unchecked beats, when the remainder affords it (its render and
+            first output checks, leaving one call per optional kind the profile runs) and the
+            deadline lets it start (``try_optional``, in the task's own branch)."""
+            nxt = order[k + 1]
+            cost = 1 + output_checks
+            if not budget.can_start(SPECULATION) or not budget.can_afford_unreserved(
+                cost + speculation.margin(planner.optional_work(settings))
+            ):
+                speculation.count(speculation.UNAFFORDED)
+                return
+            read_k1 = read if nxt.id == read.character.id else replace(read, character=nxt)
+            stage = turn_stage.provisional(speculation.staged_beats(rendered_k.beats))
+            stage.open_render(nxt.id, start)
+            spec = speculation.Speculation(
+                primary_id=nxt.id,
+                start=start,
+                stage=stage,
+                order=tuple(p.id for p in order),
+                schema=schema_basis(),
+                before=merged,
+                raw=tuple(rendered_k.beats),
+                raw_sketches=dict(rendered_k.sketches),
+            )
+            spec.task = asyncio.create_task(speculate(spec, k + 1, read_k1))
+            pending_spec[:] = [spec]
+
+        async def resolve_speculation(
+            spec: speculation.Speculation, primary: CastEntry, read_k: TurnRead, start: int
+        ) -> tuple[tuple[Rendered, Gated] | None, CharacterContext | None]:
+            """#1117: once the earlier primary has settled, primary ``read_k``'s prompt is
+            rebuilt from the real stage; the speculation is adopted when it is byte-identical
+            and everything else its render read is as the settled path reads it (see
+            ``orchestrator.structured.speculation``). Answers the adopted render and gate, and
+            the rebuilt context (the first attempt's, when the render runs after all)."""
+            result, error = await spec.outcome()
+            spec_report.latency_ms += spec.elapsed_ms()
+            if not spec.granted:
+                speculation.merge_calls(budget, spec, adopted=False)
+                speculation.count(speculation.UNAFFORDED)
+                return None, None
+            spec_report.started += 1
+            knowing = await context_for(read_k, [], turn_stage)
+            adopt = False
+            if error is None and result is not None and spec.primary_id == primary.id:
+                rendered_s, outcome_s = result
+                inputs, cited, _ = character_prompt(read_k, knowing, (), False)
+                _, _, messages = models.prepare("generation", inputs, variant=STRUCTURED)
+                adopt = (
+                    prompt_hash(messages) == rendered_s.prompt_hash
+                    and start == spec.start
+                    and outcome_s.attempts == 1
+                    and not outcome_s.rejected
+                    and not outcome_s.fallback_used
+                    and rendered_s.structure_retries == 0
+                    and rendered_s.age_repairs == 0
+                    and rendered_s.denied_introductions == 0
+                    and spec.order == tuple(p.id for p in order)
+                    and spec.schema == schema_basis()
+                    and spec.context == context
+                    and len(spec.guards) == 1
+                    and spec.guards[0]
+                    == await turn_guard(
+                        db,
+                        story_id,
+                        read,
+                        [p.id for p in order],
+                        merged,
+                        rendered_s.beats,
+                        rendered_s.sketches,
+                    )
+                    and speculation.consistent(spec.read_set, read_set)
+                )
+            speculation.merge_calls(budget, spec, adopted=adopt)
+            if not adopt:
+                spec_report.discarded += 1
+                speculation.count(speculation.DISCARDED)
+                return None, knowing
+            spec_report.adopted += 1
+            speculation.count(speculation.ADOPTED)
+            speculation.adopt_keys(spec.read_set, read_set)
+            # Its output gate spent its own branch's slots: the ones held for this render and
+            # its first output checks are released as that gate releases them.
+            budget.release_to(0)
+            timing.policy_check_s += spec.render_s
+            clock.add("render", spec.render_s)
+            retrievals = [] if knowing.retrieval is None else [knowing.retrieval]
+            rendered = replace(
+                rendered_s,
+                retrievals=retrievals,
+                character_inputs=inputs,
+                context=cited,
+                contexts=[cited],
+            )
+            draft = Draft(
+                text=outcome_s.draft.text,
+                model=rendered.model,
+                prompt_hash=rendered.prompt_hash,
+                finish_reason=rendered.finish_reason,
+            )
+            for retrieval in retrievals:
+                draft = _with_context(draft, retrieval)
+            by_draft[id(draft)] = rendered
+            return (rendered, replace(outcome_s, draft=draft)), None
 
         renders_done: list[Rendered] = []
         outcomes: list[Gated] = []
@@ -6381,7 +6608,21 @@ async def play(
                             [p.id for p in order],
                             None if simultaneous or merged is None else merged,
                         )
-                    rendered_k, outcome_k, replaced = await render_primary(k, read_k, next_beat)
+                    adopted: tuple[Rendered, Gated] | None = None
+                    prebuilt: CharacterContext | None = None
+                    if pending_spec:
+                        # #1117: the speculation started for this primary, adopted or not.
+                        adopted, prebuilt = await resolve_speculation(
+                            pending_spec[0], primary, read_k, next_beat
+                        )
+                        pending_spec.clear()
+                    if adopted is not None:
+                        rendered_k, replaced = replace_unextractable(read_k, adopted[0], next_beat)
+                        outcome_k = adopted[1]
+                    else:
+                        rendered_k, outcome_k, replaced = await render_primary(
+                            k, read_k, next_beat, prebuilt=prebuilt
+                        )
                     if rendered_k.finish_reason == "fallback":
                         # #1013: a render released as the safe fallback is never compared.
                         copy_scope.exempt.update(b.beat for b in rendered_k.beats)
@@ -6434,6 +6675,13 @@ async def play(
                         # verification so an earlier entailment call cannot starve them.
                         kind = skipping.TIME_ESTIMATION_KIND
                         budget.pending[kind] = budget.pending.get(kind, 0) + wanted
+                    if speculating and not last and not budget.expired():
+                        # #1117 (ADR-240): the next primary's render starts now, against this
+                        # one's unchecked beats; it is kept only if its prompt is unchanged
+                        # once this one settles.
+                        start_speculation(
+                            k, rendered_k, max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
+                        )
                     checked_k = await check_turn(
                         db,
                         models,
@@ -6576,8 +6824,14 @@ async def play(
                     outcomes.append(outcome_k)
                     next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
         except BaseException:
+            for spec in pending_spec:
+                # #1117: a speculation the turn did not reach ends with it; its calls count.
+                await spec.cancel()
+                speculation.merge_calls(budget, spec, adopted=False)
             turn_stage.discard()
             raise
+        if speculating:
+            report_multi.speculation = spec_report.report()
         assert merged is not None  # noqa: S101 - every turn renders a primary
         checked = merged
         sequential = len(order) > 1  # #176: an escalation renders another primary

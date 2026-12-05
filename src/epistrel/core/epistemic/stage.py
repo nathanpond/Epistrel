@@ -151,6 +151,18 @@ class TurnStage:
         self._renders.clear()
         self.discarded = True
 
+    def provisional(self, beats: Sequence[StagedBeat]) -> TurnStage:
+        """#1117 (ADR-240): a copy with ``beats`` staged too (an earlier primary's beats before
+        they are checked), for a speculative render's context; this stage is not changed."""
+        copy = TurnStage(self.operation_id, self.turn, self.variant, self.mode)
+        copy._beats = dict(self._beats)
+        copy._renders = dict(self._renders)
+        copy._accepted = list(self._accepted)
+        copy.discarded = self.discarded
+        for beat in beats:
+            copy._beats[beat.beat] = beat
+        return copy
+
     def bind(self, variant: int) -> None:
         """The turn's variant, known at its commit."""
         self.variant = variant

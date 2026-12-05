@@ -45,7 +45,7 @@ from tests.structured_turn_support import beat, turn_report
 
 TURNS_VAR = "EPISTREL_TEST_LATENCY_TURNS"
 STUB_VAR = "EPISTREL_TEST_LATENCY_STUB_S"
-STUB_LATENCY_S = 0.3
+STUB_LATENCY_S = 1.0
 PRIMARIES = 3
 PROFILE = "interactive"
 LINES = {

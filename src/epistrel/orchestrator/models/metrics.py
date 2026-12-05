@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
@@ -144,6 +144,23 @@ def recording() -> Iterator[CallLog]:
         CALL_LOG.reset(token)
 
 
+def merge(logs: Iterable[CallLog]) -> None:
+    """#1116: add the calls of concurrent branches' own logs (each ran in its own
+    ``recording()``) to the current operation's log, branch by branch in the order given, not
+    the order the calls finished in, so ``model_calls`` keeps its documented order. The
+    operation's first call is the earliest of theirs and its own. Nothing outside
+    ``recording()``."""
+    outer = CALL_LOG.get()
+    if outer is None:
+        return
+    for log in logs:
+        if log.first_started is not None and (
+            outer.first_started is None or log.first_started < outer.first_started
+        ):
+            outer.first_started = log.first_started
+        outer.calls.extend(log.calls)
+
+
 def calls_so_far() -> int:
     """How many calls the current operation's log holds (0 outside ``recording()``)."""
     log = CALL_LOG.get()
@@ -235,6 +252,7 @@ __all__ = [
     "Outcome",
     "call_started",
     "calls_so_far",
+    "merge",
     "model_label",
     "model_seconds_since",
     "outcome_of",

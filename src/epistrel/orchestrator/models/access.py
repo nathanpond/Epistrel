@@ -61,7 +61,7 @@ from epistrel.config import Settings
 from epistrel.core import latency
 from epistrel.core.errors import NUL
 from epistrel.core.settings_schema import StructuredSettings
-from epistrel.orchestrator.budget import TurnBudget
+from epistrel.orchestrator.budget import Claim, TurnBudget
 from epistrel.orchestrator.models import config as model_config
 from epistrel.orchestrator.models import reported_version
 from epistrel.orchestrator.models.adapter import (
@@ -459,9 +459,10 @@ class ModelAccessLayer:
         # #456: the stage the budget charges the call to (``TurnBudget.kind_of``: render,
         # narrator, extraction, polish, repair, ...), reported on its ``model_calls`` entry.
         stage = None if budget is None else budget.kind_of(purpose)
+        claim: Claim | None = None  # #1116: what the debit spent, for an exact refund
         if budget is not None:
             limit, reason = budget.clamp(limit)
-            budget.debit(claim=first, purpose=purpose)
+            claim = budget.debit(claim=first, purpose=purpose)
         model = await self._model_name(purpose)
         call_started()
         started = time.perf_counter()
@@ -506,7 +507,7 @@ class ModelAccessLayer:
                 # Nothing was sent, so nothing is recorded or charged. (A rejected
                 # ``response_format`` probe was sent: it is recorded here, and
                 # ``structured_call`` refunds it, #759.)
-                budget.refund(purpose)
+                budget.refund(claim)
             # ``from None``: the provider's message can echo the prompt (invariant 3).
             raise mapped from None
         result = _without_nul(purpose, result)

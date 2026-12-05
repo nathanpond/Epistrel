@@ -16837,3 +16837,10 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 
   **Why:** the mislabel sat in the code #1092 touches and plausibly caused its original 503s (Rule 1). The deadlock is outside every round 19 story.
   **Issue:** #1092, #1124
+
+## /n8-exec M12 round 20 — 2026-12-04
+
+- **Round 19 closed:** PR #1123 squash-merged 184b3834 (CI green on the second push); #976, #1043, #1064, #1091, #1092, #1102–#1105, #1120, #1122 closed, completion comments posted, no casualties.
+- **Round 20 plan:** six parallel worktree agents off main 184b3834 — #943 (places API, ADR-228), #1124 (memory-touch deadlock, ADR-229), #1106+#1107 (render steering + regeneration context, ADR-230), #1118 (batched importance scoring, ADR-231), #1110 (addressed primaries, ADR-232), #1108 (declared salience, ADR-233). ADR numbers assigned up front because round 19's agents collided on ADR-223. #1109 waits for #1108; #1111+ for rounds 21–22.
+- **Paid evals at integration, not in agents:** the E-04/E-05/E-06 Haiku runs these stories ask for are estimated and run by the integrator under the owner's $50 M12 cap (~$0.51 spent so far). Why: one place to keep the running total.
+- **Integration branch:** `milestone/m12-round20`; one `MODEL_CALL_REVISION` bump (→ 11) and one `evals index` regeneration for the round.

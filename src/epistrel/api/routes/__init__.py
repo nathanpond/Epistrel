@@ -34,6 +34,7 @@ from epistrel.api.routes import (
     memories,
     operations,
     personas,
+    places,
     predicates,
     principals,
     purposes,
@@ -95,6 +96,7 @@ router.include_router(story_profile.router)
 router.include_router(backfill.router)
 router.include_router(rewrites.router)
 router.include_router(entities.router)
+router.include_router(places.router)  # #943
 router.include_router(directives.router)
 router.include_router(amendments.router)
 router.include_router(story_rating.router)

@@ -1493,6 +1493,7 @@ ENTAILMENT_MAX_RECORDS_LIMIT = 200
 
 
 DEFAULT_EXTRACTION_SHADOW_SAMPLE_RATE = 0.1
+DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE = 0.1
 DEFAULT_PROTECTED_INDEX_MAX = 5_000
 PROTECTED_INDEX_MAX_LIMIT = 100_000
 
@@ -1509,7 +1510,8 @@ class VerifySettings(BaseModel):
     ``deployment_state.settings``: the most rows one ``fact_neighborhood`` returns
     (``neighborhood_max_facts``) and the most holder records one entailment request carries
     (``entailment_max_records``), claim detection's shadow sample rate and protected-index
-    cap (#148), and the neighborhood size above which a repair is a ``cascade``
+    cap (#148), declared salience's shadow sample rate (#1108), and the neighborhood size
+    above which a repair is a ``cascade``
     (``cascade_threshold``, #151), and when a shadowed gate tightening may be promoted
     (``gate_promotion_min_cases`` escalations of the shape in its shadow window, of which a
     share of at least ``gate_promotion_min_agreement`` agreed with the model; #155). The gate,
@@ -1530,6 +1532,13 @@ class VerifySettings(BaseModel):
     )
     """The share of ``gated`` renders whose extraction still runs after the turn commits, to
     record what gating missed (FR-OBS-4; #148). Not quality-relevant: it changes no render."""
+    salience_shadow_sample_rate: Annotated[StrictFloat, PROSPECTIVE] = Field(
+        default=DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE, ge=0.0, le=1.0
+    )
+    """The share of ``commitment.salience = declared`` turns whose model salience still runs
+    after the turn commits, to record the salient spans the render's declarations missed
+    (#1108, ADR-233; ``GET /admin/evals/salience-shadow``). Not quality-relevant: it changes no
+    render."""
     protected_index_max: Annotated[StrictInt, PROSPECTIVE] = Field(
         default=DEFAULT_PROTECTED_INDEX_MAX, ge=1, le=PROTECTED_INDEX_MAX_LIMIT
     )

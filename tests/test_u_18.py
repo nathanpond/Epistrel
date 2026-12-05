@@ -98,6 +98,7 @@ EXPECTED: dict[type[BaseModel], dict[str, ConfigClass]] = {
         "neighborhood_max_facts": ConfigClass.prospective,
         "entailment_max_records": ConfigClass.prospective,
         "extraction_shadow_sample_rate": ConfigClass.prospective,
+        "salience_shadow_sample_rate": ConfigClass.prospective,
         "protected_index_max": ConfigClass.prospective,
         "cascade_threshold": ConfigClass.prospective,
         "gate_promotion_min_cases": ConfigClass.prospective,

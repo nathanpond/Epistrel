@@ -2800,6 +2800,16 @@ def _steps() -> list[Step]:
             ),
             lambda e, ids: _extraction_shadow_report(e),
         ),
+        # -- declared salience's shadow report (#1108): the same fixed window
+        Step(
+            "salience_shadow_report",
+            lambda ids: Rest(
+                "GET",
+                "/admin/evals/salience-shadow",
+                params={"from": SHADOW_FROM.isoformat(), "to": SHADOW_TO.isoformat()},
+            ),
+            lambda e, ids: _salience_shadow_report(e),
+        ),
         # -- the re-embed run (#138): no model change yet, so nothing to report or retry
         Step(
             "reembed_status",
@@ -4277,6 +4287,13 @@ async def _extraction_shadow_report(engine: Engine) -> dict[str, Any]:
 
     found = await engine.extraction_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
     return dump(ExtractionShadowBody.of(found))
+
+
+async def _salience_shadow_report(engine: Engine) -> dict[str, Any]:
+    from epistrel.api.routes.admin.verify import SalienceShadowBody
+
+    found = await engine.salience_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
+    return dump(SalienceShadowBody.of(found))
 
 
 GATE_SHAPE = "eval|c03|test|affirmed"

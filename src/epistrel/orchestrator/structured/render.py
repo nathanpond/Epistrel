@@ -74,6 +74,11 @@ wrong and is retried within the deployment's ``structured_retry_budget``:
   character by name (``resolve_cast``) is its own;
 - ``propositions`` are #140's text sketches (subject, relation, object, time, negated, and the
   predicate's qualifiers it names, #151);
+- #1108: under ``commitment.salience = declared`` (only then: ``render_schema(declare_salience)``
+  and the prompt's ``SALIENCE_INSTRUCTION``) an observable beat may declare ``salient: [{span,
+  proposition_sketch}]`` (``SalientBeatDecl``) and the render ``characters``, mirroring
+  ``salience_detection``'s ``SalienceResult``; the spans are located and merged by
+  ``orchestrator.commit.salience`` (``declared_salience``);
 - ``introduces`` names each new character a beat introduces (``{name, age?, age_range?,
   clue?}``): an age is 0 to 150, inside the range when one is given;
 - ``steps`` (#168, FR-TURN-12; a character's render only, at most ``render.max_beats``) declares
@@ -161,7 +166,13 @@ from epistrel.orchestrator.images.auto import IllustrateHints
 from epistrel.orchestrator.models.access import ModelAccessLayer
 from epistrel.orchestrator.models.adapter import Message, ModelParams
 from epistrel.orchestrator.models.errors import ModelUnavailable
-from epistrel.orchestrator.models.registry import GENERATION, GenerationInputs
+from epistrel.orchestrator.models.registry import (
+    GENERATION,
+    SALIENCE_MAX_CHARACTERS,
+    SALIENCE_QUOTE_MAX,
+    GenerationInputs,
+    SalienceSketch,
+)
 from epistrel.orchestrator.models.structured import Uncertain, correct_once, corrected, feedback
 
 log = logging.getLogger(__name__)
@@ -292,12 +303,14 @@ _SAY_ONLY: dict[str, frozenset[str]] = {
     "location": frozenset({"narration"}),
     "cites": frozenset({"think"}),
     "step": _ACTS,
+    "salient": frozenset({"say", "do", "narration"}),
 }
 """The beat fields only some kinds declare (``RenderedBeats._structure``): ``intent`` a
 ``say``'s, ``visibility`` a ``latent``'s, the perception qualifiers (#161) the kinds they
 apply to: narrowing a ``say``'s, widening a ``say``'s or a ``do``'s, ``location`` a
 narration's; ``cites`` a ``think``'s (#166: the cause a new belief rests on); and ``step`` a
-``say``'s or a ``do``'s (#168: the ``act`` step that owns it)."""
+``say``'s or a ``do``'s (#168: the ``act`` step that owns it); #1108's ``salient`` an observable
+beat's (``say``, ``do``, ``narration``: what salience reads)."""
 _KIND_GROUPS = (("say",), ("latent",), ("do",), ("think",), ("narration",))
 
 
@@ -882,6 +895,44 @@ _QUALIFIER_FIELDS = (
 )
 
 
+MAX_DECLARED_SALIENT = 5
+"""The most salient spans one beat may declare (#1108)."""
+
+
+class SalientDecl(_Strict):
+    """A span a beat declares salient (#1108, ``commitment.salience = declared``), as
+    ``salience_detection`` names one (``SalientQuote``, without the beat: it is the beat's own):
+    the span's exact words, located in the beat's text by search, and the proposition it
+    raises."""
+
+    span: str = Field(min_length=1, max_length=SALIENCE_QUOTE_MAX)
+    proposition_sketch: SalienceSketch
+
+
+class SalientBeatDecl(BeatDecl):
+    """A beat of a render that declares its salience (#1108): ``BeatDecl`` with the optional
+    ``salient`` spans (an observable beat's; one on a ``think`` or a ``latent`` is ignored)."""
+
+    salient: list[SalientDecl] = Field(default_factory=list, max_length=MAX_DECLARED_SALIENT)
+
+
+SALIENCE_INSTRUCTION = (
+    "Salience: when a `say`, `do` or `narration` beat draws attention to something the story "
+    "must settle later (an unexplained event, an object singled out, something out of place, a "
+    "threat, a clue, a question left hanging, an arrangement announced for later), list it in "
+    "that beat's `salient` as `{span, proposition_sketch}`: `span` the beat's exact words that "
+    "draw the attention, copied verbatim, and `proposition_sketch` the proposition it raises "
+    '(`subject`, `relation`, `object`; "someone" or "something" for what is left unknown). '
+    "Background texture (the room, the weather, small talk, routine actions) is never salient: "
+    "leave `salient` out when nothing is. List in `characters` each figure the render singles "
+    "out as a person who will matter (named or described, not among those present), by the "
+    "words that name them."
+)
+"""#1108: the render's salience instruction (after the beat rules), sent only when the story's
+``commitment.salience`` is ``declared`` (the schema then has the ``salient`` and ``characters``
+fields)."""
+
+
 StepKind = Literal["observe", "believe", "act", "time"]
 ConfidenceName = Literal["unknown", "suspected", "believed", "known"]
 
@@ -1213,6 +1264,9 @@ class RenderedBeats(_Strict):
     illustrates: ClassVar[bool] = False
     """#265 (FR-IMG-6): whether the schema has the optional ``illustrate`` hints (the story is
     ``auto``); otherwise an emitted ``illustrate`` is ignored, never validated."""
+    declares_salience: ClassVar[bool] = False
+    """#1108: whether the schema has the optional ``salient`` spans and ``characters`` (the
+    story is ``commitment.salience = declared``)."""
 
     @model_validator(mode="before")
     @classmethod
@@ -1286,6 +1340,10 @@ class RenderedBeats(_Strict):
     def latent_holder_repairs(self) -> int:
         """#750: the latent beats whose named holder was repaired to ``canon``."""
         return self._latent_holder_repairs
+
+    def declared_characters(self) -> list[str]:
+        """#1108: the render's declared ``characters`` (none when it was not asked)."""
+        return [c.strip() for c in getattr(self, "characters", None) or () if c.strip()]
 
     def hints(self) -> list[Any]:
         """#265: the render's valid ``illustrate`` hints (none when it was not asked)."""
@@ -1424,6 +1482,7 @@ def render_schema(
     clock_fixed: bool = False,
     items: Callable[[str], bool] | None = None,
     illustrate: bool = False,
+    declare_salience: bool = False,
 ) -> type[RenderedBeats]:
     """The beat schema of one render: a character's (``actor_id``) or the narrator's
     (``None``), with ``render.max_beats`` as the beats' ``max_items``; #187: the story's States
@@ -1432,19 +1491,28 @@ def render_schema(
     whether an effect's ``consideration`` names an entity of the story; #265: ``illustrate``,
     the optional ``illustrate`` hints (``auto.IllustrateHints``: invalid entries dropped, never
     a structural failure); #750: ``cast_names``, the cast's names by id, which a latent's
-    knowers may be given by."""
+    knowers may be given by; #1108: ``declare_salience``, the optional per-beat ``salient``
+    spans and the render-level ``characters`` (``commitment.salience = declared``)."""
     name = "NarratorRender" if actor_id is None else "CharacterRender"
     extra: dict[str, Any] = {}
     if illustrate:
         extra["illustrate"] = (IllustrateHints, Field(default_factory=list))
+    beat_decl: type[BeatDecl] = BeatDecl
+    if declare_salience:
+        beat_decl = SalientBeatDecl
+        extra["characters"] = (
+            list[Annotated[str, Field(min_length=1, max_length=NAME_MAX)]],
+            Field(default_factory=list, max_length=SALIENCE_MAX_CHARACTERS),
+        )
     model = create_model(
         name,
         __base__=RenderedBeats,
-        beats=(Annotated[list[BeatDecl], Field(min_length=1, max_length=max_beats)], ...),
+        beats=(Annotated[list[beat_decl], Field(min_length=1, max_length=max_beats)], ...),  # type: ignore[valid-type]
         steps=(Annotated[list[StepDecl], Field(max_length=max_beats)], Field(default_factory=list)),
         **extra,
     )
     model.illustrates = illustrate
+    model.declares_salience = declare_salience
     model.actor_id = actor_id
     model.player_id = player_id
     model.cast_ids = frozenset(cast_ids)
@@ -1838,6 +1906,7 @@ __all__ = [
     "RENDER_INVALID_STRUCTURE",
     "RENDER_TOKEN_FACTOR",
     "RENDER_UNAFFORDED",
+    "SALIENCE_INSTRUCTION",
     "STRUCTURED",
     "AgeMatch",
     "AgeRepair",
@@ -1847,6 +1916,8 @@ __all__ = [
     "IntroductionDecl",
     "PropositionSketch",
     "RenderedBeats",
+    "SalientBeatDecl",
+    "SalientDecl",
     "StepDecl",
     "TrackedState",
     "VisibilityDecl",

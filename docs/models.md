@@ -78,6 +78,7 @@ Writes the reply of a Lite turn from the story's prompt sections; in a structure
 | `belief_steps` | `constraint` |
 | `clock_contract` | `constraint` |
 | `illustrate_instruction` | `constraint` |
+| `salience_instruction` | `constraint` |
 | `player_input.name` | `player_input` |
 | `player_input.say` | `player_input` |
 | `player_input.do` | `player_input` |
@@ -334,7 +335,7 @@ Tells content placed to be noticed from background texture in one render's beats
 
 - **Hot path:** yes
 - **Default model:** the `default` row of `model_config`, unless the purpose has its own
-- **Template:** `salience.j2`
+- **Template:** `salience.j2`; variants: declared `salience_declared.j2`
 - **Capability floor:** structured output: constrained `json_schema` decoding, or output reliable enough to parse, validate and retry; minimum context 8,192 tokens
 - **Returns:** `SalienceResult` (`salient`, `texture`, `characters`, `confidence`), validated strictly; its free text is author-facing
 
@@ -415,6 +416,7 @@ Rewrites one beat of a structured render that contradicted canon or asserted wha
 | `belief_steps` | `constraint` |
 | `clock_contract` | `constraint` |
 | `illustrate_instruction` | `constraint` |
+| `salience_instruction` | `constraint` |
 | `player_input.name` | `player_input` |
 | `player_input.say` | `player_input` |
 | `player_input.do` | `player_input` |

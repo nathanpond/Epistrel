@@ -319,13 +319,14 @@ async def _salient_references(
     registry: Any,
     budget: TurnBudget,
 ) -> None:
-    """#228 (#146): under ``rules_and_model`` salience, the turn's reply read by the
+    """#228 (#146): under ``rules_and_model`` (#1108: or ``declared``: an imported reply declared
+    nothing, so the model is its only reader) salience, the turn's reply read by the
     ``salience_detection`` purpose (the live entry point, ``detect_salience``), each salient
     span kept as a reference on its message (in place). The player's input is never read."""
     from epistrel.orchestrator.commit import salience
     from epistrel.orchestrator.models.registry import SceneContext
 
-    if salience.salience_mode(settings) != "rules_and_model":
+    if salience.salience_mode(settings) not in ("rules_and_model", "declared"):
         return
     read = [(n, m) for n, m in enumerate(messages) if m.kind in salience.RULE_KINDS]
     if not read:

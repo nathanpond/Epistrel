@@ -193,6 +193,28 @@ The stub's default render declares no proposition, so every `say` and `do` beat 
 - Full's detection stage makes two calls per primary (one `extraction_backstop`, one `salience_detection`). Interactive makes no `salience_detection` call in either variant (the renders declare salience or have no open reference). With complete renders gating calls no extraction in the detection stage; the one `extraction_backstop` left per turn is the composed message's, which is always read.
 - With the stub's default renders gating still reads every render (one call per primary), so only the salience call is saved: −49 %, just short of #1109's 50 %. The acceptance is asserted on the `complete` variant.
 - The `complete` variant adds 2 `belief_adjudication` calls per turn under both profiles (the declared location is testimony), which is why its wall times are above the default's.
+
+### Time to first delivery (P-12, #1130)
+
+**Run:** 2026-12-05, branch `m12r25/1130` over `69052e32`, on the same Mac, but the host was heavily loaded by other work during the run (load average 115–275 on 16 cores). The engine's own time is inflated, so read the wall-clock figures as an upper bound. The model-call counts are not affected by load. Interactive preset, the stub at **1.5 s per call**, 1 warm-up turn then 8 measured turns per scenario (`tests/perf/test_p_12.py::test_p_12__benchmark`; PR CI runs it at 1.0 s and 3 turns).
+
+```
+EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \
+EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k benchmark -s
+```
+
+| Renders | Primaries | Delivery | First delivery p50 / p90 (ms) | Gap between speakers, mean (ms) | Total p50 (ms) | Phase 0 (Full, whole) p50 (ms) |
+|---|---|---|---|---|---|---|
+| complete | 1 | whole | 10,791 / 11,483 | — | 11,134 | 8,540 |
+| complete | 1 | progressive | 4,171 / 4,504 | — | 9,477 | 8,540 |
+| complete | 3 | whole | 15,336 / 18,861 | — | 15,577 | 17,983 |
+| complete | 3 | progressive | **2,810** / 3,245 | 2,373 | 12,282 | 17,983 |
+| incomplete | 3 | progressive | 4,665 / 5,044 | 5,683 | 16,982 | 17,983 |
+
+- NFR-PERF-9: a three-primary progressive turn delivers its first speaker at a p50 of 2.8 s, under the 3.5 s bound, against 18 s for the Phase 0 whole turn. The first delivery waits on exactly one model call, the first speaker's render, on every turn. The test asserts that count on any host. It asserts the wall-clock bound only on the reference host.
+- With `incomplete` renders (a `say` that declares no proposition), gated extraction reads each render before its speaker settles. The first delivery then waits on two calls (render and `extraction_backstop`), and the gaps double.
+- Under `whole` the first delivery is the finished response. The one-primary rows sit above Phase 0 because of the host load. On the CI-default run on the same host (1.0 s per call, 3 turns), the same rows were 7.8 s (`whole`) and 2.5 s (`progressive`), and the three-primary progressive first delivery was 2.6 s.
+- The paid run on `claude-haiku-5-5` (`test_p_12__haiku`, `live_model`) is reported on #1130.
 <!-- stub-latency-baseline:end -->
 
 ## History

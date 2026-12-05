@@ -7878,6 +7878,16 @@
             "description": "How a ``simultaneous`` turn settles two primaries' conflicting actions on one object\n(FR-MULTI-8; #175): ``request_order`` (the earlier-named primary's action stands),\n``director`` (one optional narrator call chooses the winner; request order when it cannot\nbe made) or ``state:<name>`` (a numeric State of the story; #188).\n``None``: ``request_order``. The loser's action is repaired in character as an attempt. A\nrequest overrides it. Prospective.",
             "title": "Simultaneous Tie Break"
           },
+          "speculate": {
+            "default": "off",
+            "description": "Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a\n``sequential`` turn with several primaries, the next primary's render and first output\ncheck start while the one before it is being checked, against that one's unchecked beats,\npaid only from what no reservation holds (the least important optional work). Once the\nearlier primary settles, the next one's prompt is rebuilt: the early render is kept only\nwhen the prompt is byte-identical (the call the sequential path would have made), and is\ndiscarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)\nrenders each primary after the one before it settles. No effect in a ``simultaneous``\nturn, with one primary, or under Lite. Prospective.",
+            "enum": [
+              "off",
+              "on"
+            ],
+            "title": "Speculate",
+            "type": "string"
+          },
           "turn_concurrency": {
             "default": "reject",
             "description": "Same-story turn concurrency (FR-CONC-5): ``reject`` refuses an overlapping turn as busy\n(423 ``story_busy``), ``queue`` queues it in a per-story FIFO (#63). Stored in its own\n``stories`` column. Prospective: a change applies to requests that arrive after it.",
@@ -23132,7 +23142,7 @@
                 "type": "null"
               }
             ],
-            "description": "The turn stage the call's budget charged it to (#456), from the budget's per-kind accounting (`turn_report.budget.used_by_kind` counts the same keys): `render` (a character's render), `narrator` (the narrator's render), `extraction`, `composed` (the composed message's claim detection), `guardrail`, `salience`, `entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, `director_tiebreak`, `age_repair`, or the call's purpose for a call no stage names. Absent for a call made outside a turn's budget.",
+            "description": "The turn stage the call's budget charged it to (#456), from the budget's per-kind accounting (`turn_report.budget.used_by_kind` counts the same keys): `render` (a character's render), `narrator` (the narrator's render), `extraction`, `composed` (the composed message's claim detection), `guardrail`, `salience`, `entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, `director_tiebreak`, `age_repair`, `speculation` (#1117: a discarded next-speaker speculation's call, or an adopted one's context call; no part of the turn), or the call's purpose for a call no stage names. Absent for a call made outside a turn's budget.",
             "title": "Stage"
           },
           "tokens_in": {
@@ -56392,6 +56402,21 @@
             ],
             "title": "Simultaneous Tie Break"
           },
+          "speculate": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speculate"
+          },
           "turn_concurrency": {
             "anyOf": [
               {
@@ -56764,6 +56789,23 @@
             "default": null,
             "description": "How a ``simultaneous`` turn settles two primaries' conflicting actions on one object\n(FR-MULTI-8; #175): ``request_order`` (the earlier-named primary's action stands),\n``director`` (one optional narrator call chooses the winner; request order when it cannot\nbe made) or ``state:<name>`` (a numeric State of the story; #188).\n``None``: ``request_order``. The loser's action is repaired in character as an attempt. A\nrequest overrides it. Prospective.",
             "title": "Simultaneous Tie Break"
+          },
+          "speculate": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a\n``sequential`` turn with several primaries, the next primary's render and first output\ncheck start while the one before it is being checked, against that one's unchecked beats,\npaid only from what no reservation holds (the least important optional work). Once the\nearlier primary settles, the next one's prompt is rebuilt: the early render is kept only\nwhen the prompt is byte-identical (the call the sequential path would have made), and is\ndiscarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)\nrenders each primary after the one before it settles. No effect in a ``simultaneous``\nturn, with one primary, or under Lite. Prospective.",
+            "title": "Speculate"
           },
           "turn_concurrency": {
             "anyOf": [
@@ -91782,6 +91824,7 @@
                           "required_providers",
                           "sequence_order",
                           "simultaneous_tie_break",
+                          "speculate",
                           "turn_concurrency",
                           "turn_deadline",
                           "turn_queue_max"
@@ -104675,7 +104718,7 @@
         ]
       },
       "patch": {
-        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `primary_selection` (`requested` | `addressed`: under per-character renders, whether every requested character renders, the default, or only those the player's input names or addresses, plus the turn actor, the first requested one when it addresses none; the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn renders, the rest reacting), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), `delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final when it settles, a later beat conflicting with a settled one is the one repaired, the audience filter is forward-only and the message is the unpolished assembly of the parts; default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, `reason: delivery_mode_conflict`), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority` and `co_author_knowledge` is prospective: it applies to requests that arrive after the write, never to a turn already running; those four are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
+        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `primary_selection` (`requested` | `addressed`: under per-character renders, whether every requested character renders, the default, or only those the player's input names or addresses, plus the turn actor, the first requested one when it addresses none; the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn renders, the rest reacting), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), `delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final when it settles, a later beat conflicting with a settled one is the one repaired, the audience filter is forward-only and the message is the unpolished assembly of the parts; default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, `reason: delivery_mode_conflict`), `speculate` (`off` | `on`: under `on` a sequential turn starts the next primary's render while the one before it is checked, and keeps it only when its prompt, rebuilt once that primary settles, is byte-identical; default `off`), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority` and `co_author_knowledge` is prospective: it applies to requests that arrive after the write, never to a turn already running; those four are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
         "operationId": "update_story_settings",
         "parameters": [
           {

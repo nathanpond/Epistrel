@@ -68,6 +68,11 @@ a single shared "current" value:
 - ``run_branches`` runs coroutines concurrently, each in its own ``branch()`` and its own
   ``recording()``, and merges their call logs into the turn's in branch order
   (``orchestrator.ratings.suggest``'s pattern), whatever order they finish in.
+- ``branch(isolated=True)`` (#1117, ADR-240) is a frame whose first attempts spend its own held
+  slots and then only the unreserved remainder, never an enclosing scope's held slot:
+  next-speaker speculation holds its calls there (``try_optional(SPECULATION, …)``), so it never
+  spends a safety reservation. ``recharge`` moves a discarded speculation's calls to the
+  ``speculation`` kind.
 
 With no branch open and one task, every value and every call log is what it was before.
 """
@@ -135,6 +140,11 @@ POLISH = "polish"
 INPUT_ACTS = "input_acts"
 """#523: the extraction call that reads what the player's ``do`` shows its witnesses (optional,
 after testimony: unfunded, the act is observed with what detection found in it)."""
+SPECULATION = "speculation"
+"""#1117 (ADR-240): next-speaker speculation, the least important optional work: a later
+primary's render and first output check started early in a ``branch(isolated=True)``, paid
+only from the unreserved remainder. Its calls are charged to their own kinds; a discarded
+speculation's are moved to this kind (``recharge``)."""
 OPTIONAL_PRIORITY = (
     SALIENCE,
     DIRECTOR_ORDER,
@@ -146,10 +156,11 @@ OPTIONAL_PRIORITY = (
     INPUT_ACTS,
     REPAIR,
     POLISH,
+    SPECULATION,
 )
 """Optional work, most important first: the pool is spent in this order (NFR-PERF-7 gives
 polish up first, then repairs, then testimony adjudication, then entailment, then time
-estimation)."""
+estimation). #1117: speculation is given up before any of them."""
 ADAPTER_GATED = frozenset({SALIENCE, ENTAILMENT})
 """The optional kinds no ``try_optional`` grant precedes: the Model Access Layer's
 ``affordable`` check is their only gate, so it keeps them off every reserved slot (#182)."""
@@ -170,6 +181,7 @@ KIND_PURPOSES = {
     FOLLOW_UP: "generation",
     DIRECTOR_ORDER: "generation",
     DIRECTOR_TIEBREAK: "generation",
+    SPECULATION: "generation",
 }
 """#602: the purpose whose latency estimate times a call of each kind (a kind's own purpose;
 the render-like kinds ``generation``)."""
@@ -206,6 +218,8 @@ class _Holds:
     held: int = 0
     parent: _Holds | None = None
     open: bool = True
+    isolated: bool = False
+    """#1117: a first attempt inside never spends an enclosing scope's held slot."""
 
 
 _STAGES: ContextVar[Mapping[object, str]] = ContextVar(
@@ -395,6 +409,12 @@ class TurnBudget:
             return self.can_afford_unreserved()
         kind = self.kind_of(purpose)
         remaining = self.remaining_calls
+        scope = self._scope()
+        if scope.isolated and scope.held <= 0:
+            # #1117: an isolated branch past its own held slots spends only the remainder.
+            if kind in OPTIONAL_PRIORITY and (self._denied_ahead(kind) or not self.can_start(kind)):
+                return self._deny(kind)
+            return self.can_afford_unreserved(1 + self._ahead_of(kind))
         if kind is not None and self.named.get(kind, 0) > 0:
             return remaining is None or remaining >= 1
         if kind in OPTIONAL_PRIORITY and (self._denied_ahead(kind) or not self.can_start(kind)):
@@ -422,13 +442,17 @@ class TurnBudget:
         scope.held = min(scope.held, max(0, calls))
 
     @contextmanager
-    def branch(self) -> Iterator[None]:
+    def branch(self, *, isolated: bool = False) -> Iterator[None]:
         """#1116: the block's holds are its own. ``held``, ``hold`` and ``release_to`` act on a
         new frame (nested in the current one), so no release inside frees another task's held
         slots, and none outside frees the block's. A first attempt inside spends the frame's
         held slot, else the nearest enclosing scope's. Slots the block leaves unspent are
-        released when it ends. Run each concurrent task's work in one (``run_branches``)."""
-        frame = _Holds(parent=self._scope())
+        released when it ends. Run each concurrent task's work in one (``run_branches``).
+
+        ``isolated`` (#1117): a first attempt inside spends the frame's own held slot, else only
+        what no reservation holds (never an enclosing scope's held slot or a named one), as
+        next-speaker speculation must."""
+        frame = _Holds(parent=self._scope(), isolated=isolated)
         self._frames.append(frame)
         token = _FRAMES.set({**_FRAMES.get(), self._key: frame})
         try:
@@ -444,6 +468,8 @@ class TurnBudget:
         nearest enclosing scope holding one (#1116); ``None`` when none does."""
         scope: _Holds | None = self._scope()
         while scope is not None and scope.held <= 0:
+            if scope.isolated:
+                return None  # #1117: never an enclosing scope's
             scope = scope.parent
         return scope
 
@@ -533,6 +559,18 @@ class TurnBudget:
     def settle_optional(self, kind: str) -> None:
         """``kind``'s optional work is done (or skipped): its pre-allocation goes back."""
         self.pending.pop(kind, None)
+
+    def recharge(self, kinds: Sequence[str | None], to: str) -> None:
+        """#1117: count calls already charged to ``kinds`` (one entry per call) under ``to``
+        instead (a discarded speculation's calls: made, counted in ``used``, but no part of the
+        turn). ``used`` is unchanged."""
+        for kind in kinds:
+            if kind is None or self.used_by_kind.get(kind, 0) <= 0:
+                continue
+            self.used_by_kind[kind] -= 1
+            if not self.used_by_kind[kind]:
+                del self.used_by_kind[kind]
+            self.used_by_kind[to] = self.used_by_kind.get(to, 0) + 1
 
     def try_optional(self, kind: str, cost: int) -> bool:
         """Optional work of ``kind`` costing ``cost`` calls: when the unreserved remainder, less
@@ -744,6 +782,7 @@ __all__ = [
     "PURPOSE_KINDS",
     "REPAIR",
     "SALIENCE",
+    "SPECULATION",
     "TIME_ESTIMATION",
     "Claim",
     "TurnBudget",

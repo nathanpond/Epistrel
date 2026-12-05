@@ -59,6 +59,9 @@ The registry holds:
   have skipped, whether skipping agreed;
 - ``epistrel_multi_turns_total{mode}`` and ``epistrel_director_order_total{outcome}``: #174's
   sequential turns with several primaries and the director's ordering of them;
+- ``epistrel_speculation_total{outcome}`` (#1117, ADR-240): next-speaker speculations, by
+  outcome: ``adopted`` (the early render kept), ``discarded`` (its prompt differed, it failed,
+  or it needed what it may not do) or ``unafforded`` (the remainder or the deadline refused it);
 - ``epistrel_turn_degradation_total{step}`` (#456): each degradation step a committed turn took
   (NFR-PERF-7's and every other stage's, the names its ``degradation`` lists), counted at the
   turn's commit (``count_degradation``); a name outside the identifier grammar is ``other``;
@@ -198,6 +201,13 @@ DIRECTOR_ORDER = Counter(
     "The director's ordering of a sequential turn's primaries (#174), by outcome: director (its "
     "order taken, a subset completed in request order) or skipped (request order: the budget, "
     "the model or an invalid answer).",
+    ("outcome",),
+)
+SPECULATIONS = Counter(
+    "epistrel_speculation",
+    "Next-speaker speculations in sequential turns (#1117, ADR-240), by outcome: adopted (the "
+    "early render was kept), discarded (its prompt differed, it failed, or it needed work it "
+    "may not do), or unafforded (the unreserved remainder or the deadline refused it).",
     ("outcome",),
 )
 CHARACTERS_MODELED = Counter(
@@ -768,6 +778,7 @@ __all__ = [
     "REQUEST_BUCKETS",
     "RETIREMENTS",
     "SANITIZES",
+    "SPECULATIONS",
     "TESTIMONY_OUTCOMES",
     "THUNKS",
     "TURN_DEGRADATION",

@@ -36,7 +36,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
 | FR-API | §17 | 092, 138, 228 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -49,8 +49,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238 |
-| NFR-DETERM | §20 | 045, 080, 232, 236, 238 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240 |
+| NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
@@ -303,6 +303,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239 |
 | 238 | The turn budget accounts for overlapping model calls per task | Current | — |
 | 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Current | — |
+| 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
 
 ---
 
@@ -3059,6 +3060,32 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Clock advances are recorded per speaker stage from the sequential timing up to its last beat. The completion records those after the last committed beat, so a due-event cut (#196) at the completion never re-times a committed stage.
 - `run_with_revalidation` also decides a refusal raised inside `generate`, which only a progressive stage raises.
 - Tests: `tests/integration/test_m12_1113_stages.py` (three stages and their revisions, the held slot under `reject` and `queue`, history while it runs, the deadline, a model failure and its same-key retry, a discard between stages, an interrupted turn, a rebase at stage 2, the synchronous refusal and its `whole` complement), and `tests/integration/test_m12_1112_invariant.py` (every S-SEQUENTIAL and I-12 scenario forced progressive, now committing stages).
+
+### ADR-240 — Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt
+
+**Status:** Accepted. Amends FR-MULTI-11 in wording only (foreseen by ADR-236's consequences).
+**Context:** #1117, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29). In a `sequential` turn primary N+1 renders only after N's beats are verified and repaired (FR-MULTI-11), so the gap between two speakers is N's check and repair plus N+1's render. Most of the time N's beats come out of the check unchanged (the steering work keeps the rewrite rate low), so N+1's prompt built from N's unchecked beats is the prompt it would have had anyway. ADR-238 (#1116) made `TurnBudget` safe for calls that overlap inside one turn.
+**Decision:** applied by #1117 (FR-MULTI-11, NFR-PERF-7, NFR-DETERM-1; NFR-PERF-6's budget).
+- **The setting.** A story setting `speculate` (`off` | `on`, default `off`; prospective; wired like `delivery`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). It has no effect in a `simultaneous` turn, with one primary, or under Lite.
+- **What runs early.** Under `on`, right after N's output gate (and before its check), N+1's context, render and first output check start as a task against a provisional stage: the turn's stage plus N's unchecked beats.
+- **Adoption is exact.** Once N has settled, N+1's `generation` inputs are rebuilt from the real stage and the prompt hashes compared (`Rendered.prompt_hash`). The speculative render is adopted only when the hash is equal, and when everything else the render read is what the settled path reads: its first beat number, its schema's inputs, the guard contexts of its output check (recomputed over N's settled beats), and read-set keys that agree with the turn's. Its output check must also have passed at the first attempt, with no structure retry and no introduction repair, because a retry's affordability depends on the budget at the moment it is asked. Otherwise it is discarded and N+1 renders as under `off`, from the rebuilt context.
+- **Lowest priority, never a reservation.** Speculation is a new optional kind, `speculation`, last in `OPTIONAL_PRIORITY`. Its render and first output checks are held by `try_optional` in an isolated `branch()` (`branch(isolated=True)`), whose first attempts spend its own held slots and then only the unreserved remainder, never a held or named slot of the turn. It starts only when the remainder also leaves one call for each optional kind the profile runs, and when `can_start` says it could still start before the deadline; once any other optional kind was refused, it is too.
+- **Shared state is isolated.** The task has its own call log (`recording()`) and its own read set; its context reads the exposure-adjudication memo and never adjudicates (a speculation needing an adjudication no earlier render made stops and is discarded), and the memo itself is task-safe (one adjudication per exposure however many tasks need it). Its read-set keys join the turn's only on adoption.
+- **Accounting.** On adoption the speculative render and output check join `model_calls` where the sequential path makes them, and the slots held for N+1's render are released as its output gate releases them. Its context's calls (the rebuild made the real ones) and every call of a discarded speculation join `model_calls` with `stage: speculation`; they stay in `turn_report.budget.used`, under `used_by_kind.speculation`. `turn_report.multi.speculation` reports `{started, adopted, discarded, latency_ms}` and `epistrel_speculation_total{outcome}` counts `adopted`, `discarded` and `unafforded` (content-free enums, invariant 3).
+- **FR-MULTI-11 in wording.** Each beat is still verified before the next character's render is *used*. A render started earlier against unverified beats is kept only when its prompt is byte-identical to the one built from the verified beats, so later characters still build only on verified events.
+
+**Alternatives considered:**
+- Adopting on a looser test (the same beats as perceived, or a similar prompt): the adopted render would be one the sequential path never made, against "later characters build only on verified events" and the determinism comparator.
+- Funding speculation from N+1's held slots: a discarded speculation would leave N+1's render to the remainder, so a safety reservation would be spent on optional work.
+- Letting the speculation adjudicate exposures: a discarded one would leave a model call, a testimony charge and a degradation entry the sequential path never made.
+- Speculating two speakers ahead: N+2's prompt depends on N+1's checked beats as well, so its hit rate is the product of two, for twice the wasted calls.
+
+**Consequences:**
+- Under `off`, the default, nothing changes (NFR-DETERM-1). An adopted speculation's committed turn equals the same turn under `off` under the comparator, `multi.speculation` and the `stage: speculation` calls aside; a discarded one's too, as N+1 then renders as under `off`.
+- No prompt, template, schema or model parameter changes: an adopted render sends exactly the sequential path's prompt. A discarded speculation is extra calls (at most N+1's render and first output checks, and its context's embeddings), paid only from the unreserved remainder.
+- Progressive turns (ADR-236): the speculation is resolved when N+1's turn comes, after N has settled; a stage commit between them is read by the rebuild like any settled state.
+- The stub-latency benchmark (`tests/perf/test_speculation_latency.py`, three primaries, progressive, Interactive) measures the gap between speakers under `off` and `on`.
+- Tests: `tests/integration/test_m12_1117_speculation.py` (adopted, discarded after a repair, a budget too tight to speculate, each identical to `off` under the comparator; the setting and `off`'s complement) and `tests/test_m12_1117_speculation_budget.py`.
 
 ---
 

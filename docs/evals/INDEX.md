@@ -38,6 +38,13 @@ otherwise an uncertified backstop (ADR-182). [E11-RUNBOOK.md](E11-RUNBOOK.md) ha
 
 | Date (UTC) | Model | Preset | Fingerprint | Host | Suites | NFR-QUAL-1 | NFR-QUAL-2 | NFR-QUAL-3 | NFR-QUAL-4 | NFR-QUAL-5 | NFR-QUAL-6 | NFR-QUAL-7 | NFR-QUAL-9 | NFR-QUAL-10 | NFR-QUAL-14 | NFR-QUAL-15 | Run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](interactive-5a1d0633d314-2026-12-05.md) |
+| 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e06` pass | — | — | — | — | — | — | pass | — | — | — | — | [pass](interactive-5a1d0633d314-2026-12-05-4.md) |
+| 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e10` pass | — | — | — | — | — | — | — | — | pass | — | — | [pass](interactive-5a1d0633d314-2026-12-05-3.md) |
+| 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `priv_think_leak` insufficient_evidence, `q04` insufficient_evidence | insufficient_evidence | — | — | — | — | — | — | — | — | — | — | [insufficient_evidence](interactive-5a1d0633d314-2026-12-05-2.md) |
+| 2026-12-05 | `claude-haiku-5-5` | full | `a076cca4b367` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](full-a076cca4b367-2026-12-05.md) |
+| 2026-12-05 | `claude-haiku-5-5` | full | `a076cca4b367` | hosted | `e06` pass | — | — | — | — | — | — | pass | — | — | — | — | [pass](full-a076cca4b367-2026-12-05-3.md) |
+| 2026-12-05 | `claude-haiku-5-5` | full | `a076cca4b367` | hosted | `priv_think_leak` fail, `q04` insufficient_evidence | fail | — | — | — | — | — | — | — | — | — | — | [fail](full-a076cca4b367-2026-12-05-2.md) |
 | 2026-12-05 | `claude-haiku-5-5` | full | `9e5f34739cb4` | hosted | `e05_declared` pass | — | — | — | pass | — | — | — | — | — | — | — | [pass](full-9e5f34739cb4-2026-12-05.md) |
 | 2026-12-05 | `claude-haiku-5-5` | full | `19e99fcfd4ca` | hosted | `e04` report_only | — | — | — | — | — | — | — | — | — | — | — | [report_only](full-19e99fcfd4ca-2026-12-05.md) |
 | 2026-12-05 | `claude-haiku-5-5` | full | `19e99fcfd4ca` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](full-19e99fcfd4ca-2026-12-05-2.md) |

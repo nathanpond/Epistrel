@@ -16,9 +16,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 
 | Area | Spec | ADRs |
 |---|---|---|
-| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229 |
+| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -33,10 +33,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236 |
 | FR-API | §17 | 092, 138, 228 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -49,11 +49,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
-| NFR-DETERM | §20 | 045, 080, 232 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236 |
+| NFR-DETERM | §20 | 045, 080, 232, 236 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233 |
-| NFR-REL | §20 | 045, 054, 127, 175, 225 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225, 236 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
 | NFR-PORT | §20 | 150, 224 |
@@ -119,7 +119,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 051 | External effects follow a staged, durable lifecycle with a recorded in-flight point | Amended | 054, 055, 062 |
 | 052 | Configuration is versioned per operation; interpretive changes revalidate, prospective changes don't | Amended | 057, 062, 072, 084 |
 | 053 | Thunk resolution is checked for retroactive obligations; author authority picks the outcome, not a bypass | Current | — |
-| 054 | Ordinary turns are atomic; synchronous-effect turns are workflows of atomic stages | Amended | 062, 072 |
+| 054 | Ordinary turns are atomic; synchronous-effect turns are workflows of atomic stages | Amended | 062, 072, 236 |
 | 055 | Internal effects contingent on external ones are unconditional, reserved, or conditional | Amended | 061, 066 |
 | 056 | Confirmations create post-effect value versions; deltas are never applied to stale reads | Current | — |
 | 057 | Configuration rebase cascades through same-turn dependencies | Current | — |
@@ -298,6 +298,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 | 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
+| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Current | — |
 
 ---
 
@@ -728,9 +729,9 @@ Launch conservative (high continuity, more escalation), then **tighten data-driv
 
 ### ADR-054 — Ordinary turns are atomic; synchronous-effect turns are workflows of atomic stages
 **Status:** Accepted. Refines ADR-002 and ADR-051.
-**Amended by:** ADR-062 — configuration rebasing applies only to uncommitted stages; ADR-072 — inter-turn operations arriving during a staged turn wait for its completion.
+**Amended by:** ADR-062 — configuration rebasing applies only to uncommitted stages; ADR-072 — inter-turn operations arriving during a staged turn wait for its completion; ADR-236 — a progressive turn is also a staged turn, whose stages are its primaries.
 **Context:** FR-EXT-16/17 let stages survive later failures, while FR-STORE-5, NFR-REL-1, and FR-MULTI-11 promised whole-turn atomicity. Both cannot hold for synchronous external effects.
-**Decision:** The exception is explicit: ordinary turns commit atomically; a **staged turn** (one with a synchronous external effect) is a durable workflow whose stages are each atomic. Truth-changing stages each increment the timeline revision once — intent, outcome, completion — while claim and response storage do not. The story's in-flight slot is held from intent to completion. While incomplete, history reads show the turn as `incomplete` with only committed beats, and a fork copies committed stages and closes the turn in the fork as "outcome not known in this story" (FR-EXT-19).
+**Decision:** The exception is explicit: ordinary turns commit atomically; a **staged turn** (one with a synchronous external effect) *[amended by ADR-236: or a progressive turn, whose stages are its primaries]* is a durable workflow whose stages are each atomic. Truth-changing stages each increment the timeline revision once — intent, outcome, completion — while claim and response storage do not. The story's in-flight slot is held from intent to completion. While incomplete, history reads show the turn as `incomplete` with only committed beats, and a fork copies committed stages and closes the turn in the fork as "outcome not known in this story" (FR-EXT-19).
 **Consequences:** One coherent atomicity contract; crash tests assert stage boundaries for staged turns and whole-turn atomicity otherwise (I-01, X-03).
 
 ---
@@ -2912,6 +2913,53 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
 - No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
 - Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
+
+### ADR-236 — Progressive turns: each primary commits as a stage and is delivered as it settles
+
+**Status:** Accepted. Amends ADR-054.
+**Context:** #1111, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29, Phase 4). On 2026-11-28 a three-speaker structured turn on `claude-haiku-5-5` took a median of about 26 s, because a response is one finished message (FR-RESP-1): every speaker's render, check and repair, then polish, adjudication, input acts and modeling all run before anything is returned. Tuning alone leaves about 10–12 s. The owner's target is the time to each visible message: the first speaker's verified line in about 3–3.5 s, and each further speaker about 1–2.5 s later, like a group chat. The owner kept three principles: every delivered beat has been verified (NFR-PERF-7 step 7); the event log is the truth, so what is delivered is committed and nothing is retracted (invariant 6); and each new mode is a setting, off by default, with today's behaviour the default. Staged turns (ADR-054, FR-EXT-16, #212) already commit one turn as a durable workflow of atomic stages, with the story's slot held across the stages, `incomplete` history and an idempotent replay through `resume_for_response`/`recompose`.
+**Decision:** recorded here before any code; applied by #1112 (finality), #1113 (stage commits), #1114 (deferred settlement) and #1115 (the stream API). Amends FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5, NFR-REL-1 and *02* §8; adds NFR-PERF-9.
+- **What it is.** A story setting `delivery` (`whole` | `progressive`, default `whole`; prospective; wired like `directive_support`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). A **progressive turn** is a staged turn (ADR-054, FR-EXT-16) whose stages are its primaries. Each primary commits as a stage once its beats are final, and its beats are delivered then. The follow-up narrator, when owed, is the next stage, and deferred settlement is the last. What is delivered is committed, so nothing delivered is ever retracted or replaced. Under `whole` a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1).
+- **Finality rules.** A primary's beats are final when it settles, by construction:
+  - The whole-turn steps that today can still change an earlier primary's beats run per primary, over that primary's beats, at its settle: `drop_fallbacks`, `settle_states`, `validate_perception`, the whole-turn `time_stops` and `reach_stops`, and the final `repair_turn` scope.
+  - Delivered beats are a fixed canon overlay for later reconciliation. A later beat (a later primary's, or the follow-up narrator's) that conflicts with one is repaired, never the delivered beat; this holds for `reconcile`'s author rule too.
+  - The audience filter (FR-RESP-13) is forward-only: a later beat's barrier never re-filters an earlier beat.
+  - Polish is off. Each delivered part is that primary's beats, filtered for the viewpoint, and the turn's `message` is the deterministic assembly of the delivered parts (`compose_turn` without polish, FR-RESP-8).
+- **Mode limits.** `progressive` is valid only with `interaction_mode: sequential`. With `simultaneous` it is refused (422), because the simultaneous tie-break can rewrite any primary after all of them have rendered.
+- **Stage commits.** Each speaker stage commits its beats, state effects, clock and staged events together, and increments the timeline revision once (FR-EXT-19). The story's slot is held from the first stage until settlement ends (FR-CONC-5): another turn on the story is queued under `turn_concurrency: queue` and refused with 423 under `reject`, as for a staged turn today.
+- **Failure semantics.**
+  - A failure after stage k (a deadline, a budget refusal, a required model failure or a control action) ends the turn `incomplete` at k, as an unfinished staged turn ends today. Stages 1..k stay committed and delivered, history shows the turn `incomplete` with their beats (FR-EXT-19), and the remaining primaries are not rendered. Nothing delivered is undone.
+  - A rebase conflict while stage k runs (its read set invalidated by a concurrent write) regenerates from stage k onward. Committed stages are never re-rendered (ADR-062).
+  - A retry with the same `Idempotency-Key` returns what has been committed so far and the turn's state, through `resume_for_response`/`recompose`, without re-rendering a committed stage.
+- **Deferred settlement.** The work the delivered text does not depend on runs as the turn's last stage: after the last delivery, inside the held slot, before the next turn.
+  - The steps, in today's order: `plan_modeling`; `adjudicate_turn` and `belief_adjudication`; `read_input_acts`; the epistemic part of `write_turn_body` (routing and memories, testimony, reveals, `record_salience`, dependences, details, `close_turn`, proposals, turn edges); and `write_report`.
+  - The next turn waits for it (queued, or 423 under `reject`), so it always reads a settled story.
+  - Deferral does not change budget choices. These steps' slots are reserved before stage 1, in `OPTIONAL_PRIORITY`'s order, so a primary never spends what settlement needs and settlement never spends what a primary needs; settlement does not spend whatever is left after delivery.
+  - Settlement's degradation entries and the turn's final counters (`degradation`, `model_calls`, `budget`, `elapsed_ms`) go to the stream's `turn_settled` event and to `GET /operations/{id}`, not to the earlier deliveries.
+  - A settlement failure leaves the delivered stages committed. The turn is marked `settlement_incomplete` with a degradation reason, and settlement is retried before the next turn reads the story, or the next turn reports that it ran without it.
+- **The stream API.**
+  - `POST …/respond` with `Prefer: respond-async` on a progressive story returns 202 with the operation id at once (the existing 202 path). Without the header, `respond` blocks until the whole turn, settlement included, is done and returns today's body.
+  - `GET /operations/{id}/stream` (server-sent events) requires the service credential (invariant 4). It emits, in order, one `speaker_delivered {character_id, beats, message_part, timeline_revision}` per speaker stage, filtered for the request's output viewpoint (FR-RESP-12,13), and then either `turn_settled {degradation, model_calls, budget, elapsed_ms}` or `turn_incomplete {reason, delivered}`. No event carries content the viewpoint could not perceive.
+  - A reconnect with `Last-Event-ID` replays the committed stages from storage through `recompose` and then continues. A stream opened after the turn finished replays everything and closes.
+  - The long-poll fallback is `GET /operations/{id}?wait=<s>`, which gains `delivered[]` (the image-jobs pattern).
+- **The latency requirement.** NFR-PERF-9 (new, assigned to M12): p50 time to first delivery ≤ 3.5 s on the reference model, `claude-haiku-5-5` (the owner's decision on #1111, 2026-12-04; faster models are headroom), reported per turn as `time_to_first_delivery_ms` in the turn report, the histogram `epistrel_turn_first_delivery_seconds` and a span attribute. A `whole` turn's first delivery is its one finished response. It is tested by P-12.
+- **Requirements amended.** FR-RESP-1 (a single finished message: a progressive turn delivers it in parts, unpolished); FR-MULTI-11 (all beats commit together: in a progressive turn each primary's beats commit as a stage); FR-EXT-16 (a progressive turn is a staged turn whose stages are its primaries); FR-STORE-5 and NFR-REL-1 (atomicity: ADR-054's staged-turn exception extends to progressive turns); and *02* §8 (staged beats are invisible until the turn commit: a progressive turn's beats become visible at their own stage's commit).
+
+**Alternatives considered:**
+- Streaming a render's tokens as they are generated: it would show text before its check passes (NFR-PERF-7 step 7).
+- Delivering a speaker before it commits, and retracting it if the turn later fails: a consumer would show text the story does not hold, against "the event log is the truth".
+- A new kind of partial turn instead of a staged turn: it would duplicate the held slot, the stage commits, `incomplete` history and the replay that staged turns already have.
+- Keeping polish: it rewrites the message across speakers after the first speaker has been delivered.
+- Allowing `simultaneous`: its tie-break can change any primary after all have rendered, so no primary is final before the last.
+- Settlement spending what is left after delivery: the optional work run would then differ from the same turn under `whole`.
+
+**Consequences:**
+- Under `whole`, the default, nothing changes. A progressive turn's committed result equals the same sequential turn's apart from the documented differences: no polish, the forward-only audience filter, and delivered beats as a fixed overlay.
+- The slot is held longer than the delivered text suggests, until settlement ends. A consumer of progressive turns should use `turn_concurrency: queue` (SocialGambit is asked to).
+- This ADR changes no prompt, template, schema or model parameter. A progressive turn makes no polish call.
+- The project invariants hold: no story content in operational telemetry (3; `time_to_first_delivery_ms` is a number), the stream route is authenticated (4), and what is delivered is committed (6).
+- Next-speaker speculation (#1117) changes FR-MULTI-11 only in wording, under its own ADR.
+- Tests: P-12 (NFR-PERF-9) and the tests of #1112–#1115.
 
 ---
 

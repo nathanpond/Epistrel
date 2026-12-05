@@ -23,12 +23,12 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
-| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211 |
+| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 230 |
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
-| FR-REPAIR | §10 | 207, 210, 217, 223 |
+| FR-REPAIR | §10 | 207, 210, 217, 223, 230 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
@@ -55,7 +55,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
-| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
+| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
 | NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
@@ -293,6 +293,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
+| 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 
 ---
 
@@ -2799,6 +2800,24 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
 - `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
 - Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
+
+### ADR-230 — Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections
+
+**Status:** Accepted.
+**Context:** #1106, #1107 (the Interactive latency epic, #1101). In production almost every character line was rewritten once: 32 regenerations for about 60 renders, each costing about 3 s (the regeneration plus the re-check's extraction). A paid SocialGambit season on round 19's code put three violation codes on top (#1103's `code` label): `uncertain`, `unpermitted:other_character_secret` and `player_character`. The character render gave no standing epistemic guidance; `KNOWLEDGE_STEERING` appears only after a soft flag. The regeneration prompt (`regeneration.j2`) left out the render's `## What you believe`, `## Your sense of time`, `## Your private memories`, `## Just now` and the step contract, although docs/02 §5 gives a regeneration "the generation inputs for that character" and the ladder already passes them (`RegenerationInputs` is built from the render's `GenerationInputs`). With less context than the render it replaces, a rewrite failed its re-check more often.
+**Decision:**
+- **Every character render carries `## What you may state`** (`epistemic_steering.j2`, before `## Your part`): state as fact only your own thoughts, feelings and actions and what the prompt shows; other characters' thoughts, feelings, memories, plans and past are theirs to tell (say what you see, hear or were told); the same for the player's character; keep amounts, times, places and possessions as exact as the prompt has them; recall only what your memories hold. It mirrors the measured codes and the ladder's `_constraint` classes (`think_leak`, `confabulation`, `hidden_conflict`, `unpermitted`). It is five lines (about 90 words) because it is sent on every render. The narrator's render and Lite never carry it. It is steering, not a check: verification and the repair ladder are unchanged, so no guarantee moves (FR-TURN-8, FR-REPAIR-1).
+- **A regeneration renders the knowledge sections its render had, with the same text and from the same inputs** (no new reads). A character beat's regeneration renders through the same `viewpoint_self.j2` and `viewpoint_scene.j2` as the render, and carries the steer too. A narrator beat's uses the narrator's headings (`## What has happened`, not `## What you remember`) and gains `## Awaiting the game` and `## The time now`. The `user` message is the input as the render had it, with a character's perceived envelope lines (#572). A regeneration never shows a line its render did not (NFR-PRIV-4).
+- **The step contract becomes one fixed line in a regeneration.** `RegeneratedBeat` has no `steps`, `step` or `cites` (it forbids extra fields, and `regeneration` is a parse-validate-retry purpose), so the render's contract would ask for fields the rewrite cannot return and waste an attempt. Where the render had the contract (`belief_steps`), the regeneration says the declared steps stand, the beat keeps its place among them, it declares no `steps`, and it observes only what is really there.
+**Alternatives considered:**
+- A Python constant passed as a new input field: it would change the `generation` input schema for a fixed text the template can hold. Templates are already in the profile fingerprint.
+- The steer only after a flag, as `KNOWLEDGE_STEERING` is: it would not prevent the first violation, which is the one that costs the regeneration.
+- The step contract verbatim in the regeneration (as #1107's text asked): see above. Adding `steps` to `RegeneratedBeat` would mean re-verifying a rewrite's steps against the turn's others, which is a larger change than this story.
+**Consequences:**
+- What the `generation` (structured character variant) and `regeneration` calls send changes (templates `structured_generation.j2`, `regeneration.j2`, new `epistemic_steering.j2`). No Python-held constant or schema changed. `MODEL_CALL_REVISION` moves with the round's bump, and `docs/evals/INDEX.md` is regenerated with it.
+- A character render costs about 110 more input tokens. A regeneration costs its render's belief, time, private-memory and just-now lines plus the steer.
+- Measured on E-06 Full on Haiku, under the owner's cap: regenerations per render against the 2026-11-24 baseline (`RegeneratedBeat` 32 / `CharacterRender` 115), the regeneration acceptance share, the released-fallback rate and the leak rate. The numbers are posted on #1106 and #1107.
+- Tests: `tests/test_epistemic_steering.py` (the steer in a character render, before `## Your part`; absent from the narrator's and Lite's; at most 120 words) and `tests/test_regeneration_context.py` (through `RepairLadder._regenerate`: the render's sections with its text; another character's private memory and belief absent, and no regeneration line its render did not show; the step contract's fixed line and its complement; the narrator's sections; the perceived input).
 
 ---
 

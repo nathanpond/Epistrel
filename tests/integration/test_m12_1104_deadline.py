@@ -1,4 +1,4 @@
-"""#1104 (ADR-223): a turn that runs out of its deadline answers 504 ``turn_deadline_exceeded``,
+"""#1104 (ADR-225): a turn that runs out of its deadline answers 504 ``turn_deadline_exceeded``,
 apart from a provider outage (503 ``model_unavailable``), played through ``respond`` and a
 consumer purpose call on the stub adapter.
 

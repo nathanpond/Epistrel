@@ -32,7 +32,7 @@ viewpoint context) and a call that keeps its result as a memory (#827) reuse the
    the version's output model; consumer purposes have no deterministic step (FR-MODEL-5's
    residual is the whole call, as for ``generation``). An ``Uncertain`` result is 502
    ``model_output_invalid`` (``details.reason``); a ``ModelUnavailable`` is 503, and the passed
-   deadline is 504 ``turn_deadline_exceeded`` (#1104, ADR-223). The output gate then checks
+   deadline is 504 ``turn_deadline_exceeded`` (#1104, ADR-225). The output gate then checks
    the result's string leaves (``gate_output``): each deterministic output policy against
    each leaf, and each model-assisted one against the leaves joined into one text, each
    labelled with its JSON path (``output.<path>``); keys are never gated. A violation retries
@@ -408,7 +408,7 @@ class PreparedCall:
         return time.monotonic() - self.started >= self.deadline_s
 
     def exceeded(self, attempts: int, stage: str) -> TurnDeadlineExceeded:
-        """#1104 (ADR-223): 504 ``turn_deadline_exceeded`` for the call's passed deadline,
+        """#1104 (ADR-225): 504 ``turn_deadline_exceeded`` for the call's passed deadline,
         naming the ``stage`` it was in and the purpose's own ``attempts``."""
         return TurnDeadlineExceeded(
             self.purpose.name,

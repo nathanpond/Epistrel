@@ -449,7 +449,7 @@ ERROR_STATUS: dict[str, int] = {
     "original_in_flight_timeout": 503,
     "provider_unavailable": 503,
     "turn_interrupted": 503,
-    # #1104 (ADR-223): a turn or call that ran out of its deadline, apart from a provider outage.
+    # #1104 (ADR-225): a turn or call that ran out of its deadline, apart from a provider outage.
     "turn_deadline_exceeded": 504,
 }
 """Every error code a route documents, with its status. ``config_conflict`` stands for the 409

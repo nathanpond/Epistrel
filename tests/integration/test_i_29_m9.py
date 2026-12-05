@@ -1848,7 +1848,7 @@ async def test_i_29__m9_call_refusals(
     pinned, inputs that do not fit 422 (``too_large``, ``too_deep``, an unknown rating, a
     template that does not render: ``template_render_error``), all before any model call; an
     answer that never matches the schema is 502 ``model_output_invalid``; a passed deadline is
-    504 ``turn_deadline_exceeded`` with ``reason: deadline`` (#1104, ADR-223).
+    504 ``turn_deadline_exceeded`` with ``reason: deadline`` (#1104, ADR-225).
 
     Complement asserted: inputs exactly at the size limit pass the size check."""
     client, lib = served

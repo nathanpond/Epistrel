@@ -10,7 +10,7 @@ every one through ``map_provider_error``, so a caller only ever sees a ``ModelEr
   made). A 429's ``Retry-After`` is passed through as a response header, never on other
   statuses. The provider's own message is never copied: it can echo the prompt, so the error
   names only the exception class's reason (invariant 3).
-- ``TurnDeadlineExceeded`` (504 ``turn_deadline_exceeded``, #1104, ADR-223): the turn's (or the
+- ``TurnDeadlineExceeded`` (504 ``turn_deadline_exceeded``, #1104, ADR-225): the turn's (or the
   call's) deadline passed before a usable answer. It is a ``ModelUnavailable`` with
   ``reason=deadline``, so every caller that degrades on a deadline still sees one; only its code
   and status differ, so a consumer can tell "too slow" from "the provider is down".
@@ -104,7 +104,7 @@ class ModelUnavailable(ModelError):
 
 
 class TurnDeadlineExceeded(ModelUnavailable):
-    """The turn's or the call's deadline passed (#1104, ADR-223): 504 ``turn_deadline_exceeded``.
+    """The turn's or the call's deadline passed (#1104, ADR-225): 504 ``turn_deadline_exceeded``.
     ``details``: ``purpose``, ``reason`` (``deadline``), ``elapsed_ms``, ``deadline_s``,
     ``stage`` (the budget's stage when the deadline hit, else the purpose), ``model_calls`` (the
     operation's recorded calls, as a failed turn reports them, #69) and, when the caller counts

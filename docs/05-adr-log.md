@@ -18,7 +18,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 223 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -30,9 +30,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
 | FR-REPAIR | §10 | 207, 210, 217 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
-| FR-DIRECT | §12 | 220, 222, 224 |
+| FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 223 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 225 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
@@ -43,17 +43,17 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
-| FR-LITE | §18.4 | 085, 086, 087, 178, 224 |
+| FR-LITE | §18.4 | 085, 086, 087, 178, 226 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 223 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
 | NFR-DETERM | §20 | 045, 080 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
-| NFR-REL | §20 | 045, 054, 127, 175, 223 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
 | NFR-PORT | §20 | 150 |
@@ -288,8 +288,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
-| 223 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
-| 224 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
+| 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
+| 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 
 ---
 
@@ -2698,7 +2698,7 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A consumer that wants the strict reading sets `directive_support: selfonly`. Neither value changes Lite or a story with verification off.
 - Tests: `tests/integration/test_m12_1060_licensed.py` covers, on the stub, a say and a do echo, each with the complement of the same beat after a different input; another character's echo; and the directive under both values, with the complements of no directive, a directive whose words do not bear on the claim, and a claim about something else under `selfonly`. It also checks the setting's default, its two values and a 422 for anything else. `tests/test_licensed.py` covers the text rules and their complements.
 
-### ADR-223 — A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage
+### ADR-225 — A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage
 **Status:** Accepted. Amends FR-MODEL-15 (a passed `deadline_ms` was 503 `model_unavailable`).
 **Context:** #1104. Two SocialGambit turns on 2026-11-28 failed with 503 `model_unavailable` after about 30 s while every provider call in that window answered 200: the turns had run out of their turn deadline (NFR-PERF-6). The deadline was raised as `ModelUnavailable(purpose, "deadline")` and answered like a provider outage, so the consumer could not tell "too slow" from "the provider is down" and retried at once (21 respond calls in 28 s).
 **Decision:** The owner's decision (2026-12-04): the deadline gets its own status and code, **504 `turn_deadline_exceeded`**.
@@ -2710,12 +2710,12 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A 200 with the safe fallback for every deadline: the safe fallback needs a checked draft to replace, and a turn with no draft has nothing it may release (NFR-PERF-7).
 - Moving the image prompt check's 30 s limit to 504 too: it is the check's own limit, not a turn's, and the image routes document it as 503 `model_unavailable`; it is unchanged.
 **Consequences:**
-- docs/03 FR-MODEL-15 and the I-29 test plan text gain *[amended by ADR-223]* markers. `api/openapi.py` maps the code to 504 and declares it on every route that lists the turn, gated-write, purpose-call, rewrite and directive errors; `docs/openapi.json` is regenerated, and `docs/OPERATIONS.md` explains what a 504 means for an operator.
+- docs/03 FR-MODEL-15 and the I-29 test plan text gain *[amended by ADR-225]* markers. `api/openapi.py` maps the code to 504 and declares it on every route that lists the turn, gated-write, purpose-call, rewrite and directive errors; `docs/openapi.json` is regenerated, and `docs/OPERATIONS.md` explains what a 504 means for an operator.
 - Nothing a model call sends changes.
 - Consumers (Epistrel-Console, SocialGambit) should show the code apart from `model_unavailable` and not retry it at once.
 - Tests: `tests/integration/test_m12_1104_deadline.py` (a Lite and a structured turn past their deadline, a purpose call past `deadline_ms`, and the complements: a connection error and a 5xx stay 503, and a turn inside its deadline answers 200); `tests/test_structured_output.py` (the error's details, and a call's own timeout and a connection error stay 503); P-09 and I-29 updated to the 504.
 
-### ADR-224 — An ephemeral steer has a length limit, and steers that do not fit together are cut
+### ADR-226 — An ephemeral steer has a length limit, and steers that do not fit together are cut
 **Status:** Accepted.
 **Context:** #1122, reported by SocialGambit#442. A structured render's `resolution_steering` line holds at most 1,000 characters (`GenerationInputs`, `RESOLUTION_STEERING_MAX`). It joins the deferral bias or a directed regeneration's "Author decision", the knowledge steer, the author direction (every queued FR-DIRECT-2 steer after a fixed prefix, and for the narrator `NARRATOR_STEERING`) and, for the narrator after a `possibly_due` pause, the establish-time steer. `POST /stories/{id}/directives` queued a steer of any length up to the request cap, and the next turn failed with a 500 with no error envelope when the joined line passed 1,000.
 **Decision:** The owner's acceptance criteria (2026-12-04):

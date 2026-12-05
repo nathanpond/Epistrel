@@ -349,6 +349,10 @@ class GenerationInputs(InputSchema):
     ``## Your part``, ``STRUCTURED_ILLUSTRATE_INSTRUCTION`` after a beat render's beat rules),
     present only when the story is ``auto``, an image adapter is configured and its per-turn cap
     is above 0; it never names the cap."""
+    salience_instruction: Annotated[str, C.CONSTRAINT] = Field(default="", max_length=1_000)
+    """#1108: the render's salience instruction (``structured.render.SALIENCE_INSTRUCTION``, after
+    a beat render's beat rules), present only when the story's ``commitment.salience`` is
+    ``declared``; the render's schema then has the ``salient`` and ``characters`` fields."""
     player_input: PlayerInput
     player_authority: Annotated[Literal["", "own_character", "co_author"], C.CONSTRAINT] = ""
     """A Lite prompt's ``## Player authority`` (FR-RESP-11; #180): the story's setting, rendered
@@ -1065,6 +1069,43 @@ class SalienceResult(BaseModel):
     """How sure the model is of this split (optional, #227). Below the deployment's
     ``uncertain_below`` the answer is uncertain (FR-MODEL-7): no answer under
     ``commitment.salience_bias = balanced``, every span salient under ``recall``."""
+
+
+SALIENCE_DECLARED_VARIANT = "declared"
+"""#1108: ``salience_detection``'s eval-only template variant (``salience_declared.j2``): E-05's
+declared variant asks the render's model for the render's own salience declaration."""
+
+
+class DeclaredSalientQuote(BaseModel):
+    """A span one beat declares salient, as a render declares it (#1108; the render's
+    ``SalientDecl``): its exact words and the proposition it raises."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    span: str = Field(min_length=1, max_length=SALIENCE_QUOTE_MAX)
+    proposition_sketch: SalienceSketch
+
+
+class DeclaredBeat(BaseModel):
+    """One beat's declared salient spans (#1108)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    beat: int = Field(ge=0)
+    salient: list[DeclaredSalientQuote] = Field(default_factory=list, max_length=5)
+
+
+class DeclaredSalienceAnswer(BaseModel):
+    """The answer of ``salience_detection``'s ``declared`` variant (#1108, E-05's declared
+    variant): each beat's declared spans and the render's ``characters``, the shape a
+    ``commitment.salience = declared`` render declares them in. The default declares nothing."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    beats: list[DeclaredBeat] = Field(default_factory=list, max_length=SALIENCE_MAX_BEATS)
+    characters: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=SALIENCE_MAX_CHARACTERS
+    )
 
 
 EXTRACTION_MAX_BEATS = 50
@@ -1805,6 +1846,9 @@ SALIENCE_DETECTION = Purpose(
     # policy, an age, a think/latent beat or eval text.
     never_receives=_EVERYTHING - {C.RENDER_TEXT, C.SCENE},
     response_schema=SalienceResult,
+    # #1108 (ADR-233): E-05's declared variant asks for the render's own declaration of a
+    # written passage (``DeclaredSalienceAnswer``); no turn sends it.
+    variants=types.MappingProxyType({SALIENCE_DECLARED_VARIANT: "salience_declared.j2"}),
 )
 
 EXTRACTION_BACKSTOP = Purpose(
@@ -2370,6 +2414,7 @@ __all__ = [
     "REWRITE_RECORD",
     "RULE_DEFAULT_MARKER",
     "SAFETY_PURPOSES",
+    "SALIENCE_DECLARED_VARIANT",
     "SALIENCE_DETECTION",
     "SALIENCE_LAST_BEATS",
     "SALIENCE_MAX_BEATS",
@@ -2398,6 +2443,9 @@ __all__ = [
     "ConsolidationStatement",
     "ConstraintKind",
     "ContentCategory",
+    "DeclaredBeat",
+    "DeclaredSalienceAnswer",
+    "DeclaredSalientQuote",
     "DirectiveChange",
     "DirectiveParseResult",
     "DirectorCandidate",

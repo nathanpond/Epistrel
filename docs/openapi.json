@@ -9055,9 +9055,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -9818,9 +9820,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -10864,9 +10868,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -17929,9 +17935,11 @@
                             "anyOf": [
                               {
                                 "default": "rules",
+                                "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                                 "enum": [
                                   "rules",
-                                  "rules_and_model"
+                                  "rules_and_model",
+                                  "declared"
                                 ],
                                 "title": "Salience",
                                 "type": "string"
@@ -20788,9 +20796,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -25453,9 +25463,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -28445,9 +28457,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -29322,9 +29336,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -30396,9 +30412,11 @@
                         "anyOf": [
                           {
                             "default": "rules",
+                            "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                             "enum": [
                               "rules",
-                              "rules_and_model"
+                              "rules_and_model",
+                              "declared"
                             ],
                             "title": "Salience",
                             "type": "string"
@@ -31790,9 +31808,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -32618,9 +32638,11 @@
                       },
                       "salience": {
                         "default": "rules",
+                        "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                         "enum": [
                           "rules",
-                          "rules_and_model"
+                          "rules_and_model",
+                          "declared"
                         ],
                         "title": "Salience",
                         "type": "string"
@@ -40180,6 +40202,113 @@
         "title": "RunEstimate",
         "type": "object"
       },
+      "SalienceShadowBody": {
+        "additionalProperties": false,
+        "description": "What declared salience missed, and the declarations counted beside it.",
+        "properties": {
+          "backstop_beats": {
+            "description": "Beats the `salience_detection` backstop read.",
+            "title": "Backstop Beats",
+            "type": "integer"
+          },
+          "backstop_calls": {
+            "description": "Renders that called the backstop.",
+            "title": "Backstop Calls",
+            "type": "integer"
+          },
+          "declared": {
+            "description": "The spans their renders declared, located in the beats.",
+            "title": "Declared",
+            "type": "integer"
+          },
+          "declared_turns": {
+            "description": "Turns under `declared` salience in the window.",
+            "title": "Declared Turns",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Samples whose `salience_detection` call failed.",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "miss_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Missed spans over the model's salient spans; `null` when it found none.",
+            "title": "Miss Rate"
+          },
+          "missed": {
+            "description": "Those no span the sampled turn took covered.",
+            "title": "Missed",
+            "type": "integer"
+          },
+          "model_salient": {
+            "description": "The salient spans the samples' model salience found.",
+            "title": "Model Salient",
+            "type": "integer"
+          },
+          "pending": {
+            "description": "Samples enqueued and not yet run.",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "samples": {
+            "description": "Sampled `declared` turns whose model salience ran.",
+            "title": "Samples",
+            "type": "integer"
+          },
+          "story_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Id"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "unlocated": {
+            "description": "Declared spans not found in their beat (dropped).",
+            "title": "Unlocated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "story_id",
+          "samples",
+          "failed",
+          "pending",
+          "model_salient",
+          "missed",
+          "miss_rate",
+          "declared_turns",
+          "declared",
+          "unlocated",
+          "backstop_beats",
+          "backstop_calls"
+        ],
+        "title": "SalienceShadowBody",
+        "type": "object"
+      },
       "SanitizeRequest": {
         "additionalProperties": false,
         "description": "``span``: an exact substring of the memory's text (every occurrence is replaced);\n``surrogate``: what replaces it (it passes the input gate; ``\"\"`` removes the span).",
@@ -44082,9 +44211,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -44832,6 +44963,13 @@
             "minimum": 0.0,
             "title": "Rewrite Stale Retries",
             "type": "integer"
+          },
+          "salience_shadow_sample_rate": {
+            "default": 0.1,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Salience Shadow Sample Rate",
+            "type": "number"
           },
           "staging_ttl": {
             "default": 3600,
@@ -45945,9 +46083,11 @@
                       },
                       "salience": {
                         "default": "rules",
+                        "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                         "enum": [
                           "rules",
-                          "rules_and_model"
+                          "rules_and_model",
+                          "declared"
                         ],
                         "title": "Salience",
                         "type": "string"
@@ -46786,6 +46926,17 @@
               }
             ],
             "title": "Rewrite Stale Retries"
+          },
+          "salience_shadow_sample_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salience Shadow Sample Rate"
           },
           "staging_ttl": {
             "anyOf": [
@@ -60616,6 +60767,7 @@
                           "rewrite_max_open_sessions",
                           "rewrite_session_ttl_minutes",
                           "rewrite_stale_retries",
+                          "salience_shadow_sample_rate",
                           "staging_ttl",
                           "structured_retry_budget",
                           "thunks_max_open",
@@ -62394,6 +62546,136 @@
           }
         ],
         "summary": "Read an eval run",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/evals/salience-shadow": {
+      "get": {
+        "operationId": "salience_shadow_report",
+        "parameters": [
+          {
+            "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+              "title": "From"
+            }
+          },
+          {
+            "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "story_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Story Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalienceShadowBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read declared salience's shadow report",
         "tags": [
           "admin"
         ]

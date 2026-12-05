@@ -245,6 +245,20 @@ class DeclaredReschedule:
 
 
 @dataclass(frozen=True, slots=True)
+class DeclaredSalient:
+    """One span a render declared salient on its beat (#1108, ``commitment.salience =
+    declared``): the span's exact words (``span``, located in the beat's text as a model
+    salience quote is) and the proposition it raises as text (subject, relation, object,
+    time). Never stored on the beat's event."""
+
+    span: str
+    subject: str = ""
+    relation: str = ""
+    object: str | None = None
+    time: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TurnBeat:
     """One beat of a structured turn: its kind, position, text and actor (``None`` for
     narration), a ``say``'s declared intent, a ``latent``'s visibility, the claims it asserts,
@@ -296,6 +310,12 @@ class TurnBeat:
     """#265 (FR-IMG-6): the illustration point its render marked on it (``new_location``,
     ``first_appearance`` or ``turning_point``; the first hint naming it), under
     ``illustration_mode = auto``; never stored on its event."""
+    declared_salient: tuple[DeclaredSalient, ...] = ()
+    """#1108: the spans its render declared salient on it (``commitment.salience = declared``;
+    asked of the render only then); never stored on its event."""
+    declared_characters: tuple[str, ...] = ()
+    """#1108: the figures its render declared as characters to model (the render-level
+    ``characters``, carried on each of the render's beats); never stored on its event."""
 
     @property
     def declared(self) -> tuple[AssertedClaim, ...]:
@@ -759,6 +779,7 @@ __all__ = [
     "DeclaredAdvance",
     "DeclaredEffect",
     "DeclaredReschedule",
+    "DeclaredSalient",
     "Intent",
     "Introduction",
     "ObjectiveRelation",

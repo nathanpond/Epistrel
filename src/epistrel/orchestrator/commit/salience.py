@@ -14,7 +14,16 @@ player's input) are read once per render:
   each span's words and the engine locates the quote in the beat it names (#461, with the
   extraction backstop's ``locate_quote``): small models place character offsets poorly. A quote
   not found in that beat (or naming a beat it was not shown) is never mapped to a guessed span:
-  it is dropped into the verdict's ``unlocated``, counted in the log.
+  it is dropped into the verdict's ``unlocated``, counted in the log;
+- under ``declared`` (#1108, ADR-233) the render's own declaration is primary: each observable
+  beat's declared ``salient`` spans (``TurnBeat.declared_salient``) are located as model spans
+  are (an unlocated one is dropped and counted), and the render's declared ``characters`` are
+  its characters to model (``declared_salience``). ``salience_detection`` is a gated backstop:
+  it is called only on the beats with an open reference (``rules_salient``'s condition) that
+  declared nothing located, and not at all otherwise (``render_salience``).
+
+Every mode merges the verdict's spans with ``rules_salient`` (``render_salience``): one list of
+references, which the commit records whatever found them.
 
 Salience is optional work (#156 reserves nothing for it): with no model, a spent budget, an
 unreachable model or an unparseable answer every beat is texture and the verdict says why in
@@ -55,15 +64,18 @@ from epistrel.core.resolution.context import load_context, load_time_basis
 from epistrel.core.resolution.entities import NARRATOR
 from epistrel.core.resolution.identity import speaker_identities
 from epistrel.core.resolution.time import Position, turn_of
+from epistrel.core.turns.beats import DeclaredSalient
 from epistrel.core.verify.normalize import ClaimSketch
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.access import ModelAccessLayer, routing
 from epistrel.orchestrator.models.config import Route
 from epistrel.orchestrator.models.errors import BudgetExhausted, ModelUnavailable
 from epistrel.orchestrator.models.registry import (
+    SALIENCE_DECLARED_VARIANT,
     SALIENCE_DETECTION,
     SALIENCE_LAST_BEATS,
     SALIENCE_MAX_BEATS,
+    DeclaredSalienceAnswer,
     SalienceBeat,
     SalienceInputs,
     SalienceQuote,
@@ -79,7 +91,7 @@ from epistrel.orchestrator.verify.extraction import locate_quote
 
 log = logging.getLogger(__name__)
 
-SalienceMode = Literal["rules", "rules_and_model"]
+SalienceMode = Literal["rules", "rules_and_model", "declared"]
 SalienceBias = Literal["balanced", "recall"]
 BeatKind = Literal["say", "do", "narration"]
 SALIENCE_KINDS: frozenset[str] = frozenset({"say", "do", "narration"})
@@ -124,6 +136,9 @@ class Beat:
     text: str
     speaker_entity: str | None = None
     speaker_name: str | None = None
+    declared: tuple[DeclaredSalient, ...] = ()
+    """#1108: the spans the render declared salient on this beat (read only under
+    ``declared``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +283,212 @@ async def detect_salience(
     return found
 
 
+def declared_salience(beats: Sequence[Beat], characters: Sequence[str] = ()) -> SalienceVerdict:
+    """#1108: the render's declared salience (``commitment.salience = declared``): each
+    observable beat's declared spans located in its text as a model quote is (``_locate``),
+    one not found there dropped into ``unlocated``; and the render's declared ``characters``.
+    No model is called."""
+    salient: list[SalientSpan] = []
+    unlocated: list[SalientQuote | SalienceQuote] = []
+    for beat in beats:
+        if beat.kind not in SALIENCE_KINDS:
+            continue
+        for item in beat.declared:
+            sketch = SalienceSketch(
+                subject=item.subject, relation=item.relation, object=item.object, time=item.time
+            )
+            found = _locate(beat.text, item.span) if item.span.strip() else None
+            if found is None:
+                unlocated.append(
+                    SalientQuote(
+                        beat=beat.index,
+                        span=item.span or "?",
+                        proposition_sketch=sketch,
+                    )
+                )
+                continue
+            salient.append(
+                SalientSpan(
+                    span=SalienceSpan(beat=beat.index, start=found[0], end=found[1]),
+                    proposition_sketch=sketch,
+                )
+            )
+    return SalienceVerdict(
+        salient=tuple(salient),
+        unlocated=tuple(unlocated),
+        characters=tuple(dict.fromkeys(c.strip() for c in characters if c.strip())),
+    )
+
+
+async def ask_declared(
+    beats: Sequence[Beat],
+    scene_context: SceneContext,
+    *,
+    models: ModelAccessLayer,
+    budget: TurnBudget,
+    routes: Mapping[str, Route] | None = None,
+) -> SalienceVerdict:
+    """#1108 (E-05's declared variant, ADR-233): the render's salience declaration asked of a
+    passage already written (``salience_detection``'s ``declared`` variant, whose contract line
+    is the render's ``SALIENCE_INSTRUCTION``), then located and dropped exactly as a render's
+    declaration is (``declared_salience``). ``routes`` should route ``salience_detection`` to
+    the render's model. A failed call is ``salience_failed`` and a spent budget
+    ``salience_skipped`` (nothing declared)."""
+    inputs = _inputs(beats, scene_context)
+    if not inputs.beats:
+        return SalienceVerdict()
+    route = (routes or {}).get(SALIENCE_DETECTION.name)
+    try:
+        with routing(routes or {}):
+            answer = await models.structured_call(
+                SALIENCE_DETECTION.name,
+                DeclaredSalienceAnswer,
+                inputs,
+                params=route.params if route is not None else None,
+                deterministic_first=lambda: None,
+                budget=budget,
+                variant=SALIENCE_DECLARED_VARIANT,
+            )
+    except BudgetExhausted:
+        return SalienceVerdict(degradation=(SALIENCE_SKIPPED,))
+    except ModelUnavailable:
+        return SalienceVerdict(called=True, degradation=(SALIENCE_FAILED,))
+    if isinstance(answer, Uncertain):
+        reason = SALIENCE_SKIPPED if answer.reason == "budget_exhausted" else SALIENCE_FAILED
+        return SalienceVerdict(called=answer.attempts > 0, degradation=(reason,))
+    by_beat: dict[int, list[DeclaredSalient]] = {}
+    for entry in answer.beats:
+        by_beat.setdefault(entry.beat, []).extend(
+            DeclaredSalient(
+                span=q.span,
+                subject=q.proposition_sketch.subject,
+                relation=q.proposition_sketch.relation,
+                object=q.proposition_sketch.object,
+                time=q.proposition_sketch.time,
+            )
+            for q in entry.salient
+        )
+    known = {b.index for b in beats}
+    stray = [
+        SalientQuote(beat=n, span=d.span, proposition_sketch=SalienceSketch())
+        for n, items in by_beat.items()
+        if n not in known
+        for d in items
+    ]
+    found = declared_salience(
+        [replace(b, declared=tuple(by_beat.get(b.index, ()))) for b in beats], answer.characters
+    )
+    return replace(found, called=True, unlocated=(*found.unlocated, *stray))
+
+
+Reference = tuple[Beat, SalienceSketch | ClaimSketch, tuple[int, int] | None]
+"""One salient reference of a render: its beat, its proposition (the model's or the render's
+sketch, or #148's claim) and its span in the beat (``None``: a rule's claim)."""
+
+
+@dataclass(frozen=True, slots=True)
+class RenderSalience:
+    """One render's salience (``render_salience``): its references (the verdict's located spans
+    merged with ``rules_salient``), its characters to model, the verdict's degradation and, under
+    ``declared``, the counts ``turn_report.commit.salience.declared`` reports."""
+
+    references: tuple[Reference, ...] = ()
+    characters: tuple[str, ...] = ()
+    degradation: tuple[str, ...] = ()
+    called: bool = False
+    declared: int = 0
+    """#1108: the declared spans located in their beats."""
+    unlocated: int = 0
+    """#1108: the declared spans not found in their beats (dropped)."""
+    backstop_beats: int = 0
+    """#1108: the beats the ``salience_detection`` backstop was asked about."""
+
+
+async def render_salience(
+    beats: Sequence[Beat],
+    claims: Sequence[tuple[Beat, ClaimSketch]],
+    scene_context: SceneContext,
+    *,
+    mode: SalienceMode,
+    models: ModelAccessLayer | None = None,
+    budget: TurnBudget | None = None,
+    routes: Mapping[str, Route] | None = None,
+    bias: SalienceBias = "balanced",
+    characters: Sequence[str] = (),
+) -> RenderSalience:
+    """One render's salient references under ``mode`` (see the module docstring): ``beats``
+    are the render's beats, ``claims`` its detected claims (#148's sketches with their beats)
+    and ``characters`` the render's declared characters (read only under ``declared``).
+
+    Under ``rules`` and ``rules_and_model`` this is #146's step as it was: ``detect_salience``,
+    and nothing at all (every beat texture) when the budget could not pay for the call. Under
+    ``declared`` the declared spans and characters stand whatever the backstop does."""
+    rules = rules_salient(claims)
+    if mode != "declared":
+        verdict = await detect_salience(
+            beats,
+            scene_context,
+            mode=mode,
+            models=models,
+            budget=budget,
+            routes=routes,
+            bias=bias,
+        )
+        if SALIENCE_SKIPPED in verdict.degradation:
+            # #156: salience is optional work; unfunded, every beat is texture.
+            return RenderSalience(degradation=verdict.degradation, called=verdict.called)
+        return RenderSalience(
+            references=(*_references(verdict, beats), *((b, c, None) for b, c in rules)),
+            characters=verdict.characters,
+            degradation=verdict.degradation,
+            called=verdict.called,
+        )
+    declared = declared_salience(beats, characters)
+    covered = {s.span.beat for s in declared.salient}
+    open_beats = {b.index for b, _ in rules}
+    backstop = [b for b in beats if b.index in open_beats and b.index not in covered]
+    backstopped = SalienceVerdict()
+    if backstop:
+        backstopped = await detect_salience(
+            backstop,
+            scene_context,
+            mode="rules_and_model",
+            models=models,
+            budget=budget,
+            routes=routes,
+            bias=bias,
+        )
+    log.debug(
+        "declared salience: %d declared, %d unlocated, %d backstop beats",
+        len(declared.salient),
+        len(declared.unlocated),
+        len(backstop),
+    )
+    return RenderSalience(
+        references=(
+            *_references(declared, beats),
+            *_references(backstopped, beats),
+            *((b, c, None) for b, c in rules),
+        ),
+        characters=tuple(dict.fromkeys([*declared.characters, *backstopped.characters])),
+        degradation=backstopped.degradation,
+        called=backstopped.called,
+        declared=len(declared.salient),
+        unlocated=len(declared.unlocated),
+        backstop_beats=len(backstop),
+    )
+
+
+def _references(verdict: SalienceVerdict, beats: Sequence[Beat]) -> list[Reference]:
+    index = {b.index: b for b in beats}
+    found: list[Reference] = []
+    for span in verdict.salient:
+        at = index.get(span.span.beat)
+        if at is not None:
+            found.append((at, span.proposition_sketch, (span.span.start, span.span.end)))
+    return found
+
+
 def rules_salient(claims: Sequence[tuple[Beat, ClaimSketch]]) -> list[tuple[Beat, ClaimSketch]]:
     """The rules mode's salient references: the detected claims (#148's sketches, with their
     beats) on ``do`` and narration beats that leave an argument open."""
@@ -407,11 +628,15 @@ __all__ = [
     "SALIENCE_UNAVAILABLE",
     "Beat",
     "Recorded",
+    "RenderSalience",
     "SalienceMode",
     "SalienceReport",
     "SalienceVerdict",
+    "ask_declared",
+    "declared_salience",
     "detect_salience",
     "record_salience",
+    "render_salience",
     "rules_salient",
     "salience_mode",
 ]

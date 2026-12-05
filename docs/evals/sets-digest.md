@@ -110,7 +110,7 @@ Labels: pivotal 100, trivial 100.
 - `importance-small-talk-0019`: `{"origin": "paraphrase", "inputs": {"text": "Ines remarked that the clock in the hall runs slow.", "kind": "episodic", "age_turns": 10}, "expected": "trivial"}`
 - `importance-small-talk-0020`: `{"origin": "paraphrase", "inputs": {"text": "Raj told Cal the kettle was nearly boiling.", "kind": "episodic", "age_turns": 0}, "expected": "trivial"}`
 
-## `salience/cases.jsonl` (e05, 300 cases)
+## `salience/cases.jsonl` (e05, e05_declared, 300 cases)
 
 Families: clue 20, disappearance 20, letter 20, out-of-place 20, stranger 20, sunday-dinner 20, texture-food 24, texture-room 24, texture-routine 24, texture-small-talk 24, texture-weather 24, the-coin 20, the-knock 20, threat 20.
 

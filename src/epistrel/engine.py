@@ -77,6 +77,7 @@ from epistrel.core.catalog import search as catalog_search
 from epistrel.core.catalog import service as catalog_service
 from epistrel.core.catalog.report import ValidationResult
 from epistrel.core.commit import lifecycle as commitment
+from epistrel.core.commit import salience_shadow as salience_samples
 from epistrel.core.concurrency import check_expected_revision
 from epistrel.core.config_changes import read_section
 from epistrel.core.context import SYSTEM_PRINCIPAL, RequestContext, requesting_principal
@@ -4803,6 +4804,26 @@ class Engine:
                 story_id=story_id,
                 limit=limit,
                 after=after,
+            )
+
+    # -- declared salience's shadow sample (#1108, ADR-233) ------------------------------------
+
+    @refuses_nul()
+    async def salience_shadow_report(
+        self,
+        ctx: RequestContext,
+        *,
+        window_from: datetime | None = None,
+        window_to: datetime | None = None,
+        story_id: str | None = None,
+    ) -> salience_samples.SalienceShadowReport:
+        """What ``commitment.salience = declared`` renders' declarations missed over a window
+        (30 days by default; one story or every one), with the declarations counted beside it
+        (``core.commit.salience_shadow``)."""
+        del ctx
+        async with self.db.connect() as conn:
+            return await salience_samples.report(
+                conn, window_from=window_from, window_to=window_to, story_id=story_id
             )
 
     # -- escalation yield and gate tightening (FR-OBS-2,4, NFR-PERF-5; #155) -------------------

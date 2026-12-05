@@ -24,7 +24,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211 |
-| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173 |
+| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
@@ -52,7 +52,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
 | NFR-DETERM | §20 | 045, 080 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
-| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
+| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
@@ -293,6 +293,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
+| 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 
 ---
 
@@ -2799,6 +2800,31 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
 - `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
 - Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
+
+### ADR-233 — Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop
+
+**Status:** Accepted.
+**Context:** #1108, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29). Under `commitment.salience = rules_and_model` every render pays one `salience_detection` call (about 1.5 s) after it is written (FR-COMMIT-3). The render's structured output already declares its propositions, so it can declare what it makes salient in the same call.
+**Decision:** applied by #1108 (FR-COMMIT-3,7; NFR-QUAL-4; no new requirement).
+- **A third mode.** `commitment.salience` gains `declared`. `rules` and `rules_and_model` are unchanged: their render schema and prompt are byte for byte what they were, and the declarations are never asked for or read.
+- **The render's declaration.** Under `declared` only, the render schema (`render_schema(declare_salience=True)`) gives each observable beat (`say`, `do`, `narration`) an optional `salient: [{span, proposition_sketch}]` and the render an optional `characters`, mirroring `SalienceResult`; the prompt carries one fixed line (`render.SALIENCE_INSTRUCTION`) after the beat rules. A `think` or `latent` declaration is ignored. The render schema still has no strict wire form, so ADR-213's 16-union limit is not reached; both fields are optional.
+- **Located and merged as model spans are.** Each declared span is located in its beat by the #461 quote search; one not found is dropped and counted (`unlocated`), never guessed. The located spans merge with `rules_salient` exactly as model spans do (`salience.render_salience`) and feed the ledger, `owed_references` and the follow-up render, testimony salience and `plan_modeling` (FR-COMMIT-3,7 unchanged). The declared `characters` are the render's characters to model (#163).
+- **The gated backstop.** `salience_detection` is called only for the beats that have an open reference (`rules_salient`'s condition: an open-slot claim on a `do` or narration beat) and declared no located span, carrying only those beats. Otherwise no call is made. A backstop the budget cannot pay for is `salience_skipped`, and the declarations still stand (under `rules_and_model` an unfunded call still leaves every beat texture). The planner keeps reserving salience as optional work.
+- **The shadow sample.** A share of declared turns (`salience_shadow_sample_rate`, a deployment setting beside `extraction_shadow_sample_rate`, default 0.1, drawn from the operation id) records the spans the turn took (`turn_report.commit.salience.spans`, offsets only) and `shadow: pending`. After the commit the `salience_shadow` job runs `detect_salience` at `rules_and_model` over the turn's observable beats (the narrator's, then the characters', under its own budget of 2 calls) and writes into the sampled turn's report the model spans no taken span covers (E-05's hit rule). No new table: a sample lives and dies with its turn's report. `GET /admin/evals/salience-shadow` (authenticated, invariant 4) sums the active samples over a window, with the declarations, unlocated spans and backstop calls of every declared turn. Counts and offsets only (invariant 3).
+- **NFR-QUAL-4 applies to `declared`.** Its floors (recall ≥ 95 %, precision ≥ 70 %) are measured for the declaration by E-05's declared variant, `e05_declared`: each case's beats go to the render's model (the preset's `generation` route, else the run's model) through `salience_detection`'s eval-only `declared` template variant, whose contract line is `SALIENCE_INSTRUCTION` verbatim, and the answer is located exactly as a render's declaration is. Its rows are `nfr_qual_4.declared.recall` and `nfr_qual_4.declared.precision`, never pooled with `e05`'s. The suite is `standalone` (run only when named), since no preset runs `declared` yet. The guarantee table's `salience` row names both modes.
+- **Backfill.** An imported turn declared nothing, so under `declared` its reply is read by `salience_detection` as under `rules_and_model` (#228).
+
+**Alternatives considered:**
+- Always sending the `salient` field: it would change every `rules` and `rules_and_model` render's schema and prompt.
+- A backstop on every beat that declared nothing: it would call the model on most renders (most beats are texture) and give back most of the saving.
+- A new `salience_shadow` table like `extraction_shadow`: a schema change for a sum the turn report can carry, and the turn report already follows truncation, pruning, erasure and story deletion.
+- Scoring the declaration inside full rendered turns: E-05's gold set is fixed text, so the variant asks the render's model to declare a written passage under the same instruction. It measures the declaration skill, not a declaration made while writing.
+
+**Consequences:**
+- What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
+- No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
+- Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
+
 
 ---
 

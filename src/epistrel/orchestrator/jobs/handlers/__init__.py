@@ -18,8 +18,10 @@ the on-demand ``certification_run`` (#233) and ``backfill`` (#228). M8 adds ``im
 the ``image_staging_sweep`` every 10 minutes (#256), the hourly ``image_candidate_expiry``
 (#260), the daily ``image_counter_reconcile`` and ``image_accounting_retention`` (#262), and
 the ``image_attempt_horizon`` and ``image_status_poll`` timer kinds (#267). M10 adds a deleted
-story's ``memory_partition_drop`` and the hourly ``memory_partition_sweep`` (#865). A
-kind
+story's ``memory_partition_drop`` and the hourly ``memory_partition_sweep`` (#865). M12 adds
+declared salience's post-commit ``salience_shadow`` (#1108,
+``orchestrator.commit.salience_shadow``).
+A kind
 no handler is registered for is refused at enqueue and ends ``failed`` if a worker claims one
 (a row a newer version wrote). Tests register their own handlers through ``register`` /
 ``unregister``.
@@ -27,6 +29,7 @@ no handler is registered for is refused at enqueue and ends ``failed`` if a work
 
 from __future__ import annotations
 
+from epistrel.orchestrator.commit.salience_shadow import SHADOW_HANDLER as SALIENCE_SHADOW_HANDLER
 from epistrel.orchestrator.images.reconcile import (
     IMAGE_ACCOUNTING_RETENTION_HANDLER,
     IMAGE_ACCOUNTING_RETENTION_TASK_DEFINITION,
@@ -145,6 +148,7 @@ for _handler in (
     RETIREMENT_HANDLER,
     RECONCILE_HANDLER,
     SHADOW_HANDLER,
+    SALIENCE_SHADOW_HANDLER,
     STATE_PROPOSAL_HANDLER,
     OUTBOX_DISPATCH_HANDLER,
     OUTBOX_LEASE_HANDLER,

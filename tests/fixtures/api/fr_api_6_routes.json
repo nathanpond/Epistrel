@@ -1598,6 +1598,11 @@
     },
     {
       "method": "GET",
+      "path": "/admin/evals/salience-shadow",
+      "requirement": "FR-COMMIT-3"
+    },
+    {
+      "method": "GET",
       "path": "/admin/external-providers",
       "requirement": "FR-EXT-1"
     },

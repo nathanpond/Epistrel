@@ -11,21 +11,32 @@ renderer by name gets its id; and a failed render's structural errors become con
   keeps the plain refusal.
 - The codes keep a JSON path and the rule, never a remedy naming the cast or a quoted input; a
   cut-off answer (``finish_reason: length``) is told from a bad one.
+- ``render.render_beats``: a render the call budget could not afford before any answer fails
+  with ``budget_exhausted``, never ``invalid_structure``; complements: a structural failure,
+  and a budget cut after a structural failure, are still ``invalid_structure``.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import pytest
 
+from epistrel.orchestrator.budget import TurnBudget
+from epistrel.orchestrator.models.access import ModelAccessLayer
+from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.orchestrator.models.errors import ModelUnavailable
-from epistrel.orchestrator.models.structured import parse
+from epistrel.orchestrator.models.registry import GenerationInputs
+from epistrel.orchestrator.models.structured import Uncertain, UncertainReason, parse
 from epistrel.orchestrator.structured.render import (
     FOREIGN_ACTOR,
     FOREIGN_ACTOR_CORRECTION,
+    INVALID_STRUCTURE,
+    RENDER_UNAFFORDED,
     RenderedBeats,
     failure_record,
+    render_beats,
     render_schema,
     structural_codes,
 )
@@ -135,3 +146,53 @@ def test_failure_record() -> None:
         "attempts": 3,
         "structural_errors": ["beats: a character's render has a say or a do beat"],
     }
+
+
+class _Uncertain:
+    """A Model Access Layer whose structured call answers ``Uncertain(reason, attempts)`` after
+    recording ``failures`` (what ``structured_call`` appends per structural failure)."""
+
+    def __init__(self, reason: UncertainReason, attempts: int, failures: list[str]) -> None:
+        self.answer = Uncertain(reason, attempts)
+        self.failures = failures
+
+    async def structured_call(self, *args: Any, failures: list[str], **kwargs: Any) -> Uncertain:
+        failures.extend(self.failures)
+        return self.answer
+
+
+async def _render(reason: UncertainReason, attempts: int, failures: list[str]) -> ModelUnavailable:
+    models = cast(ModelAccessLayer, _Uncertain(reason, attempts, failures))
+    with pytest.raises(ModelUnavailable) as raised:
+        await render_beats(
+            models,
+            cast(GenerationInputs, None),
+            _host(),
+            variant="structured",
+            params=ModelParams(),
+            budget=cast(TurnBudget, None),
+        )
+    return raised.value
+
+
+async def test_an_unafforded_render_is_a_budget_failure() -> None:
+    error = await _render("budget_exhausted", 0, [])
+    assert RENDER_UNAFFORDED == "budget_exhausted"
+    assert error.reason == RENDER_UNAFFORDED
+    assert error.details["reason"] == "budget_exhausted"
+    assert error.details["attempts"] == 0
+    assert "structural_errors" not in error.details
+    assert error.http_status == 503
+    assert error.code == "model_unavailable"
+
+
+async def test_a_structural_failure_is_still_invalid_structure() -> None:
+    error = await _render("schema_error", 3, ["beats: a character's render has a say or a do beat"])
+    assert error.reason == INVALID_STRUCTURE
+    assert error.details["structural_errors"] == [
+        "beats: a character's render has a say or a do beat"
+    ]
+    # A budget cut after an answer failed validation is that structural failure.
+    cut = await _render("budget_exhausted", 1, ["it is not valid JSON (Expecting value)"])
+    assert cut.reason == INVALID_STRUCTURE
+    assert cut.details["structural_errors"] == ["it is not valid JSON (Expecting value)"]

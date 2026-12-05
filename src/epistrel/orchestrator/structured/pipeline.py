@@ -415,6 +415,7 @@ from epistrel.orchestrator.models.registry import PlayerInput as PromptPlayer
 from epistrel.orchestrator.policies.check import refuse_withheld
 from epistrel.orchestrator.policies.implication import Implicator, draft_context, threshold_of
 from epistrel.orchestrator.policies.output_gate import (
+    CALL_BUDGET,
     STRUCTURE_CAUSE,
     Draft,
     FallbackLines,
@@ -464,6 +465,7 @@ from epistrel.orchestrator.structured.render import (
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
     RENDER_INVALID_STRUCTURE,
+    RENDER_UNAFFORDED,
     STRUCTURED,
     BeatDecl,
     IntroductionDecl,
@@ -6002,23 +6004,34 @@ async def play(
                     context_of=draft_guard,
                 )
             except ModelUnavailable as exc:
-                if exc.reason != INVALID_STRUCTURE or len(order) < 2:
+                unafforded = exc.reason == RENDER_UNAFFORDED
+                if not (unafforded or exc.reason == INVALID_STRUCTURE) or len(order) < 2:
                     raise
                 # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
                 # whose render never validated releases its safe fallback line (never its
-                # answer) instead of failing the turn and every other primary's render.
-                record = failure_record(exc, rendering[0] if rendering else None)
-                structure_failures.append(record)
-                planned.append((RENDER_INVALID_STRUCTURE, "structure"))
-                log.warning(
-                    "structured turn %s: render %s never validated after %s attempts (%s); "
-                    "released its safe fallback; structural errors: %s",
-                    op.operation_id,
-                    record["render"],
-                    record["attempts"],
-                    record["reason"],
-                    record["structural_errors"],
-                )
+                # answer) instead of failing the turn and every other primary's render. A
+                # render the call budget could not afford does too, as a budget fallback: no
+                # answer was judged, so no structure failure is recorded.
+                if unafforded:
+                    log.warning(
+                        "structured turn %s: render %s could not be afforded by the call "
+                        "budget; released its safe fallback",
+                        op.operation_id,
+                        rendering[0] if rendering else None,
+                    )
+                else:
+                    record = failure_record(exc, rendering[0] if rendering else None)
+                    structure_failures.append(record)
+                    planned.append((RENDER_INVALID_STRUCTURE, "structure"))
+                    log.warning(
+                        "structured turn %s: render %s never validated after %s attempts "
+                        "(%s); released its safe fallback; structural errors: %s",
+                        op.operation_id,
+                        record["render"],
+                        record["attempts"],
+                        record["reason"],
+                        record["structural_errors"],
+                    )
                 released_k = _replaced_render(read_k, fallback_k, policies, start=start)
                 line = released_k.beats[0].text
                 source: FallbackSource = next(
@@ -6032,7 +6045,7 @@ async def play(
                         draft=Draft(text=line),
                         fallback_used=True,
                         fallback_source=source,
-                        fallback_cause=STRUCTURE_CAUSE,
+                        fallback_cause=CALL_BUDGET if unafforded else STRUCTURE_CAUSE,
                     ),
                     False,
                 )

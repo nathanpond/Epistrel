@@ -100,7 +100,10 @@ turn fails: 503 ``model_unavailable`` with ``details.reason = invalid_structure`
 render, reason, attempts and ``structural_codes``, content-free, on the failed operation's
 ``turn_report.failure`` and one WARNING line). #1092: in a turn with several primaries, a
 primary's render that never validates releases that primary's safe fallback instead
-(``orchestrator.structured.pipeline``).
+(``orchestrator.structured.pipeline``). A render the turn's call budget cannot afford before
+any answer fails with ``details.reason = budget_exhausted`` instead, never
+``invalid_structure``; with several primaries it too releases the safe fallback (cause
+``call_budget``), with no structure failure recorded.
 
 **The length** (#464, FR-RESP-3): ``max_tokens`` covers the JSON, not the reply, so the
 character render's prompt names the requested length as a target in words (``length_line``)
@@ -167,6 +170,9 @@ STRUCTURED = "structured"
 NARRATOR = "narrator"
 AGE_REPAIR = "age_repair"
 INVALID_STRUCTURE = "invalid_structure"
+RENDER_UNAFFORDED = "budget_exhausted"
+"""#1092: the reason a render the turn's call budget could not afford fails with (never
+``invalid_structure``: no answer was judged)."""
 AGE_UNREPAIRED = "age_unrepaired"
 RENDER_TOKEN_FACTOR = 4
 """A beat render's ``max_tokens``: this many times the Lite mapping of the response length."""
@@ -1718,7 +1724,8 @@ async def render_beats(
     budget: TurnBudget,
 ) -> tuple[RenderedBeats, int]:
     """One render: its validated beats and how many structural failures were retried; 503
-    ``model_unavailable`` (``invalid_structure``) when the retries are spent."""
+    ``model_unavailable`` (``invalid_structure``) when the retries are spent, or
+    (``budget_exhausted``, #1092) when the budget could not afford the render at all."""
     failures: list[str] = []
     found = await models.structured_call(
         GENERATION.name,
@@ -1730,6 +1737,9 @@ async def render_beats(
         failures=failures,
     )
     if isinstance(found, Uncertain):
+        if found.reason == "budget_exhausted" and not failures:
+            # #1092: no answer was judged, so this is the budget, not the model's structure.
+            raise ModelUnavailable(GENERATION.name, RENDER_UNAFFORDED, attempts=found.attempts)
         raise _unavailable(INVALID_STRUCTURE, found, failures)
     log.debug("render: %d beats after %d structural retries", len(found.beats), len(failures))
     return found, len(failures)
@@ -1827,6 +1837,7 @@ __all__ = [
     "NARRATOR_KIND_DROPPED",
     "RENDER_INVALID_STRUCTURE",
     "RENDER_TOKEN_FACTOR",
+    "RENDER_UNAFFORDED",
     "STRUCTURED",
     "AgeMatch",
     "AgeRepair",

@@ -24,10 +24,18 @@ Flynn].
   fails 503 ``invalid_structure`` (#157, E-07), and the failed operation's
   ``turn_report.failure`` and a WARNING line record the structural codes, content-free; a
   cut-off answer is recorded as ``finish_reason: length``, not as a parse error.
+- ``test_an_unafforded_primary__falls_back_on_the_budget``: the call budget cannot afford
+  Flynn's render at all (refused before its first attempt). The turn is 200: Jasper's render
+  stands, Flynn releases his safe fallback with cause ``call_budget``, and no
+  ``render_invalid_structure`` or ``structure_failures`` is recorded (no answer was judged).
+  Complement: Flynn's render failing on its structure still records both. With one primary the
+  unafforded render fails 503 with ``details.reason = budget_exhausted``, not
+  ``invalid_structure``, and records no structural failure.
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 from collections.abc import Callable
@@ -37,6 +45,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
+from epistrel.orchestrator.budget import TurnBudget
+from epistrel.orchestrator.structured import pipeline
+from epistrel.orchestrator.structured.render import render_beats as real_render
 from tests import effect_support as es
 from tests import multi_support as ms
 from tests import rewrite_support as rs
@@ -255,3 +266,94 @@ async def test_a_single_primary_render__still_fails_and_is_recorded(
             s=story,
         )
         assert recorded["failure"]["structural_errors"] == ["finish_reason: length"]
+
+
+_UNAFFORDED: contextvars.ContextVar[bool] = contextvars.ContextVar("unafforded", default=False)
+
+
+def _unafford(monkeypatch: pytest.MonkeyPatch, character_id: str) -> None:
+    """The call budget refuses ``character_id``'s render before its first attempt (the real
+    ``render_beats`` runs; only its budget check answers no)."""
+    real_affordable = TurnBudget.affordable
+
+    async def render_beats(*args: Any, **kwargs: Any) -> Any:
+        schema = args[2]
+        token = _UNAFFORDED.set(getattr(schema, "actor_id", None) == character_id)
+        try:
+            return await real_render(*args, **kwargs)
+        finally:
+            _UNAFFORDED.reset(token)
+
+    def affordable(self: TurnBudget, purpose: str | None, *, first: bool) -> bool:
+        if _UNAFFORDED.get() and purpose == "generation":
+            return False
+        return real_affordable(self, purpose, first=first)
+
+    monkeypatch.setattr(pipeline, "render_beats", render_beats)
+    monkeypatch.setattr(TurnBudget, "affordable", affordable)
+
+
+async def test_an_unafforded_primary__falls_back_on_the_budget(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        try:
+            story, ids, payload = await _council(client, stub, engine, render(beat("say", OPENS)))
+            with pytest.MonkeyPatch.context() as mp:
+                _unafford(mp, ids["Flynn"])
+                with caplog.at_level(logging.WARNING):
+                    result = await played(client, story, payload)
+            texts = _texts(result)
+            assert OPENS in texts
+            assert FLYNN not in texts
+            assert ms.render_prompts(stub, "Flynn") == [], "Flynn's render was never sent"
+            spoken = [b for b in result["beats"] if b["kind"] == "beat_say"]
+            assert len(spoken) == 2, spoken  # Jasper's line and Flynn's fallback
+            assert "safe_fallback" in result["degradation"]
+            assert "render_invalid_structure" not in result["degradation"]
+            causes = {d["step"]: d["cause"] for d in result["degradation_details"]}
+            assert causes["safe_fallback"] == "call_budget"
+            assert "structure_failures" not in await turn_report(engine, story)
+            logged = _logged(caplog)
+            assert "invalid_structure" not in logged
+            _content_free(logged)
+
+            # Complement: Flynn's render failing on its structure is still recorded as such.
+            stub.reset()
+            es.narrator(stub, render(beat("narration", "Torches flare.")))
+            ms.renders_for(stub, "Jasper", render(beat("say", OPENS)))
+            ms.renders_for(stub, "Flynn", render(beat("think", MUSES)))
+            broken = await played(client, story, payload)
+            assert "render_invalid_structure" in broken["degradation"]
+            causes = {d["step"]: d["cause"] for d in broken["degradation_details"]}
+            assert causes["safe_fallback"] == "invalid_structure"
+            report = await turn_report(engine, story)
+            assert [f["render"] for f in report["structure_failures"]] == [ids["Flynn"]]
+        finally:
+            await ms.forget(engine)
+
+    # One primary: the unafforded render still fails the turn, with the honest reason.
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids, payload = await _council(
+            client, stub, engine, render(beat("say", OPENS)), flynn=False
+        )
+        with pytest.MonkeyPatch.context() as mp:
+            _unafford(mp, ids["Jasper"])
+            response = await respond(client, story, payload)
+        assert response.status_code == 503, response.text
+        error = response.json()["error"]
+        assert error["code"] == "model_unavailable"
+        assert error["details"]["reason"] == "budget_exhausted"
+        assert "structural_errors" not in error["details"]
+        failed = await scalar(
+            engine,
+            "SELECT turn_report FROM operations WHERE story_id = :s AND kind = 'turn' "
+            "AND status = 'failed' ORDER BY started_at DESC LIMIT 1",
+            s=story,
+        )
+        assert not (failed or {}).get("failure"), failed

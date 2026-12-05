@@ -498,6 +498,7 @@
   "const:epistrel.orchestrator.structured.render.REACTION_TEXT_MAX": "983bd614bb5afece5ab3b6023f71147cd7b6bc2314f9d27af7422541c6558389",
   "const:epistrel.orchestrator.structured.render.RENDER_INVALID_STRUCTURE": "27fed79a1b54112ef6af0f86708a3b623b9c1fcd6933615021583ef22a62b226",
   "const:epistrel.orchestrator.structured.render.RENDER_TOKEN_FACTOR": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+  "const:epistrel.orchestrator.structured.render.RENDER_UNAFFORDED": "115d527206267cb4b51744d795e7d1567bd4a709fe969fe77b3f75595f85a09a",
   "const:epistrel.orchestrator.structured.render.RESCHEDULE": "004330b96b149fd3839e2579159088579210a0ec7c0845698b6e55af813a5785",
   "const:epistrel.orchestrator.structured.render.SKETCH_TEXT_MAX": "27badc983df1780b60c2b3fa9d3a19a00e46aac798451f0febdca52920faaddf",
   "const:epistrel.orchestrator.structured.render.STATES_ON": "990c23868b965814b117cf9a6c4dfe45452eadc2171e1f981865ebfc84f10724",

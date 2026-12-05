@@ -955,10 +955,13 @@ CALLS: dict[tuple[str, str], Call] = {
     # -- stories: a character benched and reactivated (#831)
     ("POST", f"{S}/characters/{{character_id}}/bench"): Call(200, {}, prepare=_story_character),
     ("POST", f"{S}/characters/{{character_id}}/reactivate"): Call(200, prepare=_benched_character),
-    # -- stories: a place created, and a character placed there, with no model call (#943)
+    # -- stories: a place created, and a character placed there, with no model call (#943). A
+    # place exists on every profile; a placement is a canon fact, which the matrix's Lite story
+    # keeps none of, so every requester gets the same 409 module_off (the structured story's 200
+    # is #943's own test, tests/integration/test_m12_943_places.py).
     ("POST", f"{S}/places"): Call(201, lambda e: {"name": f"Hut {uuid.uuid4().hex[:8]}"}),
     ("PUT", f"{S}/characters/{{character_id}}/placement"): Call(
-        200, lambda e: {"place_id": e.ids["place"]}, prepare=_placed_at_a_place
+        409, lambda e: {"place_id": e.ids["place"]}, prepare=_placed_at_a_place
     ),
     # -- stories: a benched character's mode switched (#832)
     ("PATCH", f"{S}/characters/{{character_id}}/bench"): Call(

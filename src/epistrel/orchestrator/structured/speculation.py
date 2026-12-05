@@ -20,6 +20,18 @@ compared (``Rendered.prompt_hash``):
   needed an exposure adjudication no earlier render made (``Unsettled``: the memo is read,
   never written, by a speculation) is discarded too.
 
+**With progressive delivery** (#1113, ADR-239). The earlier primary commits as a stage before
+the next one's prompt is rebuilt, so its beats (and, with the turn's first stage, the player's
+input) then read from the working memory as well as from the stage (``## Just now``). The
+speculative context reads them the same way (``committed_preview``: ``records.Preview``, the
+beats as their events read back), so the prompt it renders is the one the rebuild sends; the
+committed stage is the real input and the speculation conforms to it, never the other way. The
+stage's clock advance can change each cast member's ``elapsed_minutes`` in the guard contexts
+between the two reads, so those are compared on what the gate reads (``same_guard``: the
+policies, the threshold and each member's presence and current age). Anything else a stage
+commit changes that the prompt shows (a time belief, a location move, a belief) makes the
+hashes differ, and the speculation is discarded.
+
 **Isolation.** A speculation runs in its own task, in ``TurnBudget.branch(isolated=True)``
 and its own ``recording()``:
 
@@ -55,12 +67,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from epistrel.core.epistemic import perception
 from epistrel.core.epistemic.stage import StagedBeat, TurnStage
+from epistrel.core.memory.records import HistoryBeat, Preview, WorkingBeat
 from epistrel.core.readset import StructuredReadSet
 from epistrel.core.settings_schema import SPECULATE_ON, StorySettings
 from epistrel.observability.metrics import SPECULATIONS
 from epistrel.orchestrator.budget import SPECULATION, TurnBudget
 from epistrel.orchestrator.models.metrics import CALL_LOG, CallLog
+from epistrel.orchestrator.policies.age import current_age
+from epistrel.orchestrator.policies.store import GuardContext
 
 ADOPTED = "adopted"
 DISCARDED = "discarded"
@@ -129,6 +145,56 @@ def staged_beats(beats: Sequence[Any]) -> list[StagedBeat]:
     ]
 
 
+def _stored(qualifiers: perception.Qualifiers | None) -> perception.Qualifiers:
+    """``qualifiers`` as a committed event's payload gives them back."""
+    return perception.Qualifiers.of(None if qualifiers is None else qualifiers.payload() or None)
+
+
+def committed_preview(
+    turn: int,
+    beats: Sequence[Any],
+    *,
+    actor_id: str | None = None,
+    say: str | None = None,
+    do: str | None = None,
+    input_qualifiers: perception.Qualifiers | None = None,
+    with_input: bool = False,
+) -> Preview:
+    """Under ``delivery = progressive`` (#1113), the earlier primary's beats as its stage
+    commit will leave them in the working memory (``records.Preview``): each beat as its
+    ``beat_<kind>`` event reads back, and, for the turn's first stage (``with_input``), the
+    player's input as its ``player_input`` event (beat 1) reads back. A speculative render's
+    context reads them so its prompt is the one the settled path rebuilds after that commit."""
+    found: list[HistoryBeat] = []
+    if with_input:
+        parts = [(kind, text) for kind, text in (("say", say), ("do", do)) if text and text.strip()]
+        if not parts:
+            parts = [("say", "\n".join(p for p in (say, do) if p))]
+        for kind, text in parts:
+            found.append(
+                HistoryBeat(
+                    WorkingBeat("", turn, None, 1, kind, actor_id, text),  # type: ignore[arg-type]
+                    _stored(input_qualifiers),
+                )
+            )
+    for b in beats:
+        found.append(
+            HistoryBeat(
+                WorkingBeat(
+                    "",
+                    turn,
+                    None,
+                    b.beat,
+                    b.kind,
+                    None if b.kind == "narration" else b.character_id,
+                    b.text,
+                ),
+                _stored(b.qualifiers),
+            )
+        )
+    return Preview(turn, tuple(found))
+
+
 @dataclass(eq=False)
 class Speculation:
     """One speculative render of primary ``primary_id`` (see the module docstring)."""
@@ -148,6 +214,9 @@ class Speculation:
     """The earlier primary's unchecked beats."""
     raw_sketches: dict[int, Any] = field(default_factory=dict)
     """Their proposition sketches, by beat."""
+    preview: Preview | None = None
+    """Under ``delivery = progressive``: the earlier primary's stage as its commit will leave
+    the working memory (``committed_preview``); ``None`` otherwise."""
     read_set: StructuredReadSet = field(default_factory=StructuredReadSet)
     log: CallLog | None = None
     context_mark: int = 0
@@ -204,6 +273,30 @@ def consistent(spec: StructuredReadSet, real: StructuredReadSet) -> bool:
     return True
 
 
+def _gated(context: Any) -> Any:
+    """What an output gate reads of a guard context: its policies, the threshold and, per cast
+    member in creation order, who it is, whether it is present and its current age
+    (``policies.age``: the clock's elapsed minutes reach the gate only through that age)."""
+    if not isinstance(context, GuardContext):
+        return context
+    return (
+        context.policies,
+        context.threshold,
+        tuple(
+            (m.character_id, m.ordinal, m.present, current_age(m), m.true_age) for m in context.cast
+        ),
+    )
+
+
+def same_guard(spec: Any, settled: Any) -> bool:
+    """Whether a speculation's guard context gates as the settled path's does. Under
+    ``delivery = progressive`` (#1113) the earlier primary's stage commit advances the world
+    clock between the speculation's read and the settled one, so each cast member's
+    ``elapsed_minutes`` may differ while every age the gate judges by is the same: compared on
+    what the gate reads (``_gated``), never looser."""
+    return bool(spec == settled or _gated(spec) == _gated(settled))
+
+
 def adopt_keys(spec: StructuredReadSet, real: StructuredReadSet) -> None:
     """An adopted speculation's read-set keys and retrieved rows join the turn's."""
     for key in spec.keys.values():
@@ -246,10 +339,12 @@ __all__ = [
     "Unafforded",
     "Unsettled",
     "adopt_keys",
+    "committed_preview",
     "consistent",
     "count",
     "enabled",
     "margin",
     "merge_calls",
+    "same_guard",
     "staged_beats",
 ]

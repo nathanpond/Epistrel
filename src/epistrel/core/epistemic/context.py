@@ -314,6 +314,10 @@ class TurnState:
     stage: records.StagedWindow | None = None
     """#174: the turn's staged beats (``core.epistemic.stage.TurnStage``), read through
     ``working_memory(…, stage=)`` into ``## Just now``."""
+    preview: records.Preview | None = None
+    """#1117 (ADR-240): beats of this turn read into the working memory as though committed
+    (a speculative render of a ``progressive`` turn: the earlier primary's stage, before it
+    commits; ``records.Preview``)."""
 
 
 # -- rendering -------------------------------------------------------------------------------------
@@ -841,6 +845,7 @@ async def build_context(
         level=level,
         scene_loader=state.scene_loader,
         stage=state.stage,
+        preview=state.preview,
     )
     staged = [b for b in window if b.staged]
     window = [b for b in window if not b.staged]

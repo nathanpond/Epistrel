@@ -5715,12 +5715,15 @@ async def play(
         staged: TurnStage | None = None,
         *,
         scratch: StructuredReadSet | None = None,
+        preview: records.Preview | None = None,
     ) -> CharacterContext:
         """The rendering character's context (#170's ``build_context``): this turn's input and
         narration routed like history, retrieval under its viewpoint (the turn's read set,
         embedders counted); #174: in a ``sequential`` turn, the earlier primaries' staged beats
         as it perceived them (``## Just now``). ``scratch`` (#1117): a speculation's own read
-        set, its exposures read from the memo only (``adjudicated_only``)."""
+        set, its exposures read from the memo only (``adjudicated_only``); ``preview`` (#1117):
+        under progressive delivery, its earlier primary's stage as that stage's commit will
+        leave the working memory (``speculation.committed_preview``)."""
         embeddings = models.embeddings
         pending = [
             # #572: the player's input with its validated qualifiers (a whisper's non-targets
@@ -5763,6 +5766,7 @@ async def play(
             if planner.adjudicates(settings)
             else None,
             stage=staged if staged is not None and staged.beats else None,
+            preview=preview,
         )
         building = time.perf_counter()
         async with db.begin() as conn:
@@ -6305,6 +6309,7 @@ async def play(
                         if first or simultaneous
                         else (turn_stage if spec is None else spec.stage),
                         scratch=None if spec is None else spec.read_set,
+                        preview=None if spec is None else spec.preview,
                     )
                 if spec is not None and attempt == 0 and spec.log is not None:
                     spec.context_mark = len(spec.log.calls)
@@ -6539,6 +6544,20 @@ async def play(
                 before=merged,
                 raw=tuple(rendered_k.beats),
                 raw_sketches=dict(rendered_k.sketches),
+                # #1113: under progressive delivery primary k commits as a stage before k + 1's
+                # prompt is rebuilt, its beats (and, at the first stage, the player's input)
+                # then in the working memory as well as in the stage: read so here too.
+                preview=speculation.committed_preview(
+                    read.turn,
+                    rendered_k.beats,
+                    actor_id=read.actor.id,
+                    say=say,
+                    do=do,
+                    input_qualifiers=input_qualifiers[0],
+                    with_input=not kept,
+                )
+                if progressive_turn
+                else None,
             )
             spec.task = asyncio.create_task(speculate(spec, k + 1, read_k1))
             pending_spec[:] = [spec]
@@ -6579,17 +6598,19 @@ async def play(
                     and rendered_s.denied_introductions == 0
                     and spec.order == tuple(p.id for p in order)
                     and spec.schema == schema_basis()
-                    and spec.context == context
+                    and speculation.same_guard(spec.context, context)
                     and len(spec.guards) == 1
-                    and spec.guards[0]
-                    == await turn_guard(
-                        db,
-                        story_id,
-                        read,
-                        [p.id for p in order],
-                        merged,
-                        rendered_s.beats,
-                        rendered_s.sketches,
+                    and speculation.same_guard(
+                        spec.guards[0],
+                        await turn_guard(
+                            db,
+                            story_id,
+                            read,
+                            [p.id for p in order],
+                            merged,
+                            rendered_s.beats,
+                            rendered_s.sketches,
+                        ),
                     )
                     and speculation.consistent(spec.read_set, read_set)
                 )

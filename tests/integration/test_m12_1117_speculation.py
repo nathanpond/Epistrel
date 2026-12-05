@@ -19,12 +19,21 @@ marked ``stage: speculation`` and their count in ``budget``):
   is identical to ``off``.
 - ``test_m12_1117_off_is_unchanged``: under ``off`` (the default) no speculation runs, the report
   has no ``speculation`` key and nothing is marked ``stage: speculation``.
+- ``test_m12_1117_progressive_adopted`` (#1113 with #1117): under ``delivery = progressive``
+  Bobby settles and commits as a stage before Jenni's prompt is rebuilt, his line (and the
+  player's input, with the first stage) then read from the working memory as well as ``## Just
+  now``; the speculation read them so too, so it is adopted and the turn is identical to
+  ``off``. ``test_m12_1117_progressive_repaired`` is its complement (a repaired line discards).
+- ``test_m12_1117_progressive_deadline``: the deadline passing after Bobby's stage stops the turn
+  (``progressive.Stopped``) with Jenni's speculative render in flight: it is cancelled, resolved
+  as discarded with its calls counted as ``speculation``, and nothing renders after it.
 - ``test_m12_1117_settings``: ``speculate`` reads, writes and resets through ``PATCH
   /settings``; an unknown value is 422.
 """
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -35,6 +44,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
 from epistrel.core.db import make_engine
+from epistrel.core.events.operation import Operation
+from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.metrics import sample
 from epistrel.orchestrator.structured import speculation
 from epistrel.testing.determinism import Normalizer, differences, state
@@ -140,11 +151,22 @@ def _reports(found: Any, into: list[dict[str, Any]]) -> list[dict[str, Any]]:
 Script = Callable[[Any, AsyncEngine, KeyRoom], Awaitable[None]]
 
 
+async def _patch(client: Any, story: str, **values: Any) -> Any:
+    return await client.patch(f"/stories/{story}/settings", json=values, headers=WRITE)
+
+
 async def _replay(
-    pg_url: str, monkeypatch: pytest.MonkeyPatch, *, on: bool, script: Script, **room: Any
+    pg_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    on: bool,
+    script: Script,
+    story: dict[str, Any] | None = None,
+    **room: Any,
 ) -> tuple[list[Any], Any, dict[str, Any], list[Any]]:
-    """One two-primary turn (Bobby, then Jenni) on a fresh database: its normalised answer,
-    the database state, its turn report and the stub's calls."""
+    """One two-primary turn (Bobby, then Jenni) on a fresh database, with the story settings
+    ``story`` written first: its normalised answer, the database state, its turn report and
+    the stub's calls."""
     with migrated_database(pg_url, f"epistrel_spec_{secrets.token_hex(4)}") as url:
         settings = auth_settings(url, model_adapter="stub")
         db = make_engine(settings)
@@ -153,6 +175,9 @@ async def _replay(
                 stub = epistrel.models.stub
                 normalize = Normalizer()
                 found = await key_room(client, db, **room)
+                if story:
+                    patched = await _patch(client, found.story_id, **story)
+                    assert patched.status_code == 200, patched.text
                 stub.reset()
                 await script(stub, db, found)
                 with _forced(monkeypatch, on):
@@ -183,15 +208,19 @@ def _jenni_renders(calls: list[Any]) -> list[Any]:
 
 
 async def _compare(
-    pg_url: str, monkeypatch: pytest.MonkeyPatch, script: Script, **room: Any
+    pg_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    script: Script,
+    story: dict[str, Any] | None = None,
+    **room: Any,
 ) -> tuple[dict[str, Any], list[Any], list[Any]]:
     """``off`` against forced ``on``: identical, the speculation aside. Answers the ``on``
     turn's ``multi.speculation`` and both runs' calls."""
     off_answers, off_state, off_report, off_calls = await _replay(
-        pg_url, monkeypatch, on=False, script=script, **room
+        pg_url, monkeypatch, on=False, script=script, story=story, **room
     )
     on_answers, on_state, on_report, on_calls = await _replay(
-        pg_url, monkeypatch, on=True, script=script, **room
+        pg_url, monkeypatch, on=True, script=script, story=story, **room
     )
     assert SPECULATION not in off_report["multi"]
     assert differences(unspeculated(off_answers), unspeculated(on_answers)) == []
@@ -287,10 +316,6 @@ async def test_m12_1117_budget_too_tight(pg_url: str, monkeypatch: pytest.Monkey
 # -- the setting, and off ------------------------------------------------------------------------
 
 
-async def _patch(client: Any, story: str, **values: Any) -> Any:
-    return await client.patch(f"/stories/{story}/settings", json=values, headers=WRITE)
-
-
 async def test_m12_1117_settings(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
@@ -324,3 +349,122 @@ async def test_m12_1117_settings(
             assert SPECULATION not in report["multi"]
             assert SPECULATION not in report["budget"]["used_by_kind"]
             assert _speculative(answer, []) == []
+
+
+# -- with progressive delivery (#1113) -----------------------------------------------------------
+
+PROGRESSIVE = {"delivery": "progressive"}
+
+
+def _section(prompt: str, title: str) -> str:
+    """The body of the prompt's ``## title`` section."""
+    _, _, rest = prompt.partition(f"## {title}\n")
+    return rest.split("\n## ", 1)[0]
+
+
+async def test_m12_1117_progressive_adopted(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """See the module docstring."""
+    adopted = sample("epistrel_speculation_total", outcome="adopted")
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted, PROGRESSIVE)
+    assert found["started"] == 1
+    assert found["adopted"] == 1
+    assert found["discarded"] == 0
+    assert sample("epistrel_speculation_total", outcome="adopted") == adopted + 1
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == len(on_jenni) == 1
+    assert [m.content for m in on_jenni[0].messages] == [m.content for m in off_jenni[0].messages]
+    prompt = "\n".join(m.content for m in on_jenni[0].messages)
+    # Bobby's committed stage: in the working memory as well as in ``## Just now``.
+    assert ASKS in _section(prompt, "What you remember")
+    assert ASKS in _section(prompt, "Just now")
+
+
+async def test_m12_1117_progressive_repaired(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """See the module docstring."""
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _contradicted, PROGRESSIVE)
+    assert found["started"] == 1
+    assert found["adopted"] == 0
+    assert found["discarded"] == 1
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == 1
+    assert len(on_jenni) == 2  # the discarded speculation, then the sequential render
+    assert [m.content for m in on_jenni[1].messages] == [m.content for m in off_jenni[0].messages]
+    assert REPAIRED in "\n".join(m.content for m in on_jenni[1].messages)
+
+
+async def test_m12_1117_progressive_deadline(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        room = await key_room(client, engine)
+        patched = await _patch(client, room.story_id, speculate="on", **PROGRESSIVE)
+        assert patched.status_code == 200, patched.text
+        stub.reset()
+        await _accepted(stub, engine, room)
+        entered, cancelled = asyncio.Event(), asyncio.Event()
+        complete = stub.complete
+
+        async def held(purpose: str, messages: Any, params: Any, schema: Any = None) -> Any:
+            if (
+                purpose == "generation"
+                and schema is not None
+                and schema.__name__ == "CharacterRender"
+                and any("## You are Jenni\n" in m.content for m in messages)
+            ):
+                entered.set()
+                try:
+                    await asyncio.Event().wait()  # until cancelled
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+            return await complete(purpose, messages, params, schema)
+
+        monkeypatch.setattr(stub, "complete", held)
+        committed = asyncio.Event()
+        commit = Operation.commit
+
+        async def after_stage(self: Operation, decide: Any = None) -> None:
+            await commit(self, decide)
+            if not committed.is_set() and any(e.get("stage") == "speaker" for e in self._stages):
+                # Bobby's stage: Jenni's speculative render is in flight before the turn goes on.
+                await asyncio.wait_for(entered.wait(), 30)
+                committed.set()
+
+        monkeypatch.setattr(Operation, "commit", after_stage)
+        expired = TurnBudget.expired
+        monkeypatch.setattr(TurnBudget, "expired", lambda self: committed.is_set() or expired(self))
+        merged: list[tuple[bool, int, dict[str, int]]] = []
+        merge_calls = speculation.merge_calls
+
+        def merging(budget: TurnBudget, spec: Any, *, adopted: bool) -> None:
+            merge_calls(budget, spec, adopted=adopted)
+            made = [] if spec.log is None else [c for c in spec.log.calls if not c.probe]
+            merged.append((adopted, len(made), dict(budget.used_by_kind)))
+
+        monkeypatch.setattr(speculation, "merge_calls", merging)
+        answer = await asyncio.wait_for(
+            client.post(
+                f"/stories/{room.story_id}/respond",
+                json=body(room.cal, "What now?", render_character_ids=[room.bobby, room.jenni]),
+                headers={**WRITE, KEY: "k-deadline"},
+            ),
+            60,
+        )
+        assert answer.status_code == 200, answer.text
+        found = answer.json()
+        assert found["incomplete"] == {"reason": "deadline", "delivered": [room.bobby]}
+        assert cancelled.is_set()  # the in-flight speculation was cancelled
+        assert len(merged) == 1
+        adopted, made, by_kind = merged[0]
+        assert adopted is False
+        assert made >= 1
+        assert by_kind.get(SPECULATION, 0) == made  # each call it made, counted as speculation
+        # Jenni's only render was the cancelled speculative one (held before the stub answered
+        # it); the sequential path never rendered her.
+        assert ms.render_prompts(stub, "Jenni") == []
+        assert ANSWERS not in [b["text"] for b in found["beats"]]

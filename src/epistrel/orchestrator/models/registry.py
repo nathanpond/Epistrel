@@ -276,7 +276,7 @@ class ComposeBeat(InputSchema):
     text: Annotated[str, C.VERIFIED_BEAT] = Field(max_length=8_000)
 
 
-RESOLUTION_STEERING_MAX = 1_000
+RESOLUTION_STEERING_MAX = 2_000
 """The most characters a render's ``resolution_steering`` line holds: its fixed lines and the
 queued steers (#1122: ``directives.fit_steers`` keeps the steers inside it)."""
 

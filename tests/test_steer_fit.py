@@ -58,7 +58,7 @@ def test_the_limit_is_what_the_fixed_lines_leave() -> None:
         + len(directives.NARRATOR_STEERING)
         + 4  # the spaces joining the five parts
     )
-    assert directives.steer_limit() == RESOLUTION_STEERING_MAX - fixed == 288
+    assert directives.steer_limit() == RESOLUTION_STEERING_MAX - fixed == 1_288
     route = next(r for r in router.routes if getattr(r, "operation_id", "") == "apply_directive")
     assert f"{directives.steer_limit()} characters" in str(getattr(route, "description", ""))
 

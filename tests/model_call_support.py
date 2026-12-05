@@ -31,8 +31,9 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   constraint builder (``repair.ladder.RepairLadder._constraint``), whose f-strings are the
   constraint lines a ``regeneration`` call sends. #1064 (round 19) added the rest found by a
   sweep for functions under ``epistrel.orchestrator`` that build prompt text from literals:
-  the narrator's time steering (``structured.pipeline._with_time_steering``), the "Author
-  decision" line (``commit.directed.decision``), working-memory lines
+  the steering line's fixed parts, the narrator's time steering among them
+  (``structured.pipeline._fixed_steering``; #1122 adds ``_fitted_steers``, the steers that
+  fit), the "Author decision" line (``commit.directed.decision``), working-memory lines
   (``structured.prompt.working_line``), the length target (``structured.render.length_line``),
   the render validators' corrections a retry sends (``structured.render.cast_remedy``,
   ``_steps_structure`` and ``AgeMatch.correction``), the time-stop and due-event lines
@@ -152,7 +153,8 @@ SOURCES = (
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
     "epistrel.orchestrator.repair.ladder.RepairLadder._constraint",
-    "epistrel.orchestrator.structured.pipeline._with_time_steering",
+    "epistrel.orchestrator.structured.pipeline._fixed_steering",
+    "epistrel.orchestrator.structured.pipeline._fitted_steers",
     "epistrel.orchestrator.commit.directed.decision",
     "epistrel.orchestrator.structured.prompt.working_line",
     "epistrel.orchestrator.structured.render.length_line",

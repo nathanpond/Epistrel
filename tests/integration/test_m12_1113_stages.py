@@ -24,6 +24,9 @@ under ``delivery = progressive`` each primary, once settled, commits as a stage.
 - ``test_m12_1113_rebase``: a read-set conflict at stage 2's commit regenerates from stage 2
   only: the first primary is rendered once, the second twice, and each primary commits one
   stage.
+- ``test_m12_1113_rebase_speculating`` (#1117): the same rebase under ``speculate = on``: the
+  next primary's speculation pending at stage 2's commit is discarded with that attempt, and
+  the regenerated attempt starts its own (adopted), never the stale one.
 - ``test_m12_1113_synchronous_refused`` (ADR-239): a progressive turn on a story with a
   ``synchronous`` provider's State is 422 ``delivery_effects_conflict`` before anything
   renders. Complement: under ``whole`` the same turn is a staged turn as before.
@@ -45,7 +48,7 @@ from epistrel.core.concurrency import Regenerate, RevalidationState
 from epistrel.core.concurrency import decide as original_decide
 from epistrel.core.events.operation import Operation
 from epistrel.orchestrator.budget import TurnBudget
-from epistrel.orchestrator.structured import pipeline
+from epistrel.orchestrator.structured import pipeline, speculation
 from tests import multi_support as ms
 from tests import perception_support as ps
 from tests import staged_support as sp
@@ -54,7 +57,7 @@ from tests.event_support import execute_in_tx, rows
 from tests.idempotency_support import KEY
 from tests.respond_support import body, respond, respond_client
 from tests.story_support import READ, WRITE
-from tests.structured_turn_support import beat, structured_story
+from tests.structured_turn_support import beat, structured_story, turn_report
 
 pytestmark = pytest.mark.integration
 
@@ -506,6 +509,59 @@ async def test_m12_1113_rebase(
             before + 4,
         ]
         assert any(a.get("reason") == "read_set_touched" for a in op.attempts)
+        texts = [b["text"] for b in answer.json()["beats"]]
+        assert [t for t in texts if t in (BOBBY, JENNI, DOT)] == [BOBBY, JENNI, DOT]
+
+
+async def test_m12_1113_rebase_speculating(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    calls: list[RevalidationState] = []
+
+    def touched_at_stage_two(state: RevalidationState) -> Any:
+        calls.append(state)
+        if len(calls) == 2:  # stage 2's first commit: its read set touched meanwhile
+            return Regenerate(reason="read_set_touched", touched=("canon",))
+        return original_decide(state)
+
+    merged: list[tuple[Any, bool]] = []
+    merge_calls = speculation.merge_calls
+
+    def merging(budget: TurnBudget, spec: Any, *, adopted: bool) -> None:
+        merge_calls(budget, spec, adopted=adopted)
+        merged.append((spec, adopted))
+
+    monkeypatch.setattr(pipeline, "revalidation_decide", touched_at_stage_two)
+    monkeypatch.setattr(speculation, "merge_calls", merging)
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine, speculate="on")
+        _script(stub)
+        answer = await respond(client, story, _three(ids), {KEY: "rs-1"})
+        assert answer.status_code == 200, answer.text
+        assert len(ms.render_prompts(stub, "Bobby")) == 1
+        op = await _turn_op(engine, story)
+        assert _stages(op)[:3] == [
+            (SPEAKER, ids["Bobby"]),
+            (SPEAKER, ids["Jenni"]),
+            (SPEAKER, ids["Dot"]),
+        ]
+        # Jenni's speculation adopted; Dot's, pending when stage 2's commit asked for the
+        # rebase, discarded with that attempt; the regenerated attempt's own one for Dot
+        # adopted (never the stale one).
+        assert [(s.primary_id, a) for s, a in merged] == [
+            (ids["Jenni"], True),
+            (ids["Dot"], False),
+            (ids["Dot"], True),
+        ]
+        assert merged[1][0] is not merged[2][0]
+        report = await turn_report(engine, story)
+        assert report["multi"]["speculation"]["started"] == 1
+        assert report["multi"]["speculation"]["adopted"] == 1
         texts = [b["text"] for b in answer.json()["beats"]]
         assert [t for t in texts if t in (BOBBY, JENNI, DOT)] == [BOBBY, JENNI, DOT]
 

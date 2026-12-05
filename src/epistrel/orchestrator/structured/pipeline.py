@@ -406,7 +406,11 @@ from epistrel.orchestrator.models.errors import ModelError, ModelUnavailable
 from epistrel.orchestrator.models.facts import runtime_facts
 from epistrel.orchestrator.models.metrics import CallLog, model_seconds_since, recording
 from epistrel.orchestrator.models.metrics import calls_so_far as model_calls_so_far
-from epistrel.orchestrator.models.registry import GenerationInputs, SceneContext
+from epistrel.orchestrator.models.registry import (
+    RESOLUTION_STEERING_MAX,
+    GenerationInputs,
+    SceneContext,
+)
 from epistrel.orchestrator.models.registry import PlayerInput as PromptPlayer
 from epistrel.orchestrator.policies.check import refuse_withheld
 from epistrel.orchestrator.policies.implication import Implicator, draft_context, threshold_of
@@ -1056,21 +1060,65 @@ async def _flagged(conn: AsyncConnection, story_id: str, turn: int) -> bool:
     return bool(found)
 
 
-def _steering(read: TurnRead, *, narrator: bool = False) -> str:
+STEERS_CUT = "steers_cut"
+"""#1122 degradation: the queued steers did not fit a render's steering line together, so the
+oldest were kept whole and the rest cut at a word boundary or dropped
+(``directives.fit_steers``)."""
+
+
+def _fixed_steering(read: TurnRead, *, establish_time: bool = False) -> tuple[str, str, str]:
+    """The steering line's fixed parts: the deferral bias (#154) or a directed regeneration's
+    "Author decision" (#241), the knowledge steer (#165) and, for the narrator after a
+    ``possibly_due`` pause (#197, ``establish_time``), ``prompts.TIME_STEERING``."""
+    from epistrel.orchestrator.commit import directed
+
+    decision = directed.DECISION.get()
+    return (
+        decision if decision else (prompts.RESOLUTION_STEERING if read.deferred else ""),
+        prompts.KNOWLEDGE_STEERING if read.flagged else "",
+        prompts.TIME_STEERING if establish_time else "",
+    )
+
+
+def _fitted_steers(
+    read: TurnRead, *, narrator: bool = False, establish_time: bool = False
+) -> tuple[list[tuple[str, str]], bool]:
+    """#1122: the queued steers that fit the render's steering line beside its fixed parts, and
+    whether any was cut (``directives.fit_steers``)."""
+    fixed = _fixed_steering(read, establish_time=establish_time)
+    room = author_directives.steer_room(fixed, narrator=narrator)
+    return author_directives.fit_steers(read.steers, room)
+
+
+def _steering(read: TurnRead, *, narrator: bool = False, establish_time: bool = False) -> str:
     """The renders' ``resolution_steering`` line(s): the deferral bias (#154) and the knowledge
     steer after a could-have-known flag (#165). #241: a directed regeneration's "Author
     decision" replaces the deferral bias (FR-COMMIT-12: author authority overrides the
     insignificance presumption). #1059: the narrator's (``narrator``) frames the author direction
-    for it (``directives.NARRATOR_STEERING``)."""
-    from epistrel.orchestrator.commit import directed
-
-    decision = directed.DECISION.get()
+    for it (``directives.NARRATOR_STEERING``). #197: the narrator's ends with
+    ``prompts.TIME_STEERING`` while an event is paused ``possibly_due`` (``establish_time``).
+    #1122: the steers are cut to fit ``RESOLUTION_STEERING_MAX`` (``_fitted_steers``), and a
+    line still too long (a directed decision longer than the room) is cut at a word boundary,
+    so the render's inputs always validate."""
+    head, knowledge, time_steer = _fixed_steering(read, establish_time=establish_time)
+    steers, _ = _fitted_steers(read, narrator=narrator, establish_time=establish_time)
     lines = [
-        decision if decision else (prompts.RESOLUTION_STEERING if read.deferred else ""),
-        prompts.KNOWLEDGE_STEERING if read.flagged else "",
-        author_directives.steering_line(read.steers, narrator=narrator),
+        head,
+        knowledge,
+        author_directives.steering_line(steers, narrator=narrator),
+        time_steer,
     ]
-    return " ".join(x for x in lines if x)
+    joined = " ".join(x for x in lines if x)
+    return author_directives.cut_at_word(joined, RESOLUTION_STEERING_MAX)
+
+
+def _steers_cut(read: TurnRead, *, establish_time: bool) -> bool:
+    """#1122: whether any render of the turn (a character's, or the narrator's with its longer
+    fixed parts) had its queued steers cut."""
+    return (
+        _fitted_steers(read)[1]
+        or _fitted_steers(read, narrator=True, establish_time=establish_time)[1]
+    )
 
 
 def _scene_last_beats(beats: Sequence[Any], character_id: str) -> tuple[str, ...]:
@@ -1084,12 +1132,10 @@ def _scene_last_beats(beats: Sequence[Any], character_id: str) -> tuple[str, ...
     )[-QUERY_BEATS:]
 
 
-def _with_time_steering(steering: str, schedule: stopping.Schedule | None) -> str:
-    """#197: the narrator's steering line(s), with ``prompts.TIME_STEERING`` while an event is
-    paused ``possibly_due`` for the anchor as it stands (``Schedule.establish_time``)."""
-    if schedule is None or not schedule.establish_time:
-        return steering
-    return " ".join(x for x in (steering, prompts.TIME_STEERING) if x)
+def _establish_time(schedule: stopping.Schedule | None) -> bool:
+    """#197: whether the narrator is steered to establish the time (an event is paused
+    ``possibly_due`` for the anchor as it stands, ``Schedule.establish_time``)."""
+    return schedule is not None and schedule.establish_time
 
 
 async def _aliases(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> list[str]:
@@ -5655,8 +5701,13 @@ async def play(
             # #197 (FR-CLOCK-18): after a possibly_due pause, the narrator alone is steered to
             # establish the current time (never a character's context).
             # #1059: the author direction framed for the narrator.
-            resolution_steering=_with_time_steering(_steering(read, narrator=True), schedules[0]),
+            resolution_steering=_steering(
+                read, narrator=True, establish_time=_establish_time(schedules[0])
+            ),
         )
+        if _steers_cut(read, establish_time=_establish_time(schedules[0])):
+            # #1122: steers that fit one at a time but not together were cut, not a 500.
+            planned.append((STEERS_CUT, "steering"))
         # #174 (FR-MULTI-6): the primaries' order, the request's or the director's.
         ordered = multi.Ordered(tuple(p.id for p in primaries), multi.REQUEST)
         if len(primaries) > 1 and multi.order_of(story.settings, request) == multi.DIRECTOR:

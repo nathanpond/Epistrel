@@ -316,9 +316,9 @@ async def test_p_09__deadline(stub_settings: Settings, engine: AsyncEngine) -> N
     assertion is causal, not timed (#537): the cut lands on whichever call follows the first
     generation (its guardrail check on a slow host, a later generation or check otherwise), and
     every call before it answered in order (generation, check, generation, ...). A hanging
-    first generation is 503 ``model_unavailable`` ``reason=deadline`` whose details carry
-    ``model_calls`` and ``elapsed_ms``; a failing one (HTTP 500) carries its failed attempt the
-    same way.
+    first generation is 504 ``turn_deadline_exceeded`` ``reason=deadline`` (#1104) whose details
+    carry ``model_calls``, ``elapsed_ms``, ``deadline_s`` and ``stage``; a failing one (HTTP
+    500) is 503 ``model_unavailable`` and carries its failed attempt the same way.
 
     Complement asserted: without the policy the same slow stub answers in one call, inside the
     deadline, with no degradation."""
@@ -360,7 +360,7 @@ async def test_p_09__deadline(stub_settings: Settings, engine: AsyncEngine) -> N
         assert turn["call_counts"]["generation"] < 1 + 5
         _accounted(turn)
 
-        # A hanging first generation: no draft to fall back from, so 503 at the deadline.
+        # A hanging first generation: no draft to fall back from, so 504 at the deadline (#1104).
         stub.latency_s = 0.0
         story, ids = await new_story(client, PLAYER, FIRST)
         actor = ids[PLAYER]
@@ -369,9 +369,11 @@ async def test_p_09__deadline(stub_settings: Settings, engine: AsyncEngine) -> N
         started = time.monotonic()
         failed = await respond(client, story, body(actor, "Hello?", budget={"deadline_s": 0.5}))
         assert time.monotonic() - started < 0.5 + TOLERANCE_S
-        assert failed.status_code == 503, failed.text
+        assert failed.status_code == 504, failed.text
+        assert failed.json()["error"]["code"] == "turn_deadline_exceeded"
         details = failed.json()["error"]["details"]
         assert details["reason"] == "deadline"
+        assert (details["deadline_s"], details["stage"]) == (0.5, "render")
         assert [(c["purpose"], c["outcome"]) for c in details["model_calls"]] == [
             ("generation", "timeout")
         ]
@@ -381,6 +383,7 @@ async def test_p_09__deadline(stub_settings: Settings, engine: AsyncEngine) -> N
         stub.fault("generation", "http_500")
         failed = await respond(client, story, body(actor, "Hello!"))
         assert failed.status_code == 503, failed.text
+        assert failed.json()["error"]["code"] == "model_unavailable"  # #1104's complement
         details = failed.json()["error"]["details"]
         assert [(c["purpose"], c["outcome"]) for c in details["model_calls"]] == [
             ("generation", "http_error")

@@ -30,6 +30,7 @@ from epistrel.orchestrator.models.errors import (
     ProviderGarbage,
     ResponseFormatRejected,
     SchemaTooLarge,
+    TurnDeadlineExceeded,
     map_provider_error,
 )
 from epistrel.orchestrator.models.metrics import recording
@@ -576,27 +577,40 @@ async def test_a_hung_call_ends_at_its_timeout() -> None:
         with pytest.raises(ModelUnavailable) as failed:
             await mal.call("generation", GENERATION, ModelParams(timeout=0.2))
     assert failed.value.details == {"purpose": "generation", "reason": "timeout"}
+    # #1104's complement: the call's own timeout is the provider's, 503, not the deadline's.
+    assert not isinstance(failed.value, TurnDeadlineExceeded)
+    assert (failed.value.code, failed.value.http_status) == ("model_unavailable", 503)
 
 
 async def test_the_deadline_clamps_every_call() -> None:
     mal = models()
     mal.stub.fault("guardrail_check", "hang")
     async with asyncio.timeout(WITHIN_S):  # not hung; the reason proves the deadline (#446)
-        with pytest.raises(ModelUnavailable) as failed:
+        with recording(), pytest.raises(TurnDeadlineExceeded) as failed:
             await check(mal, TurnBudget(deadline_s=0.2))
-    assert failed.value.details == {
+    # #1104: the deadline is 504 ``turn_deadline_exceeded``, still a ``ModelUnavailable``.
+    assert (failed.value.code, failed.value.http_status) == ("turn_deadline_exceeded", 504)
+    assert isinstance(failed.value, ModelUnavailable)
+    details = dict(failed.value.details)
+    assert details.pop("elapsed_ms") >= 150
+    calls = details.pop("model_calls")
+    assert [(c["purpose"], c["outcome"]) for c in calls] == [("guardrail_check", "timeout")]
+    assert details == {
         "purpose": "guardrail_check",
         "reason": "deadline",
         "attempts": 1,
+        "deadline_s": 0.2,
+        "stage": "guardrail",
     }
 
 
 async def test_a_held_call_is_released_by_the_deadline() -> None:
     mal = models()
     latch = mal.stub.hold("generation")
-    with pytest.raises(ModelUnavailable) as failed:
+    with pytest.raises(TurnDeadlineExceeded) as failed:
         await mal.call("generation", GENERATION, budget=TurnBudget(deadline_s=0.2))
     assert failed.value.reason == "deadline"
+    assert failed.value.details["stage"] == "render"
     assert latch.entered.is_set()
 
 
@@ -604,7 +618,7 @@ async def test_deadline_expiry_mid_retry_is_unavailable_not_uncertain() -> None:
     mal = models()
     mal.stub.latency_s = 0.15
     mal.stub.fault("guardrail_check", "garbage")
-    with pytest.raises(ModelUnavailable) as failed:
+    with pytest.raises(TurnDeadlineExceeded) as failed:
         await check(mal, TurnBudget(deadline_s=0.2))
     assert failed.value.reason == "deadline"
 
@@ -613,10 +627,23 @@ async def test_an_expired_budget_makes_no_call() -> None:
     mal = models()
     budget = TurnBudget(deadline_s=0.01)
     await asyncio.sleep(0.02)
-    with pytest.raises(ModelUnavailable) as failed:
+    with pytest.raises(TurnDeadlineExceeded) as failed:
         await mal.call("generation", GENERATION, budget=budget)
     assert failed.value.reason == "deadline"
+    assert failed.value.details["model_calls"] == []
     assert mal.stub.calls == []
+
+
+async def test_a_provider_failure_under_a_deadline_stays_unavailable() -> None:
+    """#1104's complement: a connection error inside a turn's deadline is the provider's
+    503 ``model_unavailable`` (``reason=connection``), never the deadline's 504."""
+    mal = models()
+    mal.stub.fault("generation", "connection")
+    with pytest.raises(ModelUnavailable) as failed:
+        await mal.call("generation", GENERATION, budget=TurnBudget(deadline_s=30.0))
+    assert not isinstance(failed.value, TurnDeadlineExceeded)
+    assert (failed.value.code, failed.value.http_status) == ("model_unavailable", 503)
+    assert failed.value.reason == "connection"
 
 
 def test_turn_budget_bounds() -> None:

@@ -77,8 +77,8 @@ class PurposeCallBody(DeploymentMutationResponse):
         "`output_policy_violation`, with no part of the output. 404 for an unknown purpose or "
         "version (`version_not_found`), 410 `purpose_archived`, 422 `template_render_error` "
         "when the template does not render for `inputs`, 502 `model_output_invalid` when no "
-        "answer matches the schema, 503 `model_unavailable` (`details.reason: deadline` once "
-        "`deadline_ms` passes)."
+        "answer matches the schema, 503 `model_unavailable` when the model cannot be reached, and "
+        "504 `turn_deadline_exceeded` once `deadline_ms` passes (#1104)."
     ),
 )
 async def call_purpose(

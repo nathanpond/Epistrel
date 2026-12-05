@@ -4996,7 +4996,7 @@ class Engine:
         (one retry, then 422 ``output_policy_violation`` with no output). 404 for an unknown
         name or version, 410 ``purpose_archived``, 422 for inputs that do not fit or a template
         that does not render (``template_render_error``), 502 ``model_output_invalid``, 503
-        ``model_unavailable`` (``reason: deadline`` once ``deadline_ms`` passes). The
+        ``model_unavailable``, 504 ``turn_deadline_exceeded`` once ``deadline_ms`` passes. The
         ``Idempotency-Key`` (``ctx``) answers a repeat from the first result, with no model
         call; a refusal is never stored."""
         principal = self.require_principal(ctx)

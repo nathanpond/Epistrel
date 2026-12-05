@@ -100,6 +100,7 @@ from epistrel.orchestrator.models.errors import (
     ModelError,
     ModelUnavailable,
     ResponseFormatRejected,
+    TurnDeadlineExceeded,
     map_provider_error,
 )
 from epistrel.orchestrator.models.held import HELD_CALLS
@@ -449,7 +450,7 @@ class ModelAccessLayer:
         first = attempt == 1
         if budget is not None:
             if budget.expired():
-                raise ModelUnavailable(purpose, "deadline")
+                raise TurnDeadlineExceeded.of(purpose, budget)
             # A first attempt may spend a reserved slot (a named one only its owner, #156); a
             # retry only the unreserved remainder.
             if not budget.affordable(purpose, first=first):
@@ -480,8 +481,16 @@ class ModelAccessLayer:
             if not bound.expired():
                 raise
             log.warning("model call failed purpose=%s reason=%s", purpose_label(purpose), reason)
-            error = ModelUnavailable(purpose, reason)
+            # #1104: a call the turn's deadline cut short is the deadline's (504), not the
+            # provider's; one its own timeout cut short stays 503 ``timeout``.
+            error = (
+                TurnDeadlineExceeded.of(purpose, budget)
+                if reason == "deadline" and budget is not None
+                else ModelUnavailable(purpose, reason)
+            )
             self._record_failure(purpose, model, attempt, started, error, stage)
+            if isinstance(error, TurnDeadlineExceeded):
+                error.observed()  # the cut-short attempt is in ``model_calls`` too
             raise error from None
         except asyncio.CancelledError as exc:
             self._record_failure(purpose, model, attempt, started, exc, stage)

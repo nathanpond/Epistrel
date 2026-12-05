@@ -54,6 +54,7 @@ from epistrel.core.errors import (
     DirectiveSplitRequired,
     DirectiveUnparseable,
     SteerBudgetExceeded,
+    SteerTooLong,
 )
 from epistrel.core.ids import new_ulid
 from epistrel.core.propositions.model import Interval, Polarity, Proposition
@@ -65,6 +66,7 @@ from epistrel.orchestrator.models.access import ModelAccessLayer
 from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.orchestrator.models.registry import (
     DIRECTIVE_PARSE,
+    RESOLUTION_STEERING_MAX,
     DirectiveChange,
     DirectiveParseResult,
 )
@@ -767,6 +769,13 @@ async def apply_directive(
         )
     if classification == "ephemeral":
         steer = result.steer_text.strip() or request.text
+        limit = steer_limit()
+        if not lite and len(steer) > limit:
+            # #1122: a steer the structured renders' steering line could never hold whole.
+            raise SteerTooLong(
+                f"an ephemeral steer may be at most {limit} characters on a structured story",
+                {"field": "body.text", "length": len(steer), "limit": limit},
+            )
         async with db.begin() as conn:
             tokens = await _steer_tokens(conn, story_id, steer)
             if tokens > STEER_BUDGET_TOKENS:
@@ -1101,16 +1110,74 @@ NARRATOR_STEERING = (
 meant for a character is the character's to act out)."""
 
 
+DIRECTION_PREFIX = "Author direction for this reply: "
+"""The renders' author direction line starts with this (``steering_line``)."""
+
+
 def steering_line(steers: Sequence[tuple[str, str]], *, narrator: bool = False) -> str:
     """The renders' author direction line for queued steers. #1059: the narrator's carries
     ``NARRATOR_STEERING`` after it."""
     if not steers:
         return ""
-    line = "Author direction for this reply: " + " ".join(text for _, text in steers)
+    line = DIRECTION_PREFIX + " ".join(text for _, text in steers)
     return f"{line} {NARRATOR_STEERING}" if narrator else line
 
 
+def steer_room(fixed: Sequence[str], *, narrator: bool = False) -> int:
+    """#1122: the characters the steers' joined text may take in a render's steering line
+    (``RESOLUTION_STEERING_MAX``) beside its ``fixed`` lines (each joined by one space), the
+    direction prefix and, for the narrator, ``NARRATOR_STEERING``."""
+    used = sum(len(line) + 1 for line in fixed if line) + len(DIRECTION_PREFIX)
+    if narrator:
+        used += 1 + len(NARRATOR_STEERING)
+    return RESOLUTION_STEERING_MAX - used
+
+
+def steer_limit() -> int:
+    """#1122: the longest steer a structured story accepts: the room its steering line leaves
+    beside every fixed line it can carry at once (the narrator's, with the deferral bias, the
+    knowledge steer and the establish-time steer). A steer of this length, alone, reaches the
+    render whole; a longer one never could, so ``POST /stories/{id}/directives`` refuses it
+    (422 ``steer_too_long``)."""
+    from epistrel.orchestrator.structured import prompt
+
+    fixed = (prompt.RESOLUTION_STEERING, prompt.KNOWLEDGE_STEERING, prompt.TIME_STEERING)
+    return steer_room(fixed, narrator=True)
+
+
+def cut_at_word(text: str, room: int) -> str:
+    """``text`` within ``room`` characters, cut at the last word boundary that fits (no
+    partial word; empty when not even its first word fits)."""
+    if len(text) <= room:
+        return text
+    if room <= 0:
+        return ""
+    head = text[: room + 1]
+    space = head.rfind(" ")
+    return head[:space].rstrip() if space > 0 else ""
+
+
+def fit_steers(steers: Sequence[tuple[str, str]], room: int) -> tuple[list[tuple[str, str]], bool]:
+    """#1122: the queued steers (oldest first) that fit ``room`` characters joined by one space,
+    and whether any was cut. The oldest are kept whole; the first that does not fit is cut at a
+    word boundary (dropped when no word of it fits), and every later one is dropped."""
+    kept: list[tuple[str, str]] = []
+    used = 0
+    for steer_id, text in steers:
+        gap = 1 if kept else 0
+        if used + gap + len(text) <= room:
+            kept.append((steer_id, text))
+            used += gap + len(text)
+            continue
+        part = cut_at_word(text, room - used - gap)
+        if part:
+            kept.append((steer_id, part))
+        return kept, True
+    return kept, False
+
+
 __all__ = [
+    "DIRECTION_PREFIX",
     "LITE_DIRECTIVES",
     "NARRATOR_STEERING",
     "DirectiveApplied",
@@ -1120,6 +1187,8 @@ __all__ = [
     "author_corrections",
     "author_facts",
     "consume_steers",
+    "cut_at_word",
+    "fit_steers",
     "kept_author_facts",
     "lite_fact_count",
     "lite_facts",
@@ -1129,5 +1198,7 @@ __all__ = [
     "queued_steers",
     "record_directed",
     "require_pipeline",
+    "steer_limit",
+    "steer_room",
     "steering_line",
 ]

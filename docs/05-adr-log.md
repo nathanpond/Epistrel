@@ -18,7 +18,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -30,9 +30,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
 | FR-REPAIR | §10 | 207, 210, 217, 223 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
-| FR-DIRECT | §12 | 220, 222 |
+| FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
@@ -43,17 +43,17 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
-| FR-LITE | §18.4 | 085, 086, 087, 178 |
+| FR-LITE | §18.4 | 085, 086, 087, 178, 226 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
 | NFR-DETERM | §20 | 045, 080 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
-| NFR-REL | §20 | 045, 054, 127, 175 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
 | NFR-PORT | §20 | 150, 224 |
@@ -290,6 +290,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
 | 223 | In a turn with one character render, the follow-up shares the narrator's repair budget | Current | — |
 | 224 | A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request | Current | — |
+| 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
+| 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 
 ---
 
@@ -2712,14 +2714,6 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - `follow_up_render=sequential` in `respond_turn`'s final `repair_turn` behaves as `False` would: with several primaries the narrator's own beats never reach that call (character renders cannot return narration), so the follow-up's beats are the only narrator-keyed ones in it. The flag keeps the follow-up's key distinct should that change. The `True` mutant is killed by the test below.
 - Tests: `tests/integration/test_i_12.py::test_i_12__m12_render_budget_follow_up_single_primary` (under `per_character` and `combined`): the narrator's and the follow-up's flagged beats give one regeneration and a dropped follow-up beat; complement, the character's and the follow-up's flagged beats regenerate one each. `::test_i_12__m12_render_budget_follow_up` keeps the several-primary split.
 
----
-
-*Every ADR above is Accepted as a record; the indexes at the top show which are amended or partly superseded. No decisions are open.*
-
----
-
-*See also: 01 — Whitepaper · 02 — Technology & Architecture · 03 — Requirements Specification · 04 — Testing Plan.*
-
 ### ADR-224 — A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request
 **Status:** Accepted. Amends ADR-201 (which endpoints get a reasoning control, and what the 400 fallback covers).
 **Context:** #1120. ADR-201 turned hidden reasoning off for api.anthropic.com only, and `ModelParams` (`extra="forbid"`) had no field an operator could set, so a reasoning model served through OpenRouter or DeepSeek reasoned on every structured call. The owner's benchmark on Epistrel-shaped calls (real 0.4.4 schemas, n=12 per config) measured DeepSeek V4.1 Flash at p50 4.3 s and 1,912 reasoning tokens per call by default, and p50 1.1 s with no reasoning tokens with `reasoning: {"enabled": false}` on OpenRouter; Qwen3.5 models were 25–80 s by default and 1.7–3.9 s with reasoning off. A structured turn makes 15–17 calls in sequence, so the setting decides whether a cheaper model is usable. The same benchmark had one call hang for 36 minutes: OpenRouter's keep-alive padding kept a per-read socket timeout from firing. The owner moved the issue into M12 under the Interactive latency epic (#1101) on 2026-12-04.
@@ -2750,3 +2744,45 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - Tests: `tests/test_reasoning_param.py` (each endpoint × value; `null` builds today's exact body on every endpoint, with and without a schema, and the same bytes over HTTP; refused values; the call param over the row; the `reasoning` and DeepSeek `thinking` 400 fallbacks and their complements; `reasoning_tokens` on the result and the span, and its absence; the configuration warning and its complements; the per-read finding, the adapter's total deadline and the Model Access Layer's `timeout` against a server that trickles one byte every 50 ms), `tests/integration/test_model_config_api.py` (the admin API takes, lists, inherits and records `reasoning`, refuses unknown values and the `embedding` port, and warns at write time for an unmapped endpoint only).
 
 ---
+
+### ADR-225 — A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage
+**Status:** Accepted. Amends FR-MODEL-15 (a passed `deadline_ms` was 503 `model_unavailable`).
+**Context:** #1104. Two SocialGambit turns on 2026-11-28 failed with 503 `model_unavailable` after about 30 s while every provider call in that window answered 200: the turns had run out of their turn deadline (NFR-PERF-6). The deadline was raised as `ModelUnavailable(purpose, "deadline")` and answered like a provider outage, so the consumer could not tell "too slow" from "the provider is down" and retried at once (21 respond calls in 28 s).
+**Decision:** The owner's decision (2026-12-04): the deadline gets its own status and code, **504 `turn_deadline_exceeded`**.
+- `TurnDeadlineExceeded` (`orchestrator/models/errors.py`) is a subclass of `ModelUnavailable` with `reason: deadline`, so every caller that already degrades on a deadline (the output gate's safe fallback with cause `deadline`, NFR-PERF-7; a rating suggestion's row error) still sees one. Only its code and status differ.
+- It is raised wherever a `TurnBudget`'s deadline passes: a call the budget refuses because the deadline has passed, a call the deadline cut short (its timeout clamped to the time left), the structured caller between attempts, and a consumer purpose call's own checks (FR-MODEL-15, FR-MODEL-16). So a turn, a purpose call, a directive or rewrite parse and a gated write all answer it. A call's own `params.timeout`, a connection error, a 5xx, a 429 and an auth failure stay 503 `model_unavailable` (NFR-REL-3).
+- Its `details` carry `purpose`, `reason`, `elapsed_ms`, `deadline_s`, `model_calls` (the operation's recorded calls, the cut one included, as a failed turn reports them since #69) and `stage`: the budget's stage when the deadline hit (`render`, `narrator`, `extraction`, `guardrail`, ...), or for a purpose call `input_gate`, `viewpoint` or `output_check` when the call's own check found the deadline passed. A queued turn's waiters get the same 504 (FR-CONC-5).
+**Alternatives considered:**
+- Keeping 503 with a distinct code: a consumer that retries on any 503 would still retry blindly.
+- A 200 with the safe fallback for every deadline: the safe fallback needs a checked draft to replace, and a turn with no draft has nothing it may release (NFR-PERF-7).
+- Moving the image prompt check's 30 s limit to 504 too: it is the check's own limit, not a turn's, and the image routes document it as 503 `model_unavailable`; it is unchanged.
+**Consequences:**
+- docs/03 FR-MODEL-15 and the I-29 test plan text gain *[amended by ADR-225]* markers. `api/openapi.py` maps the code to 504 and declares it on every route that lists the turn, gated-write, purpose-call, rewrite and directive errors; `docs/openapi.json` is regenerated, and `docs/OPERATIONS.md` explains what a 504 means for an operator.
+- Nothing a model call sends changes.
+- Consumers (Epistrel-Console, SocialGambit) should show the code apart from `model_unavailable` and not retry it at once.
+- Tests: `tests/integration/test_m12_1104_deadline.py` (a Lite and a structured turn past their deadline, a purpose call past `deadline_ms`, and the complements: a connection error and a 5xx stay 503, and a turn inside its deadline answers 200); `tests/test_structured_output.py` (the error's details, and a call's own timeout and a connection error stay 503); P-09 and I-29 updated to the 504.
+
+### ADR-226 — An ephemeral steer has a length limit, and steers that do not fit together are cut
+**Status:** Accepted.
+**Context:** #1122, reported by SocialGambit#442. A structured render's `resolution_steering` line holds at most 1,000 characters (`GenerationInputs`, `RESOLUTION_STEERING_MAX`). It joins the deferral bias or a directed regeneration's "Author decision", the knowledge steer, the author direction (every queued FR-DIRECT-2 steer after a fixed prefix, and for the narrator `NARRATOR_STEERING`) and, for the narrator after a `possibly_due` pause, the establish-time steer. `POST /stories/{id}/directives` queued a steer of any length up to the request cap, and the next turn failed with a 500 with no error envelope when the joined line passed 1,000.
+**Decision:** The owner's acceptance criteria (2026-12-04):
+- **A steer that can never fit is refused when it is queued.** The limit (`directives.steer_limit()`) is what the line leaves beside every fixed line it can carry at once, the narrator's: 1,000 less the deferral bias, the knowledge steer, the establish-time steer, the direction prefix, `NARRATOR_STEERING` and the spaces joining them, which is **288 characters** today. On a structured story a longer ephemeral steer is 422 `steer_too_long` with `details.limit` and `details.length`; nothing is queued. A steer of exactly the limit is queued and reaches every render whole.
+- **Steers that fit one at a time but not together are cut, deterministically.** At the turn, `directives.fit_steers` keeps the oldest steers whole, cuts the first that does not fit at a word boundary (dropping it when no word fits), and drops the rest. The turn records the degradation step `steers_cut` (cause `steering`), and every queued steer is consumed as before. If the fixed lines alone pass the limit (a very long directed decision), the line is cut at a word boundary, so a render's inputs always validate.
+- **Lite is unchanged.** A Lite nudge goes into the prompt's author notes (FR-LITE-8), which have no such line, so a Lite story takes a steer up to the request cap and the queued-steer token budget (#696).
+**Alternatives considered:**
+- Raising the line's 1,000-character cap: possible, but the cap bounds a constraint block inside the render prompt and the criteria named it as the budget. The limit follows from it, so a later change to the cap or the fixed lines moves the limit with it.
+- Refusing at queue time when the queued steers together would not fit: the fixed lines a turn carries are known only at the turn (whether an earlier turn left a thunk open, a flag, a pause), so a cut at the turn is still needed.
+- Keeping a dropped steer queued for the next turn: it would reach a turn it was not written for.
+**Consequences:**
+- `api/openapi.py` declares `steer_too_long` (422) on `apply_directive`, and the route's description names the limit; `docs/openapi.json` is regenerated.
+- A model call sends the same text as before whenever the steers fit. When they do not, the render gets the cut line where it used to fail. The guarded sources (`structured.pipeline._steering`, `directives.steering_line`) changed, so the model-call snapshot is re-taken.
+- Consumers: SocialGambit's 600-character cap (SocialGambit 7e58b1f) is above the limit, so a steer of 289 to 600 characters on a structured story is now a 422 instead of a later 500.
+- Tests: `tests/integration/test_m12_1122_steer_length.py` (the 422 and, at exactly the limit, a 200 whose steer reaches the render whole; four steers that do not fit together give a 200 with `steers_cut`, the oldest whole and all consumed, and one steer alone takes no cut; a Lite story takes a longer steer) and `tests/test_steer_fit.py` (the limit's arithmetic, the cut rules and their complements, and a line that always validates).
+
+---
+
+*Every ADR above is Accepted as a record; the indexes at the top show which are amended or partly superseded. No decisions are open.*
+
+---
+
+*See also: 01 — Whitepaper · 02 — Technology & Architecture · 03 — Requirements Specification · 04 — Testing Plan.*

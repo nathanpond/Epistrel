@@ -750,19 +750,54 @@ class QualityJudgeScore(BaseModel):
     reasons: str = Field(default="", max_length=JUDGE_REASONS_MAX)
 
 
-class ImportanceScoringInputs(InputSchema):
-    """One memory to score (FR-MEM-7; #135): its text and its kind."""
+IMPORTANCE_BATCH_MAX = 20
+"""The most memories one ``importance_scoring`` call carries (#1118: the job's run size)."""
 
+
+class ImportanceMemory(InputSchema):
+    """One memory to score (FR-MEM-7; #135): a label naming it in this call (``m1``...; never
+    the memory's own id), its text and its kind."""
+
+    id: Annotated[str, C.MEMORY_TEXT] = Field(max_length=16)
     text: Annotated[str, C.MEMORY_TEXT]
     kind: Annotated[Literal["episodic", "semantic", "reflection"], C.MEMORY_TEXT] = "episodic"
 
 
+class ImportanceScoringInputs(InputSchema):
+    """The memories one run scores, in one call (FR-MEM-7; #135, batched by #1118)."""
+
+    memories: Annotated[list[ImportanceMemory], C.MEMORY_TEXT] = Field(
+        min_length=1, max_length=IMPORTANCE_BATCH_MAX
+    )
+
+
 class ImportanceScore(BaseModel):
-    """The structured result of one ``importance_scoring`` call: a number, no free text."""
+    """One memory's importance, a number and no free text (#135). E-04's labeled set scripts
+    each case's stub answer in this shape."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     importance: float = Field(ge=0.0, le=1.0)
+
+
+class ScoredMemory(BaseModel):
+    """One entry of an ``importance_scoring`` answer: a label from the request and its score."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(max_length=16)
+    importance: float = Field(ge=0.0, le=1.0)
+
+
+class ImportanceScores(BaseModel):
+    """The structured result of one ``importance_scoring`` call (#1118): a score per labeled
+    memory, no free text. A label the request did not carry, or one answered twice, is ignored
+    by the caller; a memory left out stays unscored. No union-typed parameter, so the schema
+    has a strict wire form on api.anthropic.com (ADR-213)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scores: list[ScoredMemory] = Field(default_factory=list, max_length=IMPORTANCE_BATCH_MAX)
 
 
 class EntailmentRecord(InputSchema):
@@ -1740,15 +1775,17 @@ QUALITY_JUDGE = Purpose(
 
 IMPORTANCE_SCORING = Purpose(
     name="importance_scoring",
-    description="Scores one memory's importance, 0 (trivia) to 1 (pivotal) (FR-MEM-7).",
+    description=(
+        "Scores a run's memories' importance in one call, 0 (trivia) to 1 (pivotal) (FR-MEM-7)."
+    ),
     default_model_key=DEFAULT_MODEL_KEY,
     capability_floor=CapabilityFloor(structured_output=StructuredOutput.PARSE_VALIDATE_RETRY),
     input_schema=ImportanceScoringInputs,
     template="importance_scoring.j2",
     hot_path=False,
-    # The memory's own text and kind only: never a definition, a policy, an age or eval text.
+    # The memories' own text and kind only: never a definition, a policy, an age or eval text.
     never_receives=_EVERYTHING - {C.MEMORY_TEXT},
-    response_schema=ImportanceScore,
+    response_schema=ImportanceScores,
 )
 
 ENTAILMENT = Purpose(
@@ -2353,6 +2390,7 @@ __all__ = [
     "IMAGE_GENERATION",
     "IMAGE_PROMPT",
     "IMAGE_PROMPT_MAX",
+    "IMPORTANCE_BATCH_MAX",
     "IMPORTANCE_SCORING",
     "LITE_PARSE_FACTS_MAX",
     "LITE_PARSE_RECENT_MAX",
@@ -2425,7 +2463,9 @@ __all__ = [
     "ImagePromptSubject",
     "ImageSubject",
     "ImageVerdict",
+    "ImportanceMemory",
     "ImportanceScore",
+    "ImportanceScores",
     "ImportanceScoringInputs",
     "InputSchema",
     "JudgeCriteria",
@@ -2468,6 +2508,7 @@ __all__ = [
     "SalientQuote",
     "SalientSpan",
     "SceneContext",
+    "ScoredMemory",
     "StructuredOutput",
     "Subject",
     "SubjectClass",

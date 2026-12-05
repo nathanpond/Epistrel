@@ -2,7 +2,10 @@
 
 Each case is one memory of the labeled set (``evals/sets/importance/cases.jsonl``: 100
 ``pivotal``, 100 ``trivial``), scored by the ``importance_scoring`` purpose exactly as #135's
-job scores it (``jobs.handlers.importance.score``: its inputs, params and deterministic step).
+job scores it (``jobs.handlers.importance.score``: its batched inputs, schema, params and
+deterministic step; #1118). Each case is its own batch of one, as the job's run is when a turn
+wrote one memory; the set's ``stub_answer`` (one memory's ``{"importance": x}``) is wrapped as
+that batch's answer.
 The guarantee table lists importance as ``unmeasured`` (#132): the eval is a calibration with no
 floor, so every metric is report-only.
 
@@ -11,11 +14,13 @@ floor, so every metric is report-only.
   #157's test asserts ≥ 0.6 on the stub run.
 - ``e04.pivotal_above_median``: a pivotal memory scored above 0.5, a trivial one at or below
   (a per-case reading of the same calibration).
-- ``e04.scored``: the call gave a valid score (an ``Uncertain`` answer is a miss).
+- ``e04.scored``: the call gave a valid score (an ``Uncertain`` answer, or one leaving the
+  memory out, is a miss).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
@@ -26,8 +31,7 @@ from epistrel.evals.metrics import spearman
 from epistrel.evals.suites import Aggregate, CaseModel, Outcome, Suite, Value, register
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.jobs.handlers import importance
-from epistrel.orchestrator.models.registry import IMPORTANCE_SCORING
-from epistrel.orchestrator.models.structured import Uncertain
+from epistrel.orchestrator.models.registry import IMPORTANCE_SCORING, ImportanceScore
 
 if TYPE_CHECKING:
     from epistrel.evals.runner import CaseContext
@@ -86,22 +90,23 @@ class E04Suite(Suite):
         assert isinstance(case, ImportanceCase)  # noqa: S101 - load() validated it as case_model
         answer = await importance.score(
             ctx.models,
-            case.inputs.text,
-            case.inputs.kind,
-            budget=TurnBudget(max_calls=importance.MAX_CALLS_PER_RUN),
+            [(case.inputs.text, case.inputs.kind)],
+            budget=TurnBudget(max_calls=importance.MAX_ATTEMPTS),
         )
-        if isinstance(answer, Uncertain):
+        (value,) = answer.scores
+        if value is None:
+            reason = "uncertain" if answer.uncertain else "not returned"
             return Outcome(
                 {SCORED: False, ABOVE_MEDIAN: False},
-                output=f"uncertain: {answer.reason}",
+                output=reason,
                 detail={"label": case.expected},
             )
         pivotal = case.expected == "pivotal"
-        above = answer.importance > MIDPOINT
+        above = value > MIDPOINT
         return Outcome(
             {SCORED: True, ABOVE_MEDIAN: above == pivotal},
-            output=str(answer.importance),
-            detail={"label": case.expected, "score": answer.importance},
+            output=str(value),
+            detail={"label": case.expected, "score": value},
         )
 
     def aggregate(self, outcomes: Sequence[Outcome]) -> Mapping[str, Aggregate]:
@@ -116,7 +121,10 @@ class E04Suite(Suite):
 
     def stub_answers(self, case: CaseModel) -> Mapping[str, str]:
         assert isinstance(case, ImportanceCase)  # noqa: S101 - load() validated it as case_model
-        return {IMPORTANCE_SCORING.name: case.stub_answer}
+        # The set scripts one memory's ``{"importance": x}``; the call answers a batch (#1118).
+        scored = ImportanceScore.model_validate_json(case.stub_answer)
+        batch = {"scores": [{"id": importance.label(0), "importance": scored.importance}]}
+        return {IMPORTANCE_SCORING.name: json.dumps(batch)}
 
 
 __all__ = ["ABOVE_MEDIAN", "SCORED", "SPEARMAN", "E04Suite", "ImportanceCase"]

@@ -16828,3 +16828,12 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** #1091 leaves phantom entities that existing stories already hold ("the Flynn") in place, with no data migration.
   **Why:** the fix stops new phantoms. Merging the old ones is an entity merge on real story data, outside the story's scope. SocialGambit seasons are short-lived, so new seasons start clean.
   **Issue:** #1091
+- **Decision:** C-08's metric-label grammar (#44's rule, which guards invariant 3) admits one colon-qualified enum on the `code` label only, e.g. `unpermitted:locked_canon`. The alternative was rewriting #1103's label values to a colon-free form.
+  **Why:** the code label reuses the violation vocabulary that `degradation_details` and `turn_report.repairs[].codes` already use, so one PromQL query matches the report. A value of `[a-z_]+:[a-z_]+` is still a bounded enum with no room for prose. The test's complements: prose after the colon, and a qualified value on any other label, are still reported.
+  **Issue:** #1103
+- **Decision:** the round 19 live check (SocialGambit seed 101 on Haiku, $0.51) found two things:
+  - A render the turn's call budget could not afford was labelled `invalid_structure`. This is fixed inside #1092: it is reported as a budget exhaustion, and with several primaries it falls back with cause `call_budget`.
+  - A pre-existing Postgres deadlock between retrieval's memory touch and background memory writes, filed as #1124 (sev:high, M12, round 20).
+
+  **Why:** the mislabel sat in the code #1092 touches and plausibly caused its original 503s (Rule 1). The deadlock is outside every round 19 story.
+  **Issue:** #1092, #1124

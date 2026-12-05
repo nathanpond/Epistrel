@@ -1308,6 +1308,139 @@ async def staged_message(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class DeliveredPart:
+    """#1115 (ADR-236, ADR-242): one delivered part of a progressive turn as a viewpoint
+    receives it: its beats (``items``) and their deterministic assembly (``text``)."""
+
+    items: list[HistoryItem]
+    text: str
+
+
+async def delivered_parts(
+    db: AsyncEngine | AsyncConnection,
+    story_id: str,
+    operation_id: str,
+    viewpoint: str,
+    bounds: Sequence[int | None],
+    *,
+    player_view: PlayerView,
+) -> list[DeliveredPart]:
+    """#1115 (FR-RESP-13, ADR-236's forward-only filter): the committed parts of the turn
+    ``operation_id`` as ``viewpoint`` receives them. Part ``i`` holds the turn's generated
+    beats after ``bounds[i - 1]`` (0 for the first) through ``bounds[i]`` (``None``: every
+    later beat), the player's input left out, each filtered by #177's audience filter over the
+    scene at the turn's start, its committed moves and the turn's beats through the part's own
+    end only, so a later beat never re-filters an earlier part. A beat the viewpoint did not
+    perceive is absent; an envelope is itself. Reads committed rows only."""
+    from epistrel.core.epistemic import scene as scenes
+    from epistrel.core.memory import records
+
+    async with _connection(db) as conn:
+        rows = [
+            r
+            for r in await _rows(conn, story_id, operation_id=operation_id)
+            if r.kind != REPLY_KIND
+        ]
+        omniscient = is_omniscient(viewpoint)
+        ages = await _ages(conn, story_id) if omniscient else {}
+        quarantined = await _quarantined(conn, story_id, rows, viewpoint)
+        changed = await _state_effects(conn, story_id, rows, viewpoint)
+        found = await conn.execute(
+            select(characters.c.id, characters.c.name).where(characters.c.story_id == story_id)
+        )
+        cast = {str(r.id): str(r.name) for r in found}
+        level = perception.NONE if omniscient else await scenes.current_level(conn, story_id)
+        turn = next((int(r.narrative_turn) for r in rows if r.narrative_turn is not None), None)
+        routing: tuple[Any, ...] | None = None
+        if level != perception.NONE and turn is not None:
+            scene, moves = await scenes.load_scene(conn, story_id, turn)
+            names, places = await records.places_and_names(conn, story_id)
+            routing = (scene, moves, names, places)
+    stated = audience_rules.audience_filter_of(viewpoint, level, player_view)
+    parts: list[DeliveredPart] = []
+    low = 0
+    for high in bounds:
+        prefix = [r for r in rows if high is None or int(r.beat or 0) <= high]
+        heard: _Audience | None = None
+        if routing is not None:
+            scene, moves, names, places = routing
+            heard = _Audience(
+                stated,
+                level,
+                player_view,
+                _seen_of(prefix, viewpoint, scene, moves, level, names, places, player_view),
+                frozenset({operation_id}),
+            )
+        mine = [r for r in prefix if r.kind != INPUT_KIND and int(r.beat or 0) > low]
+        items = _items(mine, viewpoint, ages, {}, quarantined, heard, changed)
+        assembled = [
+            AssemblyBeat(
+                i.channel,
+                i.text,
+                i.actor_character_id,
+                int(i.beat or 0),
+                audience_rules.CONTENT
+                if player_view == audience_rules.STORY_VIEW
+                else i.fidelity or audience_rules.CONTENT,
+            )
+            for i in items
+            if str(i.kind).startswith(STRUCTURED_PREFIX)
+        ]
+        parts.append(DeliveredPart(items, deterministic_assembly(assembled, cast, viewpoint)))
+        if high is not None:
+            low = high
+    return parts
+
+
+def _seen_of(
+    rows: Sequence[Any],
+    viewpoint: str,
+    scene: perception.SceneState,
+    moves: Mapping[int, tuple[tuple[str, str | None], ...]],
+    level: perception.Level,
+    names: Mapping[str, str],
+    places: Mapping[str, str],
+    player_view: PlayerView,
+) -> dict[tuple[str, str], audience_rules.Seen]:
+    """``rows``' beats as ``viewpoint`` receives them, by ``(message_id, channel)`` (#177's
+    filter, as ``_audience`` runs it, over these beats only)."""
+    heard: list[audience_rules.AudienceBeat] = []
+    for row in rows:
+        if not _is_beat(row):
+            continue
+        stored = perception.Qualifiers.of((row.payload or {}).get("perception"))
+        for channel, part in _parts(row):
+            heard.append(
+                audience_rules.AudienceBeat(
+                    kind=channel,
+                    beat=int(row.beat or 0),
+                    character_id=row.actor_character_id,
+                    text=part,
+                    qualifiers=stored
+                    if channel == "say" or row.kind != INPUT_KIND
+                    else perception.Qualifiers(),
+                    source=(str(row.message_id), channel),
+                )
+            )
+    filtered = audience_rules.filter_for_viewpoint(
+        _with_moves(heard, moves),
+        viewpoint,
+        scene=scene,
+        level=level,
+        names=names,
+        places=places,
+        player_view=player_view,
+        mode=perception.SEQUENTIAL,
+    )
+    seen: dict[tuple[str, str], audience_rules.Seen] = {}
+    for item in filtered.seen:
+        source = item.beat.source
+        assert isinstance(source, tuple)  # noqa: S101 - built above
+        seen[source] = item
+    return seen
+
+
 @asynccontextmanager
 async def _connection(db: AsyncEngine | AsyncConnection) -> AsyncIterator[AsyncConnection]:
     if isinstance(db, AsyncConnection):
@@ -1321,12 +1454,14 @@ __all__ = [
     "AUDIT_CHANNEL",
     "DEFAULT_LIMIT",
     "MAX_LIMIT",
+    "DeliveredPart",
     "History",
     "HistoryItem",
     "StagedMessage",
     "TurnBeats",
     "TurnMessage",
     "TurnSummary",
+    "delivered_parts",
     "filtered_turn_beats",
     "read_history",
     "staged_message",

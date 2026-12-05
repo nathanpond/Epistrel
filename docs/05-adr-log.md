@@ -16,9 +16,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 
 | Area | Spec | ADRs |
 |---|---|---|
-| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236 |
+| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 242 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -33,7 +33,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 242 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
 | FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 242 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -300,10 +300,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 | 234 | A character's own `do` at a fixture of the place it stands in is not a move | Current | — |
 | 235 | The Interactive preset: Full with gated extraction and declared salience | Current | — |
-| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239 |
+| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239, 242 |
 | 238 | The turn budget accounts for overlapping model calls per task | Current | — |
 | 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Current | — |
 | 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
+| 242 | The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue | Current | — |
 
 ---
 
@@ -2969,7 +2970,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-236 — Progressive turns: each primary commits as a stage and is delivered as it settles
 
 **Status:** Accepted. Amends ADR-054.
-**Amended by:** ADR-239 — a progressive turn on a story with a `synchronous` provider's State is refused (422); how a turn that ended `incomplete` is recorded and what the request answers.
+**Amended by:** ADR-239 — a progressive turn on a story with a `synchronous` provider's State is refused (422); how a turn that ended `incomplete` is recorded and what the request answers. ADR-242 — the stream's parts, event ids and wake-ups: a part the viewpoint perceived nothing of is not sent, and the follow-up narrator's beats are one more part.
 **Context:** #1111, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29, Phase 4). On 2026-11-28 a three-speaker structured turn on `claude-haiku-5-5` took a median of about 26 s, because a response is one finished message (FR-RESP-1): every speaker's render, check and repair, then polish, adjudication, input acts and modeling all run before anything is returned. Tuning alone leaves about 10–12 s. The owner's target is the time to each visible message: the first speaker's verified line in about 3–3.5 s, and each further speaker about 1–2.5 s later, like a group chat. The owner kept three principles: every delivered beat has been verified (NFR-PERF-7 step 7); the event log is the truth, so what is delivered is committed and nothing is retracted (invariant 6); and each new mode is a setting, off by default, with today's behaviour the default. Staged turns (ADR-054, FR-EXT-16, #212) already commit one turn as a durable workflow of atomic stages, with the story's slot held across the stages, `incomplete` history and an idempotent replay through `resume_for_response`/`recompose`.
 **Decision:** recorded here before any code; applied by #1112 (finality), #1113 (stage commits), #1114 (deferred settlement) and #1115 (the stream API). Amends FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5, NFR-REL-1 and *02* §8; adds NFR-PERF-9.
 - **What it is.** A story setting `delivery` (`whole` | `progressive`, default `whole`; prospective; wired like `directive_support`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). A **progressive turn** is a staged turn (ADR-054, FR-EXT-16) whose stages are its primaries. Each primary commits as a stage once its beats are final, and its beats are delivered then. The follow-up narrator, when owed, is the next stage, and deferred settlement is the last. What is delivered is committed, so nothing delivered is ever retracted or replaced. Under `whole` a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1).
@@ -2992,7 +2993,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
   - A settlement failure leaves the delivered stages committed. The turn is marked `settlement_incomplete` with a degradation reason, and settlement is retried before the next turn reads the story, or the next turn reports that it ran without it.
 - **The stream API.**
   - `POST …/respond` with `Prefer: respond-async` on a progressive story returns 202 with the operation id at once (the existing 202 path). Without the header, `respond` blocks until the whole turn, settlement included, is done and returns today's body.
-  - `GET /operations/{id}/stream` (server-sent events) requires the service credential (invariant 4). It emits, in order, one `speaker_delivered {character_id, beats, message_part, timeline_revision}` per speaker stage, filtered for the request's output viewpoint (FR-RESP-12,13), and then either `turn_settled {degradation, model_calls, budget, elapsed_ms}` or `turn_incomplete {reason, delivered}`. No event carries content the viewpoint could not perceive.
+  - `GET /operations/{id}/stream` (server-sent events) requires the service credential (invariant 4). It emits, in order, one `speaker_delivered {character_id, beats, message_part, timeline_revision}` per speaker stage, filtered for the request's output viewpoint (FR-RESP-12,13), and then either `turn_settled {degradation, model_calls, budget, elapsed_ms}` or `turn_incomplete {reason, delivered}`. No event carries content the viewpoint could not perceive. *[amended by ADR-242: a speaker stage the viewpoint perceived nothing of is not sent, and once the turn completed the follow-up narrator's beats are one more `speaker_delivered` with `character_id` null]*
   - A reconnect with `Last-Event-ID` replays the committed stages from storage through `recompose` and then continues. A stream opened after the turn finished replays everything and closes.
   - The long-poll fallback is `GET /operations/{id}?wait=<s>`, which gains `delivered[]` (the image-jobs pattern).
 - **The latency requirement.** NFR-PERF-9 (new, assigned to M12): p50 time to first delivery ≤ 3.5 s on the reference model, `claude-haiku-5-5` (the owner's decision on #1111, 2026-12-04; faster models are headroom), reported per turn as `time_to_first_delivery_ms` in the turn report, the histogram `epistrel_turn_first_delivery_seconds` and a span attribute. A `whole` turn's first delivery is its one finished response. It is tested by P-12.
@@ -3086,6 +3087,33 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Progressive turns (ADR-236): the speculation is resolved when N+1's turn comes, after N has settled; a stage commit between them is read by the rebuild like any settled state.
 - The stub-latency benchmark (`tests/perf/test_speculation_latency.py`, three primaries, progressive, Interactive) measures the gap between speakers under `off` and `on`.
 - Tests: `tests/integration/test_m12_1117_speculation.py` (adopted, discarded after a repair, a budget too tight to speculate, each identical to `off` under the comparator; the setting and `off`'s complement) and `tests/test_m12_1117_speculation_budget.py`.
+
+### ADR-242 — The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue
+
+**Status:** Accepted. Amends ADR-236.
+**Context:** #1115, part of the Interactive latency epic (#1101). ADR-236 decided the delivery API of a progressive turn: `Prefer: respond-async` answers 202 at once, `GET /operations/{id}/stream` sends each speaker stage as `speaker_delivered` and then `turn_settled` or `turn_incomplete`, a reconnect replays from storage, and `GET /operations/{id}?wait=` gains `delivered[]`. It left open how a stream learns that a stage committed (the Engine runs in several processes and may use no broker, invariant 5), what an event id is, how a part's beats are told apart in storage, how an idle story's turn answers 202 (today's 202 path answers only a turn that waits in the queue), where `turn_settled`'s counters come from while #1114's deferred settlement is being built, and what a stage the viewpoint perceived nothing of sends.
+**Decision:** applied by #1115 (FR-RESP-1,12,13, FR-EXT-16, FR-CONC-5, NFR-PERF-9; `core.delivery`).
+- **Committed storage is the only source.** A live stream, a reconnect, a stream opened after the turn ended and the long poll all read the operation's `stage_log` and its committed beats the same way, so what is sent is what is committed (invariant 6) and the four cannot disagree. Each `speaker` stage entry now records its `last_beat`; a part is the turn's generated beats after the previous stage's `last_beat` through its own, the player's input left out.
+- **The filter is forward-only.** Each part is filtered for the viewpoint (#177's audience filter, FR-RESP-13) over the turn's beats through the part's own end only (`core.history.delivered_parts`), so a later beat's barrier never re-filters a delivered part. A part the viewpoint perceived nothing of is not sent: an empty event would still say that the character acted.
+- **The follow-up narrator.** Once the turn completed, its beats after the last speaker stage, if the viewpoint perceived any, are one more `speaker_delivered` with `character_id` null.
+- **Event ids are ordinals.** Speaker stage k is id k (from 1), the follow-up part n + 1 of n speaker stages, the ending n + 2. They are stable across reads, so a `Last-Event-ID` names exactly what the client holds; ids of parts not sent are skipped.
+- **Wake-ups.** `turn_gate.progress` (in-process futures by operation id) is woken by each commit of the operation, each stage of a staged or progressive turn included, and by its end. A waiter also polls a cheap marker of the operation's row (its status, stage, number of logged stages and whether it holds the slot) every 250 ms and re-reads the parts only when it moved, which is how a commit in another process reaches it. No `LISTEN` connection and no broker (invariant 5). A process holds at most 200 streams and long polls (503 `too_many_waiters`, as image jobs' long poll); a stream sends a `: keep-alive` comment after 15 quiet seconds and closes after 600 s, for the client to reconnect with `Last-Event-ID`.
+- **The ending.** `turn_settled` is sent once the turn is over and its story's slot given back, so under #1114's deferred settlement it follows settlement. Its `degradation`, `model_calls`, `budget` and `elapsed_ms` are read from the operation's `turn_report` (a key the report lacks reads as `[]` or null), with `time_to_first_delivery_ms`; the counters are the ones `GET /operations/{id}` reads, before and after #1114. `turn_incomplete {reason, delivered}` is sent for a progressive turn closed `incomplete` (its entry's reason), one a control action discarded (`timeline_changed`), or an operation that failed (its error code) or was abandoned. A `whole` turn sends only its ending.
+- **An idle story's async turn is queued.** With `Prefer: respond-async` on a progressive story whose slot is free, the request takes the slot, queues the turn under its operation id and `Idempotency-Key` while still holding it (a newcomer meanwhile finds the story busy, as it would once the turn runs), gives the slot back, and answers the queue's 202 `{operation_id, position}`; the story's drainer plays it as any queued turn, under either `turn_concurrency`. Without the header nothing changes.
+- **The viewpoint.** The stream and `delivered[]` are produced for `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint.
+- **Time to first delivery (NFR-PERF-9).** From the request's acceptance (a queued turn's wait included) to the first speaker stage's commit, or for a `whole` turn to its report's write in the turn commit: `time_to_first_delivery_ms` in the turn report, observed once in `epistrel_turn_first_delivery_seconds` (no labels; 3.5 s a bucket edge) and set as `epistrel.time_to_first_delivery_ms` on the turn's unit-of-work span (the Engine call's, or the queued turn's).
+
+**Alternatives considered:**
+- Pushing events from the pipeline to the stream (an in-process queue fed at each settle): a reconnect, another process and a stream opened late would read a different source than a live one, and a settled but uncommitted part could be sent.
+- `LISTEN`/`NOTIFY` on a channel per operation: a connection held per waiting process for a wake-up the 250 ms poll of one indexed row already gives; the image jobs' long poll keeps one for its own reasons.
+- Event ids as timeline revisions: a revision is the story's, and a control action or another stage moves it between a turn's events.
+- An empty `speaker_delivered` for a stage the viewpoint did not perceive: it tells the viewpoint that the character acted.
+- Running the async turn in a detached task of the request: it would duplicate the queue's hand-over of the `Idempotency-Key`, its recovery after a crash and its 202.
+
+**Consequences:**
+- No prompt, template, schema or model parameter changes; the turn report gains `time_to_first_delivery_ms` and a speaker stage entry `last_beat`.
+- A history read and a delivered part can differ for a later barrier, by design: history filters the whole turn, a part only the beats through its end.
+- Tests: `tests/integration/test_m12_1115_delivery.py` (the stream of a three-primary turn, a reconnect with `Last-Event-ID`, the long poll, the whisper complement, the refusals) and `tests/test_route_guard.py::test_the_delivery_stream_needs_the_credential`.
 
 ---
 

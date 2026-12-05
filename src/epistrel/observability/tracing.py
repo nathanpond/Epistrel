@@ -24,7 +24,9 @@ A structured turn (#1102) adds two kinds of child span, names and attributes sta
 (``epistrel.stage``: ``plan``, ``render``, ``normalize``, ``detection``, ``verify``,
 ``entailment``, ``repair``, ``composition`` or ``commit``), and ``turn.primary`` around each
 primary's render, check and repair (``epistrel.primary_index``, ``epistrel.character_id``). A
-model call's span nests under the stage and primary span in effect when it is made.
+model call's span nests under the stage and primary span in effect when it is made. #1115: the
+turn's own unit-of-work span also carries ``epistrel.time_to_first_delivery_ms``
+(``annotate_unit``; NFR-PERF-9).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import os
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from opentelemetry import context as otel_context
@@ -57,6 +60,8 @@ TURN_PRIMARY = "turn.primary"
 
 _provider: TracerProvider | None = None
 _tracer: Tracer = NoOpTracer()
+_unit: ContextVar[Span | None] = ContextVar("epistrel_unit_span", default=None)
+"""#1115: the span of the unit of work running (an ``Engine`` call's, a queued turn's)."""
 
 
 class ContentFilteringSpanProcessor(SpanProcessor):
@@ -233,6 +238,27 @@ def turn_stage(stage: str) -> OpenSpan:
     return open_span(TURN_STAGE + stage, {"epistrel.stage": stage})
 
 
+@contextmanager
+def unit(current: Span) -> Iterator[None]:
+    """Make ``current`` the running unit of work's span for the block (``instrument``)."""
+    token = _unit.set(current)
+    try:
+        yield
+    finally:
+        _unit.reset(token)
+
+
+def annotate_unit(attributes: Mapping[str, Any]) -> None:
+    """#1115: set ``attributes`` (scrubbed like every span attribute: ids, enums and numbers)
+    on the running unit of work's span, if there is one (``epistrel.time_to_first_delivery_ms``
+    on a turn's span, NFR-PERF-9)."""
+    current = _unit.get()
+    if current is None:
+        return
+    for key, value in _attributes(attributes).items():
+        current.set_attribute(key, value)
+
+
 def finished_span(name: str, duration_s: float, attributes: Mapping[str, Any]) -> None:
     """Record a child span that has just finished and took ``duration_s`` (a model call)."""
     if _provider is None:
@@ -271,6 +297,7 @@ __all__ = [
     "TURN_STAGE",
     "ContentFilteringSpanProcessor",
     "OpenSpan",
+    "annotate_unit",
     "configure_tracing",
     "current_ids",
     "enabled",
@@ -284,4 +311,5 @@ __all__ = [
     "tracer",
     "traces_url",
     "turn_stage",
+    "unit",
 ]

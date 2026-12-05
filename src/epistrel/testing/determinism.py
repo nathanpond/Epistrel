@@ -64,13 +64,15 @@ VOLATILE_KEYS = frozenset(
         "latency_ms_by_stage",
         "queued_ms",
         "first_call_offset_ms",
+        "time_to_first_delivery_ms",
         "context_ms",
         "worker_id",
         "attempt",
     }
 )
 """Keys dropped wherever they appear (columns, ``jsonb`` and response bodies): wall-clock
-durations (a turn's queue wait and first-call delay too, #76; #170's context assembly time)
+durations (a turn's queue wait and first-call delay too, #76; #170's context assembly time;
+#1115's time to first delivery)
 and which worker or attempt ran a job."""
 
 ID_PATTERN = re.compile(rf"(?<![{CROCKFORD}])[{CROCKFORD}]{{{ULID_LENGTH}}}(?![{CROCKFORD}])")

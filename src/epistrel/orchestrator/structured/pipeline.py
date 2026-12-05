@@ -683,9 +683,13 @@ async def respond(
     queue_turn: lite.QueueTurn,
     lexical: LexicalSearch | None = None,
     providers: InProcessRegistry | None = None,
+    respond_async: bool = False,
 ) -> RespondResult:
     """Play one structured turn; see the module docstring (the prechecks are Lite's). #621:
-    the whole turn reads each predicate registry once (``registry.turn_cache``)."""
+    the whole turn reads each predicate registry once (``registry.turn_cache``).
+    ``respond_async`` (#1115, ``Prefer: respond-async``): a progressive story's turn is handed
+    to the story's turn queue even when the story is idle, so the request answers 202 at once
+    and the turn is delivered through ``GET /operations/{id}/stream``."""
     with registry_turn_cache(), turn_memo.scope(), deferring_touches():
         try:
             return await _respond(
@@ -699,6 +703,7 @@ async def respond(
                 queue_turn=queue_turn,
                 lexical=lexical,
                 providers=providers,
+                respond_async=respond_async,
             )
         finally:
             # #618: the retrieved memories' ``last_accessed_at``, once, off the hot path.
@@ -717,6 +722,7 @@ async def _respond(
     queue_turn: lite.QueueTurn,
     lexical: LexicalSearch | None = None,
     providers: InProcessRegistry | None = None,
+    respond_async: bool = False,
 ) -> RespondResult:
     started = ctx.received_at if ctx.received_at is not None else time.monotonic()
     # #831 (FR-MULTI-13): a benched character named is 409; the rest never see one.
@@ -795,16 +801,22 @@ async def _respond(
             viewpoint=viewpoint,
         )
         held = await turn_gate.acquire(db, story_id, op.operation_id, lease_s=concurrency.lease_s)
+        queued = {
+            "body": body_of(request),
+            "turn_budget": {"max_calls": budget.max_calls, "deadline_s": budget.deadline_s},
+        }
         if held is not None:
             if concurrency.mode == "reject":
                 raise held.busy(story_id)
-            queued = {
-                "body": body_of(request),
-                "turn_budget": {"max_calls": budget.max_calls, "deadline_s": budget.deadline_s},
-            }
             return await queue_turn(op.operation_id, queued, viewpoint, concurrency)
         op.holds_turn_slot = True
         try:
+            if respond_async and progressive.delivery_of(story.settings) == progressive.PROGRESSIVE:
+                # #1115 (ADR-242): ``Prefer: respond-async`` on a progressive story answers 202
+                # at once: the turn is queued while its slot is still held (a newcomer meanwhile
+                # finds the story busy, as it would once the turn runs), the slot then goes back
+                # (``finally``) and the story's drainer plays it as any queued turn.
+                return await queue_turn(op.operation_id, queued, viewpoint, concurrency)
             async with turn_gate.renewing(db, story_id, op.operation_id, concurrency.lease_s):
                 return await play(
                     db,
@@ -7678,8 +7690,15 @@ async def play(
             if any(b.effects for b in beats):
                 op.add_commit_step(partial(apply_effects, beats=list(beats)))
         op.turn_stage = StagedTurnStage.INTENT_COMMITTED
-        op.stage_turn(staged_turns.SPEAKER, character_id=character_id, part=k)
+        # #1115: ``last_beat`` bounds the stage's delivered part (its beats after the previous
+        # stage's ``last_beat``), so a delivery stream reads its parts from storage.
+        last_beat = max(numbers, default=max(committed_beats, default=0))
+        op.stage_turn(staged_turns.SPEAKER, character_id=character_id, part=k, last_beat=last_beat)
         await commit_stage(op)
+        if FIRST_DELIVERY not in fixed:
+            # #1115 (NFR-PERF-9): the first speaker stage committed is the first delivery.
+            fixed[FIRST_DELIVERY] = timing.since_acceptance_ms()
+            _first_delivery(fixed[FIRST_DELIVERY])
         committed_beats.update(numbers)
         committed_intros.update(i.character_id for i in intros)
         fixed["committed_effects"] = list(fixed.get("state_effects", ()))
@@ -8326,6 +8345,10 @@ async def play(
             first_call_offset_ms=timing.first_call_offset_ms(calls),
         )
         report["budget"] = planner.budget_report(plan, budget)
+        if not kept:
+            # #1115 (NFR-PERF-9): a whole turn's first delivery is its finished response.
+            fixed[FIRST_DELIVERY] = timing.since_acceptance_ms()
+        report[FIRST_DELIVERY] = fixed.get(FIRST_DELIVERY)
         steps = _degradation(gated[0] if gated else None, rendered, checked)
         report["degradation"] = list(dict.fromkeys(s.step for s in steps))
         report["degradation_details"] = [s.payload() for s in steps]
@@ -9115,6 +9138,8 @@ async def play(
                 await turn_gate.lapse(db, story_id, op.operation_id)
                 raise
     timing.observe(calls)
+    if not kept and FIRST_DELIVERY in fixed:
+        _first_delivery(fixed[FIRST_DELIVERY])
     if op.is_staged_turn:
         # #212 stage 5: the finished response, stored under the idempotency key.
         finished = await result(db, op)
@@ -9124,6 +9149,19 @@ async def play(
         stored: RespondResult = call.committed_value
         return stored
     return await result(db, op)
+
+
+FIRST_DELIVERY = "time_to_first_delivery_ms"
+"""#1115 (NFR-PERF-9): the turn report's time to first delivery, in milliseconds from the
+request's acceptance (``lite.TurnTiming.since_acceptance_ms``)."""
+
+
+def _first_delivery(ms: int) -> None:
+    """#1115 (NFR-PERF-9): one turn's time to first delivery, observed once: the histogram
+    ``epistrel_turn_first_delivery_seconds`` and its unit span's attribute (a number only,
+    invariant 3)."""
+    stages.observe_first_delivery(ms / 1000)
+    tracing.annotate_unit({"epistrel.time_to_first_delivery_ms": ms})
 
 
 async def _record_structure_failure(

@@ -6,14 +6,19 @@ over ``Engine.get_operation``.
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from epistrel.api.deps import ContextDep, EngineDep, OperationId, StoryId
 from epistrel.api.iso import IsoDateTime
+from epistrel.api.routes.history import ItemModel, item_model
+from epistrel.core import delivery
 from epistrel.core.enums import OperationKind, OperationStatus
 from epistrel.core.genesis.models import CreationReport
 from epistrel.core.ids import ULID_PATTERN
@@ -64,6 +69,17 @@ OPERATION_DESCRIPTION = (
     "`?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification "
     "`verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; "
     "otherwise it is null."
+    "\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts "
+    "it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` "
+    "(a speaker stage's beats for the read's viewpoint, or the turn's own output viewpoint "
+    "when the read names none; the follow-up narrator's part, once the turn completed, has "
+    "`character_id` null), the same parts `GET /operations/{id}/stream` sends. With `wait` "
+    f"({delivery.WAIT_MIN_S} to {delivery.WAIT_MAX_S} seconds) the read is a long poll: it "
+    "answers as soon as the turn delivers a part after the `since_delivered`-th (default: as "
+    "many as when the read began) or ends, or when the wait ends, with `delivered` set for "
+    "any turn (`[]` for a `whole` turn). 422 `validation_error` for a `wait` outside the "
+    "range; 503 `too_many_waiters` when this process already holds "
+    f"{delivery.MAX_WAITERS} long polls and streams."
     "\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored "
     "response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an "
     "output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another "
@@ -147,6 +163,48 @@ class EvalHooksBody(BaseModel):
     )
 
 
+class DeliveredPartBody(BaseModel):
+    """#1115 (ADR-236, ADR-242): one delivered part of a progressive turn (a
+    ``speaker_delivered`` event's data): the primary whose speaker stage committed it (null: the
+    follow-up narrator's part), its beats for the viewpoint (FR-RESP-13: a beat the viewpoint
+    did not perceive is absent, an envelope is itself), their deterministic assembly and the
+    story's timeline revision once the stage committed."""
+
+    character_id: str | None
+    beats: list[ItemModel]
+    message_part: str
+    timeline_revision: int | None
+
+    @classmethod
+    def of(cls, part: delivery.Part) -> DeliveredPartBody:
+        return cls(
+            character_id=part.character_id,
+            beats=[item_model(b) for b in part.beats],
+            message_part=part.message_part,
+            timeline_revision=part.timeline_revision,
+        )
+
+
+class TurnSettledEvent(BaseModel):
+    """#1115: a ``turn_settled`` event's data: the turn's final counters, from its turn report
+    once its slot was given back (a counter the report lacks is ``[]`` or null)."""
+
+    degradation: list[str]
+    model_calls: list[dict[str, Any]]
+    budget: dict[str, Any] | None
+    elapsed_ms: int | None
+    time_to_first_delivery_ms: int | None
+
+
+class TurnIncompleteEvent(BaseModel):
+    """#1115: a ``turn_incomplete`` event's data: why the turn ended without completing (a
+    code: ``deadline``, ``budget``, ``interrupted``, ``timeline_changed``, ``abandoned``, or the
+    failure's error code) and the primaries whose speaker stages committed, in order."""
+
+    reason: str
+    delivered: list[str]
+
+
 class OperationBody(BaseModel):
     """One operation: kind, status, position, revision, attribution, timestamps, attempts,
     configuration revisions, origin, a turn's queue wait and first-call delay, a genesis
@@ -198,6 +256,12 @@ class OperationBody(BaseModel):
         "`eavesdrop`, `remote` or `adjacent`, and an envelope's kind: `whisper`, `aside`, "
         "`language`, `phone`, `manner` or `sound`) and the scene's other characters "
         "`unperceived` (fidelity `none`).",
+    )
+    delivered: list[DeliveredPartBody] | None = Field(
+        default=None,
+        exclude_if=lambda d: d is None,
+        description="#1115: a progressive turn's delivered parts for the read's viewpoint, and "
+        "on a long poll (`wait`) any turn's (`[]` for a `whole` turn); absent otherwise.",
     )
     materialization: dict[str, Any] | None = Field(
         default=None,
@@ -251,6 +315,9 @@ class OperationBody(BaseModel):
             staged=view.staged,
             materialization=view.materialization,
             perception=view.perception,
+            delivered=None
+            if view.delivered is None
+            else [DeliveredPartBody.of(p) for p in view.delivered],
             result=(
                 StoredResultBody(status=view.result.status, body=view.result.body)
                 if view.result is not None
@@ -268,9 +335,127 @@ class OperationBody(BaseModel):
     description=OPERATION_DESCRIPTION,
 )
 async def get_operation(
-    operation_id: OperationId, ctx: ContextDep, engine: EngineDep
+    operation_id: OperationId,
+    ctx: ContextDep,
+    engine: EngineDep,
+    wait: Annotated[
+        int | None,
+        Query(
+            description=f"#1115: seconds to wait, {delivery.WAIT_MIN_S} to "
+            f"{delivery.WAIT_MAX_S}, for the turn's next delivered part or its end."
+        ),
+    ] = None,
+    since_delivered: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            description="#1115: with `wait`, answer once a part after this many has been "
+            "delivered (default: as many as when the read began).",
+        ),
+    ] = None,
 ) -> OperationBody:
-    return OperationBody.of(await engine.get_operation(ctx, operation_id))
+    return OperationBody.of(
+        await engine.get_operation(ctx, operation_id, wait=wait, since_delivered=since_delivered)
+    )
+
+
+STREAM_DESCRIPTION = (
+    "#1115 (ADR-236, ADR-242): a turn's delivery as server-sent events (`text/event-stream`). "
+    "A progressive turn (`delivery: progressive`) commits each primary as a speaker stage, and "
+    "each one is sent as it commits: `event: speaker_delivered`, its data a "
+    "`DeliveredPartBody` (`{character_id, beats, message_part, timeline_revision}`: the "
+    "stage's beats filtered for the viewpoint, FR-RESP-13, forward-only, so a later beat never "
+    "re-filters an earlier part). Once the turn completed, the follow-up narrator's beats, if "
+    "any, are one more part with `character_id` null. Then one ending, after which the stream "
+    "closes: `event: turn_settled` (a `TurnSettledEvent`: the final `degradation`, "
+    "`model_calls`, `budget`, `elapsed_ms` and `time_to_first_delivery_ms`, once the turn's "
+    "slot was given back) or `event: turn_incomplete` (a `TurnIncompleteEvent`: `{reason, "
+    "delivered}`, for a turn that ended without completing, or an operation that failed). A "
+    "`whole` turn sends only its ending."
+    "\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's "
+    "cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. A part "
+    "the viewpoint perceived nothing of is not sent."
+    "\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k "
+    "is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every "
+    "event is read from committed storage, so reconnecting with `Last-Event-ID` sends the "
+    "events after that id and then continues live, and a stream opened after the turn ended "
+    "sends every event and closes. A comment line (`: keep-alive`) is sent after "
+    f"{int(delivery.KEEPALIVE_S)} quiet seconds; a stream closes after "
+    f"{int(delivery.MAX_STREAM_S)} seconds (reconnect with `Last-Event-ID`). It needs the "
+    "service credential (invariant 4). 404 for an unknown operation; 503 `too_many_waiters` "
+    f"when this process already holds {delivery.MAX_WAITERS} streams and long polls."
+)
+
+
+SSE_EVENT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": "One server-sent event: its `id` (an ordinal), its `event` name and its "
+    "`data`, a JSON document: a `DeliveredPartBody` for `speaker_delivered`, a "
+    "`TurnSettledEvent` for `turn_settled`, a `TurnIncompleteEvent` for `turn_incomplete`.",
+    "required": ["id", "event", "data"],
+    "properties": {
+        "id": {"type": "string", "pattern": "^[0-9]+$"},
+        "event": {
+            "type": "string",
+            "enum": ["speaker_delivered", "turn_settled", "turn_incomplete"],
+        },
+        "data": {"type": "string", "contentMediaType": "application/json"},
+    },
+}
+"""#1115: the schema of each event of ``GET /operations/{id}/stream``."""
+
+
+def sse_text(event: delivery.Event) -> str:
+    """One event in the ``text/event-stream`` format (a keep-alive is a comment line)."""
+    if event.event is None:
+        return ": keep-alive\n\n"
+    data: Any = event.data
+    if isinstance(data, delivery.Part):
+        data = DeliveredPartBody.of(data).model_dump(mode="json")
+    elif event.event == delivery.TURN_SETTLED:
+        data = TurnSettledEvent.model_validate(data).model_dump(mode="json")
+    else:
+        data = TurnIncompleteEvent.model_validate(data).model_dump(mode="json")
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"id: {event.id}\nevent: {event.event}\ndata: {body}\n\n"
+
+
+async def _events(found: AsyncIterator[delivery.Event]) -> AsyncIterator[str]:
+    async for event in found:
+        yield sse_text(event)
+
+
+@router.get(
+    "/{operation_id}/stream",
+    operation_id="stream_operation",
+    summary="Stream a turn's delivered speakers (server-sent events)",
+    description=STREAM_DESCRIPTION,
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "The event stream.",
+            "content": {"text/event-stream": {"schema": SSE_EVENT_SCHEMA}},
+        }
+    },
+)
+async def stream_operation(
+    operation_id: OperationId,
+    ctx: ContextDep,
+    engine: EngineDep,
+    last_event_id: Annotated[
+        str | None,
+        Header(
+            alias="Last-Event-ID",
+            description="The id of the last event the client holds: the events after it are sent.",
+        ),
+    ] = None,
+) -> StreamingResponse:
+    found = await engine.stream_operation(ctx, operation_id, last_event_id=last_event_id)
+    return StreamingResponse(
+        _events(found),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # -- a story's operations (#681) -----------------------------------------------------------------

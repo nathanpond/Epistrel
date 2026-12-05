@@ -31,6 +31,11 @@ variant reports them as its ``context_ms`` and ``compose_ms`` columns, #182):
 - ``compose``: the turn's reconciliation of concurrent commitments (#177), the audience filter
   and the composition, the polish's model calls left out, once per turn.
 
+``epistrel_turn_first_delivery_seconds`` (#1115, NFR-PERF-9) is a histogram of its own, no
+labels: each structured turn's time to first delivery, from the ``respond`` request's acceptance
+(a queued turn's wait included) to a progressive turn's first speaker stage commit, or to a
+``whole`` turn's finished response; 250 ms to 60 s buckets with 3.5 s an edge.
+
 One more is a structured turn's external-data work (``EXTERNAL_STAGES``, #205):
 ``external_read``, one live provider read, observed once per read (a pinned value's reuse
 observes nothing).
@@ -116,6 +121,40 @@ TURN_STAGE = Histogram(
 )
 
 
+FIRST_DELIVERY_BUCKETS = (
+    0.25,
+    0.5,
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    5.0,
+    7.5,
+    10.0,
+    15.0,
+    20.0,
+    30.0,
+    60.0,
+)
+"""#1115: 250 ms to 60 s, with NFR-PERF-9's 3.5 s bound an edge."""
+
+TURN_FIRST_DELIVERY = Histogram(
+    "epistrel_turn_first_delivery_seconds",
+    "A structured turn's time to first delivery (NFR-PERF-9): from the respond request's "
+    "acceptance to a progressive turn's first speaker stage commit, or to a whole turn's "
+    "finished response.",
+    buckets=FIRST_DELIVERY_BUCKETS,
+)
+
+
+def observe_first_delivery(seconds: float) -> None:
+    """#1115 (NFR-PERF-9): record one turn's time to first delivery (clamped at 0)."""
+    TURN_FIRST_DELIVERY.observe(max(0.0, seconds))
+
+
 def observe(stage: Stage, seconds: float) -> None:
     """Record ``seconds`` (clamped at 0) for ``stage``."""
     TURN_STAGE.labels(stage).observe(max(0.0, seconds))
@@ -133,12 +172,15 @@ def timed(stage: Stage) -> Iterator[None]:
 
 __all__ = [
     "EXTERNAL_STAGES",
+    "FIRST_DELIVERY_BUCKETS",
     "MULTI_STAGES",
     "STAGES",
     "STAGE_BUCKETS",
     "STRUCTURED_STAGES",
+    "TURN_FIRST_DELIVERY",
     "TURN_STAGE",
     "Stage",
     "observe",
+    "observe_first_delivery",
     "timed",
 ]

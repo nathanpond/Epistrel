@@ -107,7 +107,7 @@ async def test_list_quality_matches_the_single_read(
     space: tuple[httpx.AsyncClient, AsyncEngine],
 ) -> None:
     """Every listed profile carries ``quality``, equal to what ``GET /engine-profiles/{id}``
-    reads for it (the whole item equal, in fact), with and without ``preset=true``: the four
+    reads for it (the whole item equal, in fact), with and without ``preset=true``: the five
     presets, a certified custom profile and an uncertified one. The certified profile lists as
     ``certified`` with its floor. Complements: no item, deleted ones included, omits
     ``quality``; every uncertified profile lists as ``uncertified`` with no floor met, never
@@ -173,8 +173,8 @@ async def test_list_quality_matches_the_single_read(
 async def test_list_quality_queries_do_not_grow_with_the_page(
     space: tuple[httpx.AsyncClient, AsyncEngine],
 ) -> None:
-    """The list runs as many statements for a page of 2 as for a page of 9 (four presets and
-    five custom profiles): quality comes from the deployment read once, not one read per
+    """The list runs as many statements for a page of 2 as for a page of 9 (some of the five presets
+    and five custom profiles): quality comes from the deployment read once, not one read per
     profile. Complement: the larger page does hold more items, each with ``quality``."""
     client, db = space
     for n in range(5):

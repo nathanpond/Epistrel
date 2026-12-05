@@ -6,13 +6,14 @@ FR-PROF-12, FR-MODEL-2; #132).
 
 The document states the boundary (*the model proposes; the engine validates structured claims,
 effects, and permissions*), then one table of every step (its kind, its metric or
-``unmeasured``, and the modules it needs), then one table per preset (Lite, Standard, Full and
-Max at their latest versions, read from ``core.seeds.profiles`` over the deployment's seeded
-defaults, with no database; #227) saying which steps it provides, with the guarantees it does not
-provide in prose, where its perception is ``none`` that no audience filtering applies, and under
-``lite`` the story settings whose only effect is a prompt instruction
-(``core.genesis.settings_map.PROMPT_ONLY``: ``player_authority``) and that the clock and States
-run only in their prompt-only, unverified forms (FR-LITE-5; #203).
+``unmeasured``, and the modules it needs), then one table per preset (Lite, Standard, Full,
+Max and Interactive at their latest versions, read from ``core.seeds.profiles`` over the
+deployment's seeded defaults, with no database; #227, #1109) saying which steps it provides (a
+preset that names its differences from Full lists each with how it is measured), with the
+guarantees it does not provide in prose, where its perception is ``none`` that no audience
+filtering applies, and under ``lite`` the story settings whose only effect is a prompt
+instruction (``core.genesis.settings_map.PROMPT_ONLY``: ``player_authority``) and that the clock
+and States run only in their prompt-only, unverified forms (FR-LITE-5; #203).
 
 Rendering refuses a table that does not hold together (``GuaranteeError``), so ``--check`` and
 ``--write`` both fail:
@@ -23,7 +24,9 @@ Rendering refuses a table that does not hold together (``GuaranteeError``), so `
   nor an NFR-QUAL id docs/03 defines; a model-dependent row has no metric, or a deterministic one
   has one;
 - a row needs an undelivered module without saying which milestone delivers it, or says so of a
-  step that is delivered.
+  step that is delivered;
+- a preset's listed difference from Full does not hold (its value is not the listed one, or is
+  Full's).
 
 CI runs ``--check`` in the ``lint`` job, byte for byte. Like the capability map, it reads docs/03,
 so it runs from a checkout of the repository.
@@ -91,6 +94,12 @@ class SeededProfile:
     profile_id: str
     settings: Mapping[str, Any]
     version: int = 1
+    description: str | None = None
+    """What the profile is for, published above its table (#1109: profiles have no description
+    column)."""
+    differences: tuple[tuple[str, Any, str], ...] = ()
+    """The settings it changes from Full (path, value, how the difference is measured), listed
+    under its description with Full's value beside each (#1109)."""
 
     def effective(self) -> ProfileSettings:
         """Its settings over the deployment's seeded defaults, as a fresh deployment runs it."""
@@ -102,10 +111,17 @@ SEEDED: tuple[SeededProfile, ...] = (
     SeededProfile(seeds.STANDARD_NAME, seeds.STANDARD_PRESET_ID, seeds.STANDARD_SETTINGS),
     SeededProfile(seeds.FULL_NAME, seeds.FULL_PRESET_ID, seeds.FULL_SETTINGS, seeds.FULL_VERSION),
     SeededProfile(seeds.MAX_NAME, seeds.MAX_PRESET_ID, seeds.MAX_SETTINGS),
+    SeededProfile(
+        seeds.INTERACTIVE_NAME,
+        seeds.INTERACTIVE_PRESET_ID,
+        seeds.INTERACTIVE_SETTINGS,
+        description=seeds.INTERACTIVE_DESCRIPTION,
+        differences=seeds.INTERACTIVE_DIFFERENCES,
+    ),
 )
-"""The presets (FR-PROF-3; #227), in the order Lite, Standard, Full, Max, each at its latest
-version as seeded (Full is the seeded ``Structured`` row's version 4; its earlier versions are
-not published)."""
+"""The presets (FR-PROF-3; #227), in the order Lite, Standard, Full, Max, Interactive (#1109),
+each at its latest version as seeded (Full is the seeded ``Structured`` row's version 4; its
+earlier versions are not published)."""
 
 QUALIFIERS_NOTE = (
     "Audience filtering at `co_location` routes each beat to the characters present: the "
@@ -192,6 +208,35 @@ def _cell(row: GuaranteeRow, effective: ProfileSettings) -> str:
 KIND_LABEL = {Kind.deterministic: "deterministic", Kind.model_dependent: "model-dependent"}
 
 
+def _value(value: Any) -> str:
+    return f"`{value}`"
+
+
+def _differences(profile: SeededProfile) -> list[str]:
+    """What ``profile`` says it is for, and each setting it changes from Full, with Full's value
+    and how the difference is measured (``GuaranteeError`` when a listed setting does not hold
+    the listed value, or equals Full's)."""
+    lines = [profile.description, ""] if profile.description else []
+    if not profile.differences:
+        return lines
+    effective = profile.effective().model_dump(mode="json")
+    full = merged_settings(seeds.profile_defaults(), seeds.FULL_SETTINGS).model_dump(mode="json")
+    lines += [
+        "What differs from Full, and how each difference is measured:",
+        "",
+        "| Setting | Full | " + profile.name + " | Measured by |",
+        "|---|---|---|---|",
+    ]
+    for path, value, measured in profile.differences:
+        found, before = effective, full
+        for part in path.split("."):
+            found, before = found[part], before[part]
+        if found != value or before == value:
+            raise GuaranteeError(f"{profile.name}: {path} is {found!r}, Full's {before!r}")
+        lines.append(f"| `{path}` | {_value(before)} | {_value(value)} | {measured} |")
+    return [*lines, ""]
+
+
 def _profile(profile: SeededProfile) -> list[str]:
     effective = profile.effective()
     lines = [
@@ -199,6 +244,7 @@ def _profile(profile: SeededProfile) -> list[str]:
         "",
         f"Profile `{profile.profile_id}`, version {profile.version} as seeded.",
         "",
+        *_differences(profile),
         "| Step | Id | Kind | Under this profile |",
         "|---|---|---|---|",
     ]

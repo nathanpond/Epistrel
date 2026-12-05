@@ -28,6 +28,7 @@ from epistrel.core.profiles import schema
 from epistrel.core.profiles.capabilities import CAPABILITY_MAP
 from epistrel.core.profiles.schema import DependencyRule, Module, Requirement
 from epistrel.core.seeds.profiles import (
+    INTERACTIVE_PRESET_ID,
     LITE_PRESET_ID,
     MAX_PRESET_ID,
     STANDARD_PRESET_ID,
@@ -38,9 +39,15 @@ from tests.conftest import REPO_ROOT
 from tests.event_support import execute_in_tx, rows, scalar
 
 PROFILES = "/engine-profiles"
-SEEDED_PROFILES = [MAX_PRESET_ID, STANDARD_PRESET_ID, STRUCTURED_M4_PROFILE_ID, LITE_PRESET_ID]
-"""The profiles every database at head holds, as a listing orders them (newest first: equal
-creation times, so by id descending): the presets Max, Standard, Full (the row seeded as
+SEEDED_PROFILES = [
+    INTERACTIVE_PRESET_ID,
+    MAX_PRESET_ID,
+    STANDARD_PRESET_ID,
+    STRUCTURED_M4_PROFILE_ID,
+    LITE_PRESET_ID,
+]
+"""The profiles every database at head holds, as a listing orders them (newest first, then by id
+descending): the presets Interactive (#1109), Max, Standard, Full (the row seeded as
 ``Structured (M4)``, #227) and Lite."""
 SETTINGS: dict[str, Any] = {
     "memory": {"rolling_summary": {"window_messages": 24, "compress_threshold_tokens": 3_000}},

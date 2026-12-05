@@ -380,6 +380,7 @@ Per NFR-PERF (dev/hobby scale), with representative fixtures (~50k memories, ~10
 - **[P-06] Vector-scale curve (NFR-SCALE-1):** latency vs. memory count (1k → 50k → 100k) to confirm HNSW headroom within the gated range (up to ~50k, gated on the reference host only; the runner's figures are reported, ADR-190) and publish it as the measured capacity.
 - **[P-10] Capacity exploration (NFR-SCALE-1; *informational*, never a release gate):** extend the vector-scale curve beyond the gated range — 250k, 1M, and 5M memories in one deployment — recording HNSW build time and memory, index size, write throughput on the event and memory tables, and retrieval and commit latency at each step, and report the first budget that fails. Results are published as measured capacity; no capacity beyond them is claimed.
 - **[P-11] Large casts (FR-MULTI-12; *informational*, never a release gate):** **[M9: FR-MULTI-12]** on the stub model at 0 ms, structured stories of 10, 20, 50 and 100 full characters (the player, 3 fixed primaries, every other character fixed `silent`) and a 50-character variant whose non-primaries are fixed `reactive`, everyone in one room under per-character renders and partitions and perception `co_location`, with the call budget raised so no primary is reduced. Each cast plays 3 warm-up turns and then 20 measured turns from an empty story. The run records engine-only turn time (nearest-rank p50 and p95), the prompt size (the mean primary render and all of a turn's calls, in characters and in the budgeter's tokens), model calls per turn and the commit's statements per turn (mean and max), with a linear fit over the silent casts extrapolated to 200. It fails on any failed, lost or reduced turn and gates nothing on its figures. Its builder makes a 50-character story with exactly 3 primaries, and a turn of it renders no silent character. The figures are committed under `perf/results/` and quoted in README's "Large casts".
+- **[P-12] Time to first delivery (NFR-PERF-9):** **[M12: NFR-PERF-9]** every structured turn reports `time_to_first_delivery_ms` in its turn report, records it in `epistrel_turn_first_delivery_seconds`, and carries it on the turn's span with no story content; under `whole` it is the time to the finished response. On the stub-latency benchmark (P-04's stub with `stub_latency_s` 1.5), a three-primary sequential turn with `delivery: progressive` delivers its first speaker with a p50 of at most 3.5 s, and the run reports the gaps between speakers and the total beside the same scenario under `whole`. On the reference model, `claude-haiku-5-5`, the p50 over the same scenarios is at most 3.5 s; that run is paid, so it runs under the owner's dollar cap, and its result is reported with the model matrix (NFR-PERF-8).
 - **[P-07] PR smoke** *(informational)*: a fast subset on every PR; full suite nightly with trend tracking.
 
 ---
@@ -898,6 +899,7 @@ Generated from the explicit requirement references in each test in §§3–12 (r
 | NFR-PERF-6 | M | M2 | P-09 (M2), P-09 (M4), P-09 (M6) |
 | NFR-PERF-7 | M | M2 | S-REACTIVE (M5), P-09 (M2), P-09 (M4), P-09 (M5), P-09 (M6) |
 | NFR-PERF-8 | M | M2 | P-08 (M2), P-08 (M4), P-08 (M5) |
+| NFR-PERF-9 | M | M12 | P-12 (M12) |
 | NFR-PORT-1 | M | M2 | C-07 (M2) |
 | NFR-PORT-2 | M | M2 | C-07 (M2), C-07 (M4), C-07 (M6) |
 | NFR-PORT-3 | M | M2 | C-07 (M2) |
@@ -935,7 +937,7 @@ Generated from the explicit requirement references in each test in §§3–12 (r
 
 **Not release-gated** (S or C requirements with no named test): FR-MODEL-9 (S).
 
-**M requirements first gated per milestone:** M2 105 · M3 51 · M4 89 · M5 64 · M6 59 · M7 41 · M8 14 · M9 8 · M11 5 · M12 1.
+**M requirements first gated per milestone:** M2 105 · M3 51 · M4 89 · M5 64 · M6 59 · M7 41 · M8 14 · M9 8 · M11 5 · M12 2.
 
 ---
 

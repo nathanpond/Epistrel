@@ -150,10 +150,10 @@ async def test_u_28__m7(stub_settings: Settings, engine: AsyncEngine) -> None:
     at least Full's; a consolidation cadence at most Full's), Standard's budgets are below
     Full's and still fund a two-primary turn under gated extraction (#174's ``P + B + C + G``).
     None raises ``below_safety_minimum`` at the deployment's guardrail count (#456). Through
-    the API: ``?preset=true`` lists the four; a copy is editable and not a preset; an edit of
-    Full makes version n+1 and leaves version n readable. Complement: a copy of Standard with
-    nested beliefs but no partitions is refused 422 ``invalid_profile`` naming the missing
-    dependency, so the validator is not vacuous."""
+    the API: ``?preset=true`` lists the four (beside any later preset); a copy is editable and
+    not a preset; an edit of Full makes version n+1 and leaves version n readable. Complement:
+    a copy of Standard with nested beliefs but no partitions is refused 422 ``invalid_profile``
+    naming the missing dependency, so the validator is not vacuous."""
     for name, document in {"Lite": seeds.lite_settings(), **DOCUMENTS}.items():
         assert validate_profile(document).valid, name
     for name, clauses in CLAUSES.items():
@@ -181,8 +181,10 @@ async def test_u_28__m7(stub_settings: Settings, engine: AsyncEngine) -> None:
 
     async with respond_client(stub_settings, engine) as (client, _):
         listed = (await client.get(PROFILES, params={"preset": "true"}, headers=READ)).json()
-        assert {item["id"] for item in listed["items"]} == set(PRESET_IDS.values())
-        assert {item["name"] for item in listed["items"]} == set(PRESET_IDS)
+        # A later preset (#1109) lists beside them: every one of the four is listed.
+        assert set(PRESET_IDS.values()) <= {item["id"] for item in listed["items"]}
+        assert set(PRESET_IDS) <= {item["name"] for item in listed["items"]}
+        assert all(item["preset"] for item in listed["items"])
         others = (await client.get(PROFILES, params={"preset": "false"}, headers=READ)).json()
         assert not set(PRESET_IDS.values()) & {item["id"] for item in others["items"]}
         for preset in (standard(), full(), max_()):

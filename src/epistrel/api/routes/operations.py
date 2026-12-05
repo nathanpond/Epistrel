@@ -52,8 +52,14 @@ OPERATION_DESCRIPTION = (
     "FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, "
     "`claim`, `outcome`, `completion` and `response`, each also carrying the story's "
     "`revision` once it committed; the stage after the last recorded one is `running` while "
-    "the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. Every "
-    "other operation has a null `label` and no stages."
+    "the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A "
+    "progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then "
+    "`completion` (the last delivery), `settlement` (its deferred epistemic work, after which "
+    "the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and "
+    "`response`. Every other operation has a null `label` and no stages."
+    "\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, "
+    "`budget` and `elapsed_ms` once its report is written (a progressive turn's after its "
+    "settlement); they are null before that and for every other operation."
     "\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query "
     "keys a structured turn's verdict, precondition and blocker lookups recorded, empty "
     "results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context "
@@ -199,6 +205,29 @@ class OperationBody(BaseModel):
         "`language`, `phone`, `manner` or `sound`) and the scene's other characters "
         "`unperceived` (fidelity `none`).",
     )
+    degradation: list[str] | None = Field(
+        default=None,
+        description="#1114: a committed turn's final degradation steps (codes; a progressive "
+        "turn's once its settlement ran, `settlement_incomplete` when it failed). Null until "
+        "the turn's report is written, and for any other operation.",
+    )
+    model_calls: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="#1114: a committed turn's model calls, as its response reports them "
+        "(`purpose`, `model`, `attempt`, `outcome`, `latency_ms`, tokens, `stage`). Null "
+        "until the turn's report is written, and for any other operation.",
+    )
+    budget: dict[str, Any] | None = Field(
+        default=None,
+        description="#1114: a committed turn's budget report (`max_calls`, `reserved`, `used`, "
+        "`used_by_kind`, ...). Null until the turn's report is written, and for any other "
+        "operation.",
+    )
+    elapsed_ms: int | None = Field(
+        default=None,
+        description="#1114: a committed turn's elapsed time, its settlement included. Null "
+        "until the turn's report is written, and for any other operation.",
+    )
     materialization: dict[str, Any] | None = Field(
         default=None,
         exclude_if=lambda m: m is None,
@@ -251,6 +280,10 @@ class OperationBody(BaseModel):
             staged=view.staged,
             materialization=view.materialization,
             perception=view.perception,
+            degradation=view.degradation,
+            model_calls=view.model_calls,
+            budget=view.budget,
+            elapsed_ms=view.elapsed_ms,
             result=(
                 StoredResultBody(status=view.result.status, body=view.result.body)
                 if view.result is not None

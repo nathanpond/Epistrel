@@ -76,7 +76,8 @@ Reads the ``transcript_messages`` projection (joined to each beat's event for a 
   filtered for the viewpoint like any other) and no message, its summary marked
   ``incomplete``. #1113 (ADR-236): so is a progressive turn that ended after a speaker stage
   without completing (``turn_stage`` ``abandoned`` with an ``incomplete`` stage entry), with
-  the beats its stages committed.
+  the beats its stages committed. #1114 (ADR-241): a progressive turn whose completion (its
+  message) committed reads complete while its deferred settlement runs.
 """
 
 from __future__ import annotations
@@ -1215,7 +1216,11 @@ def _turns(
             degradation_details=[dict(d) for d in (degraded or {}).get(item.operation_id, ())],
         )
         if summary.message is None and item.kind == REPLY_KIND:
-            summary = dataclasses.replace(summary, message=TurnMessage(item.message_id, item.text))
+            # #1114 (ADR-241): a progressive turn whose message was delivered reads complete
+            # while its settlement runs (an unfinished staged turn has no message).
+            summary = dataclasses.replace(
+                summary, message=TurnMessage(item.message_id, item.text), incomplete=False
+            )
         turns[item.turn] = summary
     return list(turns.values())
 

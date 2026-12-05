@@ -208,6 +208,8 @@ from epistrel.core.concurrency import decide as revalidation_decide
 from epistrel.core.config_changes import read_section
 from epistrel.core.context import RequestContext
 from epistrel.core.enums import (
+    PRIOR_SETTLEMENT_INCOMPLETE,
+    SETTLEMENT_INCOMPLETE,
     OperationKind,
     OperationStatus,
     Provenance,
@@ -1117,6 +1119,23 @@ async def _flagged(conn: AsyncConnection, story_id: str, turn: int) -> bool:
         .limit(1)
     )
     return bool(found)
+
+
+async def _unsettled_before(conn: AsyncConnection, story_id: str, turn: int) -> bool:
+    """#1114: whether the active turn before ``turn`` is a progressive turn that ended
+    ``settlement_incomplete`` (a ``failed`` settlement entry)."""
+    o = operations.alias("unsettled_turn")
+    found = await conn.scalar(
+        select(o.c.operation_id)
+        .where(
+            o.c.story_id == story_id,
+            o.c.narrative_turn == turn - 1,
+            active_operation(o),
+            o.c.stage_log.contains([{"stage": staged_turns.SETTLEMENT, "status": "failed"}]),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 STEERS_CUT = "steers_cut"
@@ -5087,6 +5106,71 @@ async def play(
     """#1113: the beats a progressive turn's speaker stages committed."""
     committed_intros: set[str] = set()
     """#1113: the characters a progressive turn's speaker stages introduced."""
+    settling_ctx: list[SimpleNamespace] = []
+    """#1114 (ADR-241): what the settlement steps run over (the turn's read, its checked beats
+    and the render sections), once every render is verified."""
+    unsettled_before: list[bool] = []
+    """#1114: whether the turn before this one (progressive) ended ``settlement_incomplete``,
+    read once."""
+
+    async def settlement_calls(
+        read: TurnRead,
+        checked: Checked,
+        sections: prompts.RenderSections,
+        *,
+        modeling: bool = False,
+    ) -> None:
+        """The settlement's model-call steps over the verified beats, in today's order: who the
+        turn models (``modeling``: #1114, a progressive turn's, deferred with the rest; a
+        ``whole`` turn plans it before validating perception), the salient witnesses'
+        testimony (#162) and what the player's ``do`` shows its witnesses (#523)."""
+        if modeling:
+            # #163: who the turn models (after verify/repair, before routing).
+            checked.modeling = await plan_modeling(
+                db,
+                models,
+                story_id,
+                read,
+                checked,
+                say=say,
+                do=do,
+                settings=settings,
+                budget=budget,
+                sections=sections,
+            )
+        # #162: salient witnesses' testimony, adjudicated as optional work before the polish.
+        checked.adjudications = await adjudicate.adjudicate_turn(
+            db,
+            models,
+            story_id,
+            turn=read.turn,
+            actor=read.actor.id,
+            primary=read.character.id,
+            cast=list(read.names),
+            names=read.names,
+            checked=checked,
+            say=say,
+            settings=settings,
+            budget=budget,
+            read_set=read_set,
+        )
+        checked.degradation += checked.adjudications.degradation
+        # #523: what the player's ``do`` shows its witnesses, read once the turn's other work
+        # is funded.
+        checked.input_acts = await read_input_acts(
+            db, models, story_id, read, do=do, settings=settings, budget=budget
+        )
+
+    def release_after_settlement() -> None:
+        """The named slots the settlement's optional work never sees, given back once it ran
+        (#1114: a progressive turn's after its deferred settlement, so it is funded from the
+        pool a ``whole`` turn's would be)."""
+        if not staged_turn[0]:
+            # #214: the turn's last render finished without a synchronous effect, so the
+            # outcome step's reservation (O) goes back to the pool; the polish may use it.
+            planner.release_outcome(budget)
+        # #636: every render and its repairs are done: an unused stop regeneration goes back.
+        budget.release_named(STOP)
 
     def check_states(
         target: Checked, stage_: TurnStage | None, only: frozenset[int] | None = None
@@ -5780,6 +5864,7 @@ async def play(
 
     async def generate(op: Operation, read: TurnRead) -> None:
         nonlocal say, do, settings
+        budget.resume()  # #1114: a regenerated completion runs on the turn's clock
         captured_level = (op.config_revisions or {}).get("perception_level")
         if captured_level is not None and captured_level != scene_loader.level_of(settings):
             # #214 (S-CONFIG-RACE (g), FR-CONC-16): a perception change re-checked the turn and
@@ -6045,6 +6130,13 @@ async def play(
         """#1112: each primary's reconciliation against the beats settled before it."""
         if progressive_turn:
             state_settled.clear()
+            if not unsettled_before:
+                async with db.connect() as conn:
+                    unsettled_before.append(await _unsettled_before(conn, story_id, read.turn))
+            if unsettled_before[0] and not kept:
+                # #1114 (ADR-241): the turn before ended ``settlement_incomplete``: this one
+                # read the story without its epistemic records.
+                planned.append((PRIOR_SETTLEMENT_INCOMPLETE, "settlement"))
 
         async def settle_primary(k: int, checked_k: Checked, earlier: Checked | None) -> Checked:
             """#1112 (ADR-236): the steps that run over the whole turn under ``whole`` delivery,
@@ -7215,19 +7307,21 @@ async def play(
             settle_states(checked, turn_stage, unsettled)
         # #180: whether each requested character complied, from its verified beats.
         authority_rules.outcomes(split, checked.beats, list(read.names.values()))
-        # #163: who the turn models (after verify/repair, before routing), their ages found.
-        checked.modeling = await plan_modeling(
-            db,
-            models,
-            story_id,
-            read,
-            checked,
-            say=say,
-            do=do,
-            settings=settings,
-            budget=budget,
-            sections=base,
-        )
+        if not progressive_turn:
+            # #163: who the turn models (after verify/repair, before routing), their ages found.
+            # #1114 (ADR-241): a progressive turn's is part of its deferred settlement.
+            checked.modeling = await plan_modeling(
+                db,
+                models,
+                story_id,
+                read,
+                checked,
+                say=say,
+                do=do,
+                settings=settings,
+                budget=budget,
+                sections=base,
+            )
         # #214 (S-CONFIG-RACE (g)): a sequential turn's later renders answered its earlier
         # ones as routed now, so a level change regenerates it whole.
         scene_loader.remember_level(
@@ -7238,40 +7332,17 @@ async def play(
         )
         # #177: the player's whisper's repairs, validated before the renders (#572).
         checked.perception_repairs[:0] = list(input_repairs)
-        # #162: salient witnesses' testimony, adjudicated as optional work before the polish.
-        checked.adjudications = await adjudicate.adjudicate_turn(
-            db,
-            models,
-            story_id,
-            turn=read.turn,
-            actor=read.actor.id,
-            primary=read.character.id,
-            cast=list(read.names),
-            names=read.names,
-            checked=checked,
-            say=say,
-            settings=settings,
-            budget=budget,
-            read_set=read_set,
-        )
-        checked.degradation += checked.adjudications.degradation
-        # #523: what the player's ``do`` shows its witnesses, read once the turn's other work
-        # is funded.
-        checked.input_acts = await read_input_acts(
-            db, models, story_id, read, do=do, settings=settings, budget=budget
-        )
+        settling_ctx[:] = [SimpleNamespace(read=read, checked=checked, sections=base)]
+        if not progressive_turn:
+            await settlement_calls(read, checked, base)
         found[:] = [checked]
         # #212 (FR-EXT-15,16): an effect on a synchronous provider makes the turn a staged turn,
         # decided here, after every planned render was verified and before the single commit
         # (its intent). Its message is composed at completion, over every committed beat, and
         # its response is stored then (stage 5), not by the intent's commit.
         staged_turn[0] = books[0].on and staged_turns.plans_staged(books[0], checked.beats)
-        if not staged_turn[0]:
-            # #214: the turn's last render finished without a synchronous effect, so the
-            # outcome step's reservation (O) goes back to the pool; the polish may use it.
-            planner.release_outcome(budget)
-        # #636: every render and its repairs are done: an unused stop regeneration goes back.
-        budget.release_named(STOP)
+        if not progressive_turn:
+            release_after_settlement()
         if call is not None:
             call.result_in_commit = None if staged_turn[0] else result
         composing_at = time.perf_counter()
@@ -7406,6 +7477,11 @@ async def play(
                 bounds=progressive.boundaries(parts) if progressive_turn else (),
             )
         ]
+        if progressive_turn:
+            # #1114 (ADR-241): the deadline clock stands still across the completion's commit,
+            # so the deferred settlement decides what it can afford at the time a ``whole``
+            # turn's would (``settle`` starts it again).
+            budget.pause()
 
     def stage(
         op: Operation,
@@ -7425,9 +7501,9 @@ async def play(
             # #213: planned staged, the intent not committed.
             crash.hit("staged.before_intent_commit")
         elif progressive_end:
-            # #1113 (ADR-236): the follow-up, the message and the turn's commit hooks; the slot
-            # is given back.
-            op.turn_stage = StagedTurnStage.COMPLETED
+            # #1113 (ADR-236): the follow-up and the message. #1114 (ADR-241): the turn's commit
+            # hooks are its settlement, the stage after, so the slot stays held.
+            op.turn_stage = StagedTurnStage.INTENT_COMMITTED
             op.stage_turn(staged_turns.COMPLETION)
         else:
             op.turn_stage = None
@@ -7545,7 +7621,9 @@ async def play(
             structured_rebase.remember(read_set, books[0], checked.beats)
             if any(b.effects for b in beats):
                 op.add_commit_step(partial(apply_effects, beats=list(beats)))
-        op.add_commit_step(partial(write_turn, read=read, rendered=rendered, checked=checked))
+        if not progressive_end:
+            # #1114 (ADR-241): a progressive turn's are its settlement's (``settle``).
+            op.add_commit_step(partial(write_turn, read=read, rendered=rendered, checked=checked))
         # #265 (FR-IMG-6): the turn's illustration points (never the safe fallback's), queued in
         # its own commit; a staged turn stores them with the intent (``write_report``) and
         # queues them in its completion's commit.
@@ -8506,6 +8584,62 @@ async def play(
             # #1108: a declared turn's salience shadow sample, after the commit.
             await salience_shadow.enqueue_shadow(conn, story_id, op.operation_id)
 
+    # -- #1114: a progressive turn's deferred settlement -------------------------------------
+
+    def unsettled_report(rendered: Rendered, checked: Checked) -> dict[str, Any]:
+        """#1114: the turn report a failed settlement leaves (its ``write_report`` never ran):
+        the model calls, their counts, the degradation (``settlement_incomplete`` included),
+        the budget and the elapsed time, as ``lite.turn_report`` names them. Codes and counts
+        only (invariant 3)."""
+        report = lite.turn_report(
+            calls,
+            budget,
+            gated[0] if gated else None,
+            budget.elapsed_ms(),
+            queued_ms=timing.queued_ms,
+            first_call_offset_ms=timing.first_call_offset_ms(calls),
+        )
+        report["budget"] = planner.budget_report(plan, budget)
+        steps = _degradation(gated[0] if gated else None, rendered, checked)
+        report["degradation"] = list(dict.fromkeys(s.step for s in steps))
+        report["degradation_details"] = [s.payload() for s in steps]
+        return report
+
+    async def settle() -> None:
+        """#1114 (ADR-241, FR-EXT-16): a progressive turn's last stage, after its completion
+        (the last delivery) committed and before its slot is given back: the work no delivered
+        text depends on, in a ``whole`` turn's order (who the turn models, the witnesses'
+        testimony, what the player's ``do`` shows; then the turn's commit hooks: routing and
+        memories, testimony, reveals, salience, dependences, ``close_turn``, proposals, turn
+        edges, and the turn report), committed as the ``settlement`` stage (the slot given
+        back). A failure leaves the delivered stages committed and closes the turn
+        ``settlement_incomplete`` (``staged.close_unsettled``)."""
+        budget.resume()
+        ctx = settling_ctx[0]
+        read_, checked_ = ctx.read, ctx.checked
+        rendered_ = staged_ctx[0].rendered
+        op.base_revision = op.timeline_revision
+        op.reopen()
+        try:
+            await settlement_calls(read_, checked_, ctx.sections, modeling=True)
+            release_after_settlement()
+            op.add_commit_step(
+                partial(write_turn, read=read_, rendered=rendered_, checked=checked_)
+            )
+            op.turn_stage = StagedTurnStage.COMPLETED
+            op.stage_turn(staged_turns.SETTLEMENT)
+            await op.commit(decide=revalidation_decide)
+        except Exception as exc:
+            op.drop_continuation()
+            reason = progressive.reason_of(exc)
+            checked_.degradation.append((SETTLEMENT_INCOMPLETE, reason))
+            closed = await staged_turns.close_unsettled(
+                db, story_id, op.operation_id, reason, unsettled_report(rendered_, checked_)
+            )
+            if not closed:
+                raise  # a discard abandoned the turn meanwhile: its error is the answer
+            count_degradation([SETTLEMENT_INCOMPLETE])
+
     # -- #212: a staged turn's later stages -------------------------------------------------
 
     async def run_stages() -> None:
@@ -9098,7 +9232,8 @@ async def play(
             await staged_turns.store_response(db, op, call, partial_result)
             return partial_result
         if kept:
-            pass  # #1113: a progressive turn has no claim or outcome
+            # #1113: a progressive turn has no claim or outcome; #1114: its settlement.
+            await settle()
         elif op.is_staged_turn and op.status is OperationStatus.COMMITTED:
             # #212: the intent committed; the turn waits on the game, then completes.
             try:

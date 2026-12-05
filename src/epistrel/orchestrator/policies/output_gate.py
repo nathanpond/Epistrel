@@ -93,10 +93,13 @@ OUTPUT_POLICY: RejectReason = "output_policy"
 FALLBACK_POLICY: RejectReason = "fallback_policy"
 
 type FallbackSource = Literal["character", "deployment", "last_resort"]
-type FallbackCause = Literal["retry_budget", "call_budget", "deadline"]
+type FallbackCause = Literal["retry_budget", "call_budget", "deadline", "invalid_structure"]
 RETRY_BUDGET: FallbackCause = "retry_budget"
 CALL_BUDGET: FallbackCause = "call_budget"
 DEADLINE: FallbackCause = "deadline"
+STRUCTURE_CAUSE: FallbackCause = "invalid_structure"
+"""#1092: a primary of a turn with several primaries whose render never validated released its
+safe fallback (``orchestrator.structured.pipeline``)."""
 
 
 def output_policies(
@@ -467,6 +470,7 @@ __all__ = [
     "LAST_RESORT",
     "OUTPUT_POLICY",
     "RETRY_BUDGET",
+    "STRUCTURE_CAUSE",
     "Draft",
     "FallbackCause",
     "FallbackLines",

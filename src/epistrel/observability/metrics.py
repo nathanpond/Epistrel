@@ -41,10 +41,12 @@ The registry holds:
   ``substitution``, ``regeneration``, ``safe_fallback``; #1014: ``dropped`` for a fallback line
   the drop rule removed, counted only there) and ``class`` its FR-REPAIR-4 class
   (``cosmetic``, ``substitution``, ``cascade``), both bounded enums;
-- ``epistrel_repair_regenerations_total{outcome}`` (#1014, FR-REPAIR-5): each regeneration the
-  ladder ran or gave up on, counted as it ends: ``accepted`` (its extraction-less acceptance
+- ``epistrel_repair_regenerations_total{outcome,code}`` (#1014, FR-REPAIR-5): each regeneration
+  the ladder ran or gave up on, counted as it ends: ``accepted`` (its extraction-less acceptance
   included), ``failed`` (unusable output, a model error or a rejected candidate),
   ``skipped_max_attempts`` and ``skipped_budget`` (once per beat that wanted one and could not);
+  #1103: ``code`` is the beat's first violation's code (``ladder.violation_code``), one of
+  ``REGENERATION_CODES`` or ``other``;
 - ``epistrel_repair_renders_total{regenerated}`` (#1014): every render that ran the repair
   ladder, ``regenerated`` ``true`` when it ran at least one regeneration, so the per-render
   regeneration rate is ``rate(..{regenerated="true"}) / rate(..)``. No story, character or
@@ -268,11 +270,59 @@ REPAIR_DROPPED_RUNG = "dropped"
 """#1014: the ``rung`` label of a fallback line the drop rule removed."""
 REPAIR_REGENERATIONS = Counter(
     "epistrel_repair_regenerations",
-    "Repair regenerations, by outcome: accepted, failed (unusable output, model error or "
-    "rejected candidate), skipped_max_attempts, skipped_budget.",
-    ("outcome",),
+    "Repair regenerations, by outcome (accepted, failed: unusable output, model error or "
+    "rejected candidate, skipped_max_attempts, skipped_budget) and code: the first violation's "
+    "code (unpermitted:<reason>, hallucinated, contradicted, uncertain, ...; other otherwise).",
+    ("outcome", "code"),
 )
 REGENERATION_OUTCOMES = frozenset({"accepted", "failed", "skipped_max_attempts", "skipped_budget"})
+DENIAL_REASONS: tuple[str, ...] = (
+    "external_value",
+    "locked_canon",
+    "state_change",
+    "player_character",
+    "other_character_secret",
+    "player_authority",
+    "policy",
+    "protected_content",
+)
+"""``core.verify.permission.Reason``'s values (spelled here: this module imports no verifier)."""
+REGENERATION_CODES: frozenset[str] = frozenset(
+    {
+        # a denied novel claim (``unpermitted:<reason>``; bare when no reason was recorded)
+        "unpermitted",
+        *(f"unpermitted:{reason}" for reason in DENIAL_REASONS),
+        # the verifier's repair tags
+        "hallucinated",
+        "think_leak",
+        "confabulation",
+        "resolution_conflict",
+        "copied_line",
+        # a State finding's tag (``core.states.effects.TAGS``)
+        "state_constraint",
+        "effect_unresolved",
+        "state_undeclared",
+        "state_unpermitted",
+        "state_capped",
+        "state_unnarrated",
+        "time_stop",
+        "external_outcome_unconfirmed",
+        "unprompted_skip",
+        "unestimated_skip",
+        # no tag: a hidden conflict, else the verdict (``core.verify.rules.VerdictKind``)
+        "hidden_conflict",
+        "supported",
+        "contradicted",
+        "novel",
+        "uncertain",
+        "unchecked",
+    }
+)
+"""#1103: the ``code`` label of ``epistrel_repair_regenerations_total``: every value
+``orchestrator.repair.ladder.violation_code`` can return (a test holds it to the enums it is
+spelled from). Any other code counts as ``REGENERATION_OTHER``, so the label stays bounded; it is
+a class of violation, never a story, character or profile id (FR-REPAIR-5(d))."""
+REGENERATION_OTHER = "other"
 COPIED_LINES = Counter(
     "epistrel_copied_lines",
     "Beats of a turn with several primaries flagged as copying another speaker's line (#1013), "
@@ -352,12 +402,19 @@ def count_repair(rung: int, repair_class: str, *, dropped: bool = False) -> None
     REPAIRS.labels(rung=label, **{"class": repair_class}).inc()
 
 
-def count_regeneration(outcome: str) -> None:
-    """Count one regeneration outcome (``epistrel_repair_regenerations_total{outcome}``;
-    #1014); an outcome outside the four is a programming error."""
+def regeneration_code(code: str) -> str:
+    """#1103: ``code`` as the ``code`` label: itself when it is in ``REGENERATION_CODES``, else
+    ``other``."""
+    return code if code in REGENERATION_CODES else REGENERATION_OTHER
+
+
+def count_regeneration(outcome: str, code: str) -> None:
+    """Count one regeneration outcome (``epistrel_repair_regenerations_total{outcome,code}``;
+    #1014, #1103: ``code`` is the first violation's, bounded by ``regeneration_code``); an
+    outcome outside the four is a programming error."""
     if outcome not in REGENERATION_OUTCOMES:
         raise ValueError(f"unknown regeneration outcome {outcome}")
-    REPAIR_REGENERATIONS.labels(outcome=outcome).inc()
+    REPAIR_REGENERATIONS.labels(outcome=outcome, code=regeneration_code(code)).inc()
 
 
 def count_copied_line(outcome: str) -> None:
@@ -701,6 +758,8 @@ __all__ = [
     "PLAYER_AUTHORITY",
     "PRIMARIES_REDUCED",
     "QUARANTINES",
+    "REGENERATION_CODES",
+    "REGENERATION_OTHER",
     "REPAIRS",
     "REPAIR_CLASSES",
     "REPAIR_REGENERATIONS",
@@ -725,6 +784,7 @@ __all__ = [
     "count_repair",
     "count_repair_render",
     "count_revalidation",
+    "regeneration_code",
     "render_metrics",
     "router",
     "step_label",

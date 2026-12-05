@@ -4742,7 +4742,14 @@ class Engine:
                 },
             )
         self.warmup.changed()
+        await self._config_written()
         return written
+
+    async def _config_written(self) -> None:
+        """#1120: re-read the model configuration now, so a ``reasoning`` param set for an
+        endpoint without a mapping is warned about at write time (``ConfigCache`` warns once
+        per revision), not at the next call."""
+        await self.models.cache.rows(self.db)
 
     async def _probe_embedding_change(
         self, purpose: str, body: model_config.ConfigReplacement
@@ -4887,6 +4894,7 @@ class Engine:
             material={"purpose": purpose},
         )
         self.warmup.changed()
+        await self._config_written()
         return written
 
     async def set_model_api_key(
@@ -4988,7 +4996,7 @@ class Engine:
         (one retry, then 422 ``output_policy_violation`` with no output). 404 for an unknown
         name or version, 410 ``purpose_archived``, 422 for inputs that do not fit or a template
         that does not render (``template_render_error``), 502 ``model_output_invalid``, 503
-        ``model_unavailable`` (``reason: deadline`` once ``deadline_ms`` passes). The
+        ``model_unavailable``, 504 ``turn_deadline_exceeded`` once ``deadline_ms`` passes. The
         ``Idempotency-Key`` (``ctx``) answers a repeat from the first result, with no model
         call; a refusal is never stored."""
         principal = self.require_principal(ctx)

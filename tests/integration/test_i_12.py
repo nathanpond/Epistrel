@@ -684,10 +684,23 @@ async def _cast(
     return story, ids
 
 
-def _regenerations(outcome: str) -> float:
-    return (
-        REGISTRY.get_sample_value("epistrel_repair_regenerations_total", {"outcome": outcome})
-        or 0.0
+def _regeneration_series() -> dict[tuple[str, str], float]:
+    """``epistrel_repair_regenerations_total`` by ``(outcome, code)`` (#1103)."""
+    return {
+        (sample.labels["outcome"], sample.labels["code"]): sample.value
+        for family in REGISTRY.collect()
+        if family.name == "epistrel_repair_regenerations"
+        for sample in family.samples
+        if sample.name == "epistrel_repair_regenerations_total"
+    }
+
+
+def _regenerations(outcome: str, code: str | None = None) -> float:
+    """``outcome``'s regenerations, of one ``code`` or summed over every code."""
+    return sum(
+        value
+        for (found, found_code), value in _regeneration_series().items()
+        if found == outcome and (code is None or found_code == code)
     )
 
 
@@ -938,6 +951,123 @@ async def test_i_12__m12_render_budget_follow_up(
         assert "repair_deterministic" not in played["degradation"]
 
 
+async def _knock_story(client: Any, engine: AsyncEngine, mode: str) -> tuple[str, dict[str, str]]:
+    """Ada and Bo under ``mode`` renders, with the knock fixture's ``door``, ``mailman`` and
+    ``knocked_at``."""
+    story, ids = await _cast(client, engine, "Ada", "Bo", multi_character={"renders": mode})
+    async with engine.begin() as conn:
+        await store.add_entity(conn, story, "item", "door")
+        await store.add_entity(conn, story, "person", "mailman")
+        await registry.auto_register(conn, story, "knocked_at")
+    return story, ids
+
+
+def _knock_follow_up(stub: Any, knock: int) -> None:
+    """Bo's knock (beat ``knock``) owes a follow-up, which narrates a flagged beat ("Bo is
+    seventy…")."""
+    stub.when(
+        "## Settle now",
+        es.render(
+            beat(
+                "narration",
+                "The mailman knocked at the door.",
+                propositions=[claim("mailman", "knocked_at", "door")],
+            ),
+            _narrated_old("Bo"),
+        ),
+        purpose="generation",
+    )
+    stub.when(
+        KNOCK_TEXT,
+        commit_support.salience_answer((knock, KNOCK_TEXT, commit_support.KNOCK)),
+        purpose="salience_detection",
+    )
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+@pytest.mark.parametrize("mode", ["per_character", "combined"])
+async def test_i_12__m12_render_budget_follow_up_single_primary(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None, mode: str
+) -> None:
+    """#1043 (FR-REPAIR-5(a), the owner's decision 2026-12-04): in a turn with one primary the
+    follow-up render shares the narrator's ``repair.max_attempts``. One primary (Bo), the
+    narrator renders (``do``), ``max_attempts: 1``: the narrator's flagged beat regenerates,
+    the follow-up's flagged beat finds the shared attempt spent (``repair_deterministic``,
+    ``max_attempts``) and, the narrator having a line, is dropped. One render, one
+    regeneration. Kills ``follow_up_render=True`` at ``respond_turn``'s final ``repair_turn``.
+    Complement: the character's render is its own, so Bo's flagged ``say`` and the
+    follow-up's flagged narration each regenerate (two renders, nothing skipped)."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+
+        # -- the narrator and the follow-up: one shared attempt
+        story, ids = await _knock_story(client, engine, mode)
+        stub.reset()
+        es.narrator(stub, es.render(_narrated_old("Ada")))
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK_TEXT)))
+        _knock_follow_up(stub, 3)
+        stub.when("Ada is seventy", _regenerated(NARRATION_REGENERATED), purpose="regeneration")
+        stub.when("Bo is seventy", _regenerated(RAIN), purpose="regeneration")
+        skipped = _regenerations("skipped_max_attempts")
+        answer = await respond(
+            client,
+            story,
+            body(ids["Wren"], None, do="looks around", render_character_ids=[ids["Bo"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        report = await turn_report(engine, story)
+        follow = report["commit"]["follow_up"]
+        assert follow["ran"] is True, follow
+        texts = _texts(played)
+        assert NARRATION_REGENERATED in texts, texts
+        assert RAIN not in texts, texts
+        assert sum(1 for c in stub.calls if c.purpose == "regeneration") == 1
+        details = _repair_details(played)
+        late = [d for d in details if d["beat"] in follow["beats"]]
+        assert {(d["step"], d["cause"]) for d in late} == {
+            ("repair_deterministic", "max_attempts"),
+            ("repair_dropped", "speaker_has_line"),
+        }, details
+        assert report["repair"] == {
+            "renders": 1,
+            "renders_regenerated": 1,
+            "regenerations": 1,
+            "fallbacks": 0,
+            "dropped": 1,
+        }
+        assert _regenerations("skipped_max_attempts") - skipped == 1
+
+        # -- complement: the character's render and the follow-up are two budgets
+        story, ids = await _knock_story(client, engine, mode)
+        stub.reset()
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK_TEXT), _old()))
+        _knock_follow_up(stub, 2)
+        # The first match wins: the follow-up's regeneration prompt holds Bo's line before it.
+        stub.when("Bo is seventy", _regenerated(RAIN), purpose="regeneration")
+        stub.when(SEVENTY, _regenerated(SAY_REGENERATED), purpose="regeneration")
+        skipped = _regenerations("skipped_max_attempts")
+        answer = await respond(
+            client, story, body(ids["Wren"], "Well?", render_character_ids=[ids["Bo"]])
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        report = await turn_report(engine, story)
+        assert report["commit"]["follow_up"]["ran"] is True
+        texts = _texts(played)
+        assert SAY_REGENERATED in texts, texts
+        assert RAIN in texts, texts
+        assert sum(1 for c in stub.calls if c.purpose == "regeneration") == 2
+        assert report["repair"] == {
+            "renders": 2,
+            "renders_regenerated": 2,
+            "regenerations": 2,
+            "fallbacks": 0,
+            "dropped": 0,
+        }
+        assert _regenerations("skipped_max_attempts") == skipped
+
+
 @pytest.mark.part("M12", "FR-REPAIR-5")
 async def test_i_12__m12_drop_rule(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
@@ -1141,6 +1271,87 @@ async def test_i_12__m12_failed_regeneration(
             (turn,) = [t for t in response.json()["turns"] if t["turn"] == played["turn"]]
             found = [d for d in turn["degradation_details"] if "beat" in d]
             assert found == expected, (viewpoint, found)
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+async def test_i_12__m12_regeneration_code(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1103: Jenni's say is denied as another character's secret and regenerated, and the
+    regeneration is accepted: it counts ``epistrel_repair_regenerations_total`` with
+    ``outcome="accepted"`` and ``code="unpermitted:other_character_secret"`` (and no other
+    series), and the turn's ``turn_report.repairs`` entry lists that code in ``codes`` beside
+    the bare ``unpermitted`` tag. Complement: no label carries the story, the character or the
+    beat's text."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        room = await key_room(client, engine)
+        stub.reset()
+        told = "Bobby holds the brass key."
+        ms.renders_for(
+            stub,
+            "Jenni",
+            ms.render(
+                beat(
+                    "say",
+                    told,
+                    intent="sincere",
+                    propositions=[claim("Bobby", "holds", "the brass key")],
+                )
+            ),
+        )
+        stub.script("regeneration", [_regenerated("I couldn't tell you where it went.")])
+        code = "unpermitted:other_character_secret"
+        before = _regeneration_series()
+        answer = await respond(
+            client,
+            room.story_id,
+            body(room.cal, "Who has it?", render_character_ids=[room.jenni]),
+        )
+        assert answer.status_code == 200, answer.text
+        after = _regeneration_series()
+        moved = {k: v - before.get(k, 0.0) for k, v in after.items() if v != before.get(k)}
+        assert moved == {("accepted", code): 1.0}, moved
+        for outcome, found_code in after:
+            assert found_code not in (room.story_id, room.jenni, told)
+            assert outcome != told
+        report = await turn_report(engine, room.story_id)
+        (entry,) = report["repairs"]
+        assert (entry["rung"], entry["tag"], entry["codes"]) == (3, "unpermitted", [code]), entry
+        assert entry["accepted"] is True
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+async def test_i_12__m12_regeneration_code_narrowing(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1103's complement: a beat repaired by narrowing (rung 1) runs no regeneration, so no
+    ``epistrel_repair_regenerations_total`` series moves; its repairs entry still lists its
+    code (``contradicted``)."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids, _ = await _age_story(client, engine)
+        stub.reset()
+        stub.script(
+            "generation",
+            [
+                render(
+                    beat(
+                        "say",
+                        "I'm 70. The fire is warm.",
+                        intent="sincere",
+                        propositions=[claim("I", "age", "70")],
+                    )
+                )
+            ],
+        )
+        before = _regeneration_series()
+        played = (await respond(client, story, body(ids["Wren"], "How old are you?"))).json()
+        assert played["message"]["text"] == 'Ada: "The fire is warm."'
+        assert _regeneration_series() == before
+        (entry,) = (await turn_report(engine, story))["repairs"]
+        assert (entry["rung"], entry["codes"]) == (1, ["contradicted"]), entry
+        assert not [c for c in stub.calls if c.purpose == "regeneration"]
 
 
 # -- M12: copied lines across speakers (#1013) -----------------------------------------------

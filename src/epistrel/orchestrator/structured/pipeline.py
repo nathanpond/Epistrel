@@ -89,7 +89,14 @@ retrieval's, detection's, verification's, salience's and the ledger's).
 
 A render that stays malformed after #53's retries fails the turn: 503 ``model_unavailable``,
 ``details.reason = invalid_structure`` (``age_unrepaired`` for the age repair) with
-``details.structural_errors``; the operation ends ``failed`` and nothing is recorded.
+``details.structural_errors``; the operation ends ``failed`` and nothing is recorded but why
+(#1092, ``_record_structure_failure``: ``turn_report.failure`` = ``render.failure_record``, the
+render, reason, attempts and content-free structural codes, and one WARNING line with the same).
+#1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): in a turn with several primaries, a primary's render
+that never validates (``invalid_structure``) releases that primary's safe fallback line instead
+(``safe_fallback`` with cause ``invalid_structure``, and ``render_invalid_structure``), and the
+other primaries' renders stand; ``turn_report.structure_failures`` lists each such render. A
+single primary's keeps the 503 (#157, E-07).
 
 **Repair** (#151, ``repair_turn``, after the follow-up render and before the commit): when the
 profile's ``repair`` module is on, every rendered beat with a claim that ``needs_repair``
@@ -350,7 +357,7 @@ from epistrel.core.world_clock.service import turn_clock_of
 from epistrel.core.world_clock.timing import SEQUENTIAL as SEQUENTIAL_MODE
 from epistrel.core.world_clock.timing import SIMULTANEOUS as SIMULTANEOUS_MODE
 from epistrel.core.world_clock.timing import TurnTiming, restamp
-from epistrel.observability import stages
+from epistrel.observability import stages, tracing
 from epistrel.observability.logging import get_logger
 from epistrel.observability.metrics import (
     CHARACTERS_MODELED,
@@ -399,13 +406,20 @@ from epistrel.orchestrator.models.errors import ModelError, ModelUnavailable
 from epistrel.orchestrator.models.facts import runtime_facts
 from epistrel.orchestrator.models.metrics import CallLog, model_seconds_since, recording
 from epistrel.orchestrator.models.metrics import calls_so_far as model_calls_so_far
-from epistrel.orchestrator.models.registry import GenerationInputs, SceneContext
+from epistrel.orchestrator.models.registry import (
+    RESOLUTION_STEERING_MAX,
+    GenerationInputs,
+    SceneContext,
+)
 from epistrel.orchestrator.models.registry import PlayerInput as PromptPlayer
 from epistrel.orchestrator.policies.check import refuse_withheld
 from epistrel.orchestrator.policies.implication import Implicator, draft_context, threshold_of
 from epistrel.orchestrator.policies.output_gate import (
+    CALL_BUDGET,
+    STRUCTURE_CAUSE,
     Draft,
     FallbackLines,
+    FallbackSource,
     Gated,
     gate_output,
     output_policies,
@@ -446,8 +460,12 @@ from epistrel.orchestrator.structured.eval_hooks import StageClock, eval_hooks
 from epistrel.orchestrator.structured.render import (
     AGE_UNREPAIRED,
     CLOCK_EFFECT_DROPPED,
+    FOREIGN_BEAT_DROPPED,
+    INVALID_STRUCTURE,
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
+    RENDER_INVALID_STRUCTURE,
+    RENDER_UNAFFORDED,
     STRUCTURED,
     BeatDecl,
     IntroductionDecl,
@@ -456,6 +474,7 @@ from epistrel.orchestrator.structured.render import (
     StepDecl,
     advances_of,
     declared_of,
+    failure_record,
     hold_length,
     length_chars,
     length_line,
@@ -1043,21 +1062,65 @@ async def _flagged(conn: AsyncConnection, story_id: str, turn: int) -> bool:
     return bool(found)
 
 
-def _steering(read: TurnRead, *, narrator: bool = False) -> str:
+STEERS_CUT = "steers_cut"
+"""#1122 degradation: the queued steers did not fit a render's steering line together, so the
+oldest were kept whole and the rest cut at a word boundary or dropped
+(``directives.fit_steers``)."""
+
+
+def _fixed_steering(read: TurnRead, *, establish_time: bool = False) -> tuple[str, str, str]:
+    """The steering line's fixed parts: the deferral bias (#154) or a directed regeneration's
+    "Author decision" (#241), the knowledge steer (#165) and, for the narrator after a
+    ``possibly_due`` pause (#197, ``establish_time``), ``prompts.TIME_STEERING``."""
+    from epistrel.orchestrator.commit import directed
+
+    decision = directed.DECISION.get()
+    return (
+        decision if decision else (prompts.RESOLUTION_STEERING if read.deferred else ""),
+        prompts.KNOWLEDGE_STEERING if read.flagged else "",
+        prompts.TIME_STEERING if establish_time else "",
+    )
+
+
+def _fitted_steers(
+    read: TurnRead, *, narrator: bool = False, establish_time: bool = False
+) -> tuple[list[tuple[str, str]], bool]:
+    """#1122: the queued steers that fit the render's steering line beside its fixed parts, and
+    whether any was cut (``directives.fit_steers``)."""
+    fixed = _fixed_steering(read, establish_time=establish_time)
+    room = author_directives.steer_room(fixed, narrator=narrator)
+    return author_directives.fit_steers(read.steers, room)
+
+
+def _steering(read: TurnRead, *, narrator: bool = False, establish_time: bool = False) -> str:
     """The renders' ``resolution_steering`` line(s): the deferral bias (#154) and the knowledge
     steer after a could-have-known flag (#165). #241: a directed regeneration's "Author
     decision" replaces the deferral bias (FR-COMMIT-12: author authority overrides the
     insignificance presumption). #1059: the narrator's (``narrator``) frames the author direction
-    for it (``directives.NARRATOR_STEERING``)."""
-    from epistrel.orchestrator.commit import directed
-
-    decision = directed.DECISION.get()
+    for it (``directives.NARRATOR_STEERING``). #197: the narrator's ends with
+    ``prompts.TIME_STEERING`` while an event is paused ``possibly_due`` (``establish_time``).
+    #1122: the steers are cut to fit ``RESOLUTION_STEERING_MAX`` (``_fitted_steers``), and a
+    line still too long (a directed decision longer than the room) is cut at a word boundary,
+    so the render's inputs always validate."""
+    head, knowledge, time_steer = _fixed_steering(read, establish_time=establish_time)
+    steers, _ = _fitted_steers(read, narrator=narrator, establish_time=establish_time)
     lines = [
-        decision if decision else (prompts.RESOLUTION_STEERING if read.deferred else ""),
-        prompts.KNOWLEDGE_STEERING if read.flagged else "",
-        author_directives.steering_line(read.steers, narrator=narrator),
+        head,
+        knowledge,
+        author_directives.steering_line(steers, narrator=narrator),
+        time_steer,
     ]
-    return " ".join(x for x in lines if x)
+    joined = " ".join(x for x in lines if x)
+    return author_directives.cut_at_word(joined, RESOLUTION_STEERING_MAX)
+
+
+def _steers_cut(read: TurnRead, *, establish_time: bool) -> bool:
+    """#1122: whether any render of the turn (a character's, or the narrator's with its longer
+    fixed parts) had its queued steers cut."""
+    return (
+        _fitted_steers(read)[1]
+        or _fitted_steers(read, narrator=True, establish_time=establish_time)[1]
+    )
 
 
 def _scene_last_beats(beats: Sequence[Any], character_id: str) -> tuple[str, ...]:
@@ -1071,12 +1134,10 @@ def _scene_last_beats(beats: Sequence[Any], character_id: str) -> tuple[str, ...
     )[-QUERY_BEATS:]
 
 
-def _with_time_steering(steering: str, schedule: stopping.Schedule | None) -> str:
-    """#197: the narrator's steering line(s), with ``prompts.TIME_STEERING`` while an event is
-    paused ``possibly_due`` for the anchor as it stands (``Schedule.establish_time``)."""
-    if schedule is None or not schedule.establish_time:
-        return steering
-    return " ".join(x for x in (steering, prompts.TIME_STEERING) if x)
+def _establish_time(schedule: stopping.Schedule | None) -> bool:
+    """#197: whether the narrator is steered to establish the time (an event is paused
+    ``possibly_due`` for the anchor as it stands, ``Schedule.establish_time``)."""
+    return schedule is not None and schedule.establish_time
 
 
 async def _aliases(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> list[str]:
@@ -1269,6 +1330,9 @@ class Rendered:
     """#996: the renders' world-clock changes dropped after their correction."""
     narrator_kinds_dropped: int = 0
     """#1059: the narrator's beats of a kind it may not return, dropped after their
+    correction."""
+    foreign_beats_dropped: int = 0
+    """#1092: the character renders' beats attributed to someone else, dropped after their
     correction."""
     narrator: bool = False
     model: str | None = None
@@ -2042,6 +2106,7 @@ async def _check_turn(
     a repair's re-check share the turn's, so one name is one id)."""
     clock = clock or StageClock()
     detecting = time.perf_counter()
+    clock.begin("detection")
     settings = configuration.settings
     routes = routes_of(settings)
     turn = read.turn
@@ -2074,6 +2139,7 @@ async def _check_turn(
     # transaction of its own).
     declared: dict[int, tuple[DeclaredClaim, ...]] = {}
     normalizing = time.perf_counter()
+    clock.begin("normalize")
     async with db.begin() as conn:
         for beat in rendered.beats:
             found: list[DeclaredClaim] = []
@@ -2161,6 +2227,7 @@ async def _check_turn(
             )
     clock.add("normalize", time.perf_counter() - normalizing)
     detecting = time.perf_counter()
+    clock.begin("detection")
     scene_context = SceneContext(
         present_entities=list(read.present)[:100], last_beats=list(read.last_beats)
     )
@@ -2231,6 +2298,7 @@ async def _check_turn(
     verifier: Verifier | None = None
     requests: list[CanonRequest] = []
     verifying = time.perf_counter()
+    clock.begin("verify")
     async with db.connect() as conn:
         verifier = await story_verifier(conn, read_set, story_id, models=models, budget=budget)
         verifier.introductions = introductions
@@ -2378,6 +2446,7 @@ async def _check_turn(
     clock.add("verify", time.perf_counter() - verifying - entailment_s)
     clock.add("entailment", entailment_s)
     detecting = time.perf_counter()
+    clock.begin("detection")
     by_claim: dict[int, list[CheckedClaim]] = {}
     for c in checked:
         if c.claim.beat is not None:
@@ -2960,7 +3029,8 @@ async def repair_turn(
     candidate's State effects are dry-run again with the turn's other beats (``book``,
     ``stage``). #1014 (FR-REPAIR-5): each render has its own ``repair.max_attempts``: the
     narrator's beats are one render, the follow-up's another when ``follow_up_render`` (a turn
-    with several primaries), the rest the calling primary's (with the reactions it narrates);
+    with several primaries; with one, the follow-up's narration shares the narrator's, #1043),
+    the rest the calling primary's (with the reactions it narrates);
     then the drop rule runs over the whole of ``checked`` (``drop_fallbacks``), counting
     ``before``'s beats (a staged turn's intent, for its outcome step). #1013 (FR-MULTI-8,11):
     with ``copies`` (a turn with several primaries) each beat, in beat order and just before
@@ -4651,6 +4721,7 @@ def _merged_rendered(renders: Sequence[Rendered]) -> Rendered:
         latent_holder_repairs=sum(r.latent_holder_repairs for r in renders),
         clock_effects_dropped=sum(r.clock_effects_dropped for r in renders),
         narrator_kinds_dropped=sum(r.narrator_kinds_dropped for r in renders),
+        foreign_beats_dropped=sum(r.foreign_beats_dropped for r in renders),
         narrator=any(r.narrator for r in renders),
         model=renders[-1].model or first.model,
         prompt_hash=renders[-1].prompt_hash or first.prompt_hash,
@@ -4727,6 +4798,11 @@ async def play(
     """Whether the narrator renders (#156: its render and extraction reserved), once decided."""
     planned: list[tuple[str, str]] = []
     """The plan's own degradation (``narrator_skipped``, ``beat_replaced_safe_fallback``)."""
+    structure_failures: list[dict[str, Any]] = []
+    """#1092: the attempt's renders that never validated and degraded to their safe fallback
+    (``render.failure_record``; ``turn_report.structure_failures``)."""
+    rendering: list[str] = []
+    """#1092: the render being made (a character id, ``narrator``), for a failure's record."""
     staging: list[TurnStage] = []
     """#174: the turn's staged beats (a ``sequential`` turn's earlier primaries)."""
     multis: list[multi.MultiReport] = []
@@ -5312,6 +5388,7 @@ async def play(
         clock.reset()
         pins.reset()  # #205: a new attempt reads every external value live again
         reading = time.perf_counter()
+        clock.begin("plan")
         read = await read_turn(
             conn,
             story_id,
@@ -5492,6 +5569,7 @@ async def play(
         policies = output_policies(context, cast_.render_ids)
         rounds.append(1)
         planned.clear()
+        structure_failures.clear()
         if not narrating:
             narrating.append(
                 bool(read.triggers) and (plan is None or planner.reserve_narrator(budget, plan))
@@ -5625,8 +5703,13 @@ async def play(
             # #197 (FR-CLOCK-18): after a possibly_due pause, the narrator alone is steered to
             # establish the current time (never a character's context).
             # #1059: the author direction framed for the narrator.
-            resolution_steering=_with_time_steering(_steering(read, narrator=True), schedules[0]),
+            resolution_steering=_steering(
+                read, narrator=True, establish_time=_establish_time(schedules[0])
+            ),
         )
+        if _steers_cut(read, establish_time=_establish_time(schedules[0])):
+            # #1122: steers that fit one at a time but not together were cut, not a 500.
+            planned.append((STEERS_CUT, "steering"))
         # #174 (FR-MULTI-6): the primaries' order, the request's or the director's.
         ordered = multi.Ordered(tuple(p.id for p in primaries), multi.REQUEST)
         if len(primaries) > 1 and multi.order_of(story.settings, request) == multi.DIRECTOR:
@@ -5766,6 +5849,7 @@ async def play(
                     narrator_inputs = prompts.narrator_inputs(
                         sections, read.actor, say=say, do=do, budget=budget_tokens
                     )
+                    rendering[:] = [NARRATOR_VARIANT]
                     with budget.charging(NARRATOR_RENDER):
                         narr, n = await render_beats(
                             models,
@@ -5827,6 +5911,7 @@ async def play(
                 )
                 # #994: the lines this prompt showed, for the commit's cite resolution.
                 knowing = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
+                rendering[:] = [read_k.character.id]
                 char_render, n = await render_beats(
                     models,
                     inputs,
@@ -5873,6 +5958,7 @@ async def play(
                     latent_holder_repairs=sum(r.latent_holder_repairs for r, _ in renders),
                     clock_effects_dropped=sum(r.clock_effects_dropped for r, _ in renders),
                     narrator_kinds_dropped=sum(r.narrator_kinds_dropped for r, _ in renders),
+                    foreign_beats_dropped=sum(r.foreign_beats_dropped for r, _ in renders),
                     narrator=narrate and first,
                     model=calls.calls[-1].model if calls.calls else None,
                     prompt_hash=prompt_hash(messages),
@@ -5897,24 +5983,72 @@ async def play(
                 return draft
 
             gating = time.perf_counter()
-            outcome = await gate_output(
-                models,
-                context,
-                policies,
-                produce,
-                budget=budget,
-                retry_budget=lite.polish_budget(settings),
-                fallback=fallback_k,
-                implicate=Implicator(
-                    db,
-                    story_id,
-                    turn_operation_id=op.operation_id,
-                    threshold=threshold_of(settings),
-                    policies=policies,
-                ),
-                withheld=partial(refuse_withheld, db),
-                context_of=draft_guard,
-            )
+            clock.begin("render")
+            try:
+                outcome = await gate_output(
+                    models,
+                    context,
+                    policies,
+                    produce,
+                    budget=budget,
+                    retry_budget=lite.polish_budget(settings),
+                    fallback=fallback_k,
+                    implicate=Implicator(
+                        db,
+                        story_id,
+                        turn_operation_id=op.operation_id,
+                        threshold=threshold_of(settings),
+                        policies=policies,
+                    ),
+                    withheld=partial(refuse_withheld, db),
+                    context_of=draft_guard,
+                )
+            except ModelUnavailable as exc:
+                unafforded = exc.reason == RENDER_UNAFFORDED
+                if not (unafforded or exc.reason == INVALID_STRUCTURE) or len(order) < 2:
+                    raise
+                # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
+                # whose render never validated releases its safe fallback line (never its
+                # answer) instead of failing the turn and every other primary's render. A
+                # render the call budget could not afford does too, as a budget fallback: no
+                # answer was judged, so no structure failure is recorded.
+                if unafforded:
+                    log.warning(
+                        "structured turn %s: render %s could not be afforded by the call "
+                        "budget; released its safe fallback",
+                        op.operation_id,
+                        rendering[0] if rendering else None,
+                    )
+                else:
+                    record = failure_record(exc, rendering[0] if rendering else None)
+                    structure_failures.append(record)
+                    planned.append((RENDER_INVALID_STRUCTURE, "structure"))
+                    log.warning(
+                        "structured turn %s: render %s never validated after %s attempts "
+                        "(%s); released its safe fallback; structural errors: %s",
+                        op.operation_id,
+                        record["render"],
+                        record["attempts"],
+                        record["reason"],
+                        record["structural_errors"],
+                    )
+                released_k = _replaced_render(read_k, fallback_k, policies, start=start)
+                line = released_k.beats[0].text
+                source: FallbackSource = next(
+                    (s for s, t in fallback_k.candidates() if t == line), "last_resort"
+                )
+                timing.policy_check_s += time.perf_counter() - gating
+                clock.add("render", time.perf_counter() - gating)
+                return (
+                    released_k,
+                    Gated(
+                        draft=Draft(text=line),
+                        fallback_used=True,
+                        fallback_source=source,
+                        fallback_cause=CALL_BUDGET if unafforded else STRUCTURE_CAUSE,
+                    ),
+                    False,
+                )
             timing.policy_check_s += time.perf_counter() - gating
             clock.add("render", time.perf_counter() - gating)
             rendered = by_draft.get(id(outcome.draft))
@@ -5961,199 +6095,208 @@ async def play(
         read_k = read
         try:
             for k, primary in enumerate(order):
-                last = k == len(order) - 1
-                read_k = (
-                    read if primary.id == read.character.id else replace(read, character=primary)
-                )
-                if primary.id not in read.present_character_ids:
-                    # A named primary who is not in the present set still renders (the consumer
-                    # asked); #1019: listed for one primary too.
-                    report_multi.not_present.append(primary.id)
-                turn_stage.open_render(primary.id, next_beat)
-                if k > 0:
-                    # #541: a later primary's output gate counts who the earlier primaries'
-                    # beats brought in (an escalated reactor is an actor too); a simultaneous
-                    # turn's primaries render against the starting placements.
-                    context = await turn_guard(
-                        db,
-                        story_id,
-                        read,
-                        [p.id for p in order],
-                        None if simultaneous or merged is None else merged,
+                # #1102: the primary's render, check and repair nest under its span.
+                with tracing.span(
+                    tracing.TURN_PRIMARY,
+                    {"epistrel.primary_index": k, "epistrel.character_id": primary.id},
+                ):
+                    last = k == len(order) - 1
+                    read_k = (
+                        read
+                        if primary.id == read.character.id
+                        else replace(read, character=primary)
                     )
-                rendered_k, outcome_k, replaced = await render_primary(k, read_k, next_beat)
-                if rendered_k.finish_reason == "fallback":
-                    # #1013: a render released as the safe fallback is never compared.
-                    copy_scope.exempt.update(b.beat for b in rendered_k.beats)
-                fresh = 0
-                if turn_roles is not None and rendered_k.finish_reason != "fallback":
-                    # #176 (FR-MULTI-9,10): the reactions it narrates, judged; a reaction that
-                    # needs a render of its own escalates its reactor (appended to the order).
-                    reactions = roles_rt.collect(
-                        rendered_k.beats,
-                        rendered_k.reactions,
-                        primary=primary.id,
-                        start=next_beat,
-                        roles=turn_roles,
-                    )
-                    if reactions:
-                        rendered_k.beats, escalate = roles_rt.apply(
-                            rendered_k.beats,
-                            rendered_k.sketches,
-                            reactions,
-                            turn_roles,
-                            afford=afford_escalation,
-                            escalating=primary.id not in turn_roles.escalated,
+                    if primary.id not in read.present_character_ids:
+                        # A named primary who is not in the present set still renders (the consumer
+                        # asked); #1019: listed for one primary too.
+                        report_multi.not_present.append(primary.id)
+                    turn_stage.open_render(primary.id, next_beat)
+                    if k > 0:
+                        # #541: a later primary's output gate counts who the earlier primaries'
+                        # beats brought in (an escalated reactor is an actor too); a simultaneous
+                        # turn's primaries render against the starting placements.
+                        context = await turn_guard(
+                            db,
+                            story_id,
+                            read,
+                            [p.id for p in order],
+                            None if simultaneous or merged is None else merged,
                         )
-                        for cid in escalate:
-                            turn_roles.escalate(cid)
-                            order.append(cast_by_id[cid])
-                            report_multi.order.append(cid)
-                            fresh += 1
-                last = k == len(order) - 1
-                if not last:
-                    # #174: the output gate released what it held; the later primaries' renders
-                    # and first output checks stay held through this one's optional work (#176:
-                    # an escalation's own were held when it was afforded).
-                    budget.hold((len(order) - k - 1 - fresh) * (1 + output_checks))
-                if k == 0 and split.narrated:
-                    # #180: the narrated beats join the first primary's, checked with it.
-                    rendered_k.beats = sorted(
-                        [*authority_rules.narrated_beats(split), *rendered_k.beats],
-                        key=lambda b: b.beat,
+                    rendered_k, outcome_k, replaced = await render_primary(k, read_k, next_beat)
+                    if rendered_k.finish_reason == "fallback":
+                        # #1013: a render released as the safe fallback is never compared.
+                        copy_scope.exempt.update(b.beat for b in rendered_k.beats)
+                    fresh = 0
+                    if turn_roles is not None and rendered_k.finish_reason != "fallback":
+                        # #176 (FR-MULTI-9,10): the reactions it narrates, judged; a reaction that
+                        # needs a render of its own escalates its reactor (appended to the order).
+                        reactions = roles_rt.collect(
+                            rendered_k.beats,
+                            rendered_k.reactions,
+                            primary=primary.id,
+                            start=next_beat,
+                            roles=turn_roles,
+                        )
+                        if reactions:
+                            rendered_k.beats, escalate = roles_rt.apply(
+                                rendered_k.beats,
+                                rendered_k.sketches,
+                                reactions,
+                                turn_roles,
+                                afford=afford_escalation,
+                                escalating=primary.id not in turn_roles.escalated,
+                            )
+                            for cid in escalate:
+                                turn_roles.escalate(cid)
+                                order.append(cast_by_id[cid])
+                                report_multi.order.append(cid)
+                                fresh += 1
+                    last = k == len(order) - 1
+                    if not last:
+                        # #174: the output gate released what it held; the later primaries' renders
+                        # and first output checks stay held through this one's optional work (#176:
+                        # an escalation's own were held when it was afforded).
+                        budget.hold((len(order) - k - 1 - fresh) * (1 + output_checks))
+                    if k == 0 and split.narrated:
+                        # #180: the narrated beats join the first primary's, checked with it.
+                        rendered_k.beats = sorted(
+                            [*authority_rules.narrated_beats(split), *rendered_k.beats],
+                            key=lambda b: b.beat,
+                        )
+                    if k == 0:
+                        released[:] = [rendered_k]
+                    wanted = (
+                        0
+                        if books[0].clock is None or books[0].clock.level != ON_LEVEL
+                        else skipping.undeclared(rendered_k.beats)
                     )
-                if k == 0:
-                    released[:] = [rendered_k]
-                wanted = (
-                    0
-                    if books[0].clock is None or books[0].clock.level != ON_LEVEL
-                    else skipping.undeclared(rendered_k.beats)
-                )
-                if wanted:
-                    # #199: the render's undeclared skips' estimates, pre-allocated before its
-                    # verification so an earlier entailment call cannot starve them.
-                    kind = skipping.TIME_ESTIMATION_KIND
-                    budget.pending[kind] = budget.pending.get(kind, 0) + wanted
-                checked_k = await check_turn(
-                    db,
-                    models,
-                    story_id,
-                    read_k,
-                    rendered_k,
-                    say=say if k == 0 else None,
-                    do=do if k == 0 else None,
-                    operation_id=op.operation_id,
-                    read_set=read_set,
-                    configuration=configuration,
-                    budget=budget,
-                    backstop=not replaced,
-                    clock=clock,
-                    staged_before=()
-                    if merged is None
-                    else (starting if simultaneous else merged.staged),
-                    first_claim=0 if merged is None else len(merged.checked),
-                    introductions=None if merged is None else merged.introductions,
-                    release_extraction=last,
-                    settle_salience=last,
-                    staged_beliefs=turn_stage.accepted(primary.id),
-                    # #640: a sequential render starts where the earlier ones ended.
-                    timed_before=None if simultaneous else merged,
-                )
-                # #187: the render's effects dry-run, its narrated State changes read.
-                await read_states(checked_k, turn_stage, read_k.turn)
-                check_states(checked_k, turn_stage)
-                if k == 0 and split.narrated:
-                    # #180: each narrated beat checked against its character's viewpoint.
-                    await authority_rules.verify(
-                        db,
-                        story_id,
-                        turn=read.turn,
-                        checked=checked_k,
-                        found=split,
-                        settings=settings,
-                        actor_id=read.actor.id,
-                        player_id=read.player_id,
-                        read_set=read_set,
-                        names={c.id: c.name for c in story.cast},
-                    )
-                    # #598: the value the attempt accepted presuppositions under (its rebase).
-                    authority_rules.remember(read_set, split)
-                if turn_roles is not None:
-                    # #176: each reaction checked against its reactor's viewpoint.
-                    await roles_rt.verify(
-                        db,
-                        story_id,
-                        turn=read.turn,
-                        checked=checked_k,
-                        roles=turn_roles,
-                        settings=settings,
-                        actor_id=read.actor.id,
-                        say=say,
-                        do=do,
-                        read_set=read_set,
-                    )
-                if not last:
-                    # #199: the render's skips decided before the due events see them.
-                    await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
-                if not last and not simultaneous:
-                    # #196 (FR-CLOCK-17): the render's advances checked against the due events
-                    # before it is staged, so a later primary renders after the cutoff.
-                    time_stops(
-                        checked_k,
-                        [] if merged is None else merged.beats,
-                        mode=SEQUENTIAL_MODE,
-                        steps={
-                            **({} if merged is None else _declared_steps(merged)),
-                            **_declared_steps(checked_k),
-                        },
-                        player_last=1 + len(split.narrated),
-                        stage_=None,
-                    )
-                if not last:
-                    # FR-MULTI-11: the beat that fails verification is repaired alone, before
-                    # the next primary renders and sees it.
-                    checked_k = await repair_turn(
+                    if wanted:
+                        # #199: the render's undeclared skips' estimates, pre-allocated before its
+                        # verification so an earlier entailment call cannot starve them.
+                        kind = skipping.TIME_ESTIMATION_KIND
+                        budget.pending[kind] = budget.pending.get(kind, 0) + wanted
+                    checked_k = await check_turn(
                         db,
                         models,
                         story_id,
                         read_k,
                         rendered_k,
-                        checked_k,
+                        say=say if k == 0 else None,
+                        do=do if k == 0 else None,
                         operation_id=op.operation_id,
                         read_set=read_set,
                         configuration=configuration,
                         budget=budget,
-                        context=context,
-                        render_ids=cast_.render_ids,
-                        fallback=lite._fallback_lines(
-                            read.inputs, ResolvedCast(actor=read.actor, render=(primary,))
-                        ),
-                        narrator_inputs=prompts.narrator_inputs(
-                            narrator_sections, read.actor, say=say, do=do, budget=budget_tokens
-                        ),
-                        book=book,
-                        stage=turn_stage,
-                        # #1013: with several primaries, each beat is checked for a copied line
-                        # against the earlier renders' (and its own render's earlier) beats.
-                        copies=copy_scope if len(order) > 1 else None,
-                        copy_before=merged,
+                        backstop=not replaced,
+                        clock=clock,
+                        staged_before=()
+                        if merged is None
+                        else (starting if simultaneous else merged.staged),
+                        first_claim=0 if merged is None else len(merged.checked),
+                        introductions=None if merged is None else merged.introductions,
+                        release_extraction=last,
+                        settle_salience=last,
+                        staged_beliefs=turn_stage.accepted(primary.id),
+                        # #640: a sequential render starts where the earlier ones ended.
+                        timed_before=None if simultaneous else merged,
                     )
-                    # #638: a beat the ladder rewrote is decided again for any skip it brings.
-                    await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
-                    settle_skips(checked_k)
-                    reach_stops(checked_k)
-                    checked_k.staged = _restaged(() if merged is None else merged.staged, checked_k)
-                    if simultaneous and k == 0:
-                        starting[:] = _starting_overlay(rendered_k, checked_k)
-                    # #175: a simultaneous primary's beats are staged for adjudication only; no
-                    # later primary perceives them or forms a belief from them.
-                    await stage_render(
-                        turn_stage, read_k, checked_k, () if simultaneous else order[k + 1 :]
-                    )
-                merged = checked_k if merged is None else _merge_checked(merged, checked_k)
-                renders_done.append(rendered_k)
-                outcomes.append(outcome_k)
-                next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
+                    # #187: the render's effects dry-run, its narrated State changes read.
+                    await read_states(checked_k, turn_stage, read_k.turn)
+                    check_states(checked_k, turn_stage)
+                    if k == 0 and split.narrated:
+                        # #180: each narrated beat checked against its character's viewpoint.
+                        await authority_rules.verify(
+                            db,
+                            story_id,
+                            turn=read.turn,
+                            checked=checked_k,
+                            found=split,
+                            settings=settings,
+                            actor_id=read.actor.id,
+                            player_id=read.player_id,
+                            read_set=read_set,
+                            names={c.id: c.name for c in story.cast},
+                        )
+                        # #598: the value the attempt accepted presuppositions under (its rebase).
+                        authority_rules.remember(read_set, split)
+                    if turn_roles is not None:
+                        # #176: each reaction checked against its reactor's viewpoint.
+                        await roles_rt.verify(
+                            db,
+                            story_id,
+                            turn=read.turn,
+                            checked=checked_k,
+                            roles=turn_roles,
+                            settings=settings,
+                            actor_id=read.actor.id,
+                            say=say,
+                            do=do,
+                            read_set=read_set,
+                        )
+                    if not last:
+                        # #199: the render's skips decided before the due events see them.
+                        await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
+                    if not last and not simultaneous:
+                        # #196 (FR-CLOCK-17): the render's advances checked against the due events
+                        # before it is staged, so a later primary renders after the cutoff.
+                        time_stops(
+                            checked_k,
+                            [] if merged is None else merged.beats,
+                            mode=SEQUENTIAL_MODE,
+                            steps={
+                                **({} if merged is None else _declared_steps(merged)),
+                                **_declared_steps(checked_k),
+                            },
+                            player_last=1 + len(split.narrated),
+                            stage_=None,
+                        )
+                    if not last:
+                        # FR-MULTI-11: the beat that fails verification is repaired alone, before
+                        # the next primary renders and sees it.
+                        checked_k = await repair_turn(
+                            db,
+                            models,
+                            story_id,
+                            read_k,
+                            rendered_k,
+                            checked_k,
+                            operation_id=op.operation_id,
+                            read_set=read_set,
+                            configuration=configuration,
+                            budget=budget,
+                            context=context,
+                            render_ids=cast_.render_ids,
+                            fallback=lite._fallback_lines(
+                                read.inputs, ResolvedCast(actor=read.actor, render=(primary,))
+                            ),
+                            narrator_inputs=prompts.narrator_inputs(
+                                narrator_sections, read.actor, say=say, do=do, budget=budget_tokens
+                            ),
+                            book=book,
+                            stage=turn_stage,
+                            # #1013: with several primaries, each beat is checked for a copied line
+                            # against the earlier renders' (and its own render's earlier) beats.
+                            copies=copy_scope if len(order) > 1 else None,
+                            copy_before=merged,
+                        )
+                        # #638: a beat the ladder rewrote is decided again for any skip it brings.
+                        await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
+                        settle_skips(checked_k)
+                        reach_stops(checked_k)
+                        checked_k.staged = _restaged(
+                            () if merged is None else merged.staged, checked_k
+                        )
+                        if simultaneous and k == 0:
+                            starting[:] = _starting_overlay(rendered_k, checked_k)
+                        # #175: a simultaneous primary's beats are staged for adjudication only; no
+                        # later primary perceives them or forms a belief from them.
+                        await stage_render(
+                            turn_stage, read_k, checked_k, () if simultaneous else order[k + 1 :]
+                        )
+                    merged = checked_k if merged is None else _merge_checked(merged, checked_k)
+                    renders_done.append(rendered_k)
+                    outcomes.append(outcome_k)
+                    next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
         except BaseException:
             turn_stage.discard()
             raise
@@ -6179,6 +6322,7 @@ async def play(
             budget, composition_detection_calls(configuration, detection_config)
         )
         following = time.perf_counter()
+        clock.begin("render")
         checked_s = clock.total(("normalize", "detection", "verify", "entailment"))
         checked = await follow_up(
             db,
@@ -6216,6 +6360,7 @@ async def play(
         checked_s = clock.total(("normalize", "detection", "verify", "entailment")) - checked_s
         clock.add("render", time.perf_counter() - following - checked_s)
         repairing = time.perf_counter()
+        clock.begin("repair")
         checked = await repair_turn(
             db,
             models,
@@ -6245,7 +6390,9 @@ async def play(
             ),
             book=book,
             stage=turn_stage,
-            # #1014: with several primaries the follow-up is its own render.
+            # #1014: with several primaries the follow-up is its own render; with one it shares
+            # the narrator's (#1043, ADR-223). The narrator's own beats were repaired with the
+            # first primary's, so with several the flag only names the follow-up's key.
             follow_up_render=sequential,
             # #1013: the last primary's beats, then the follow-up's, checked for copied lines.
             copies=copy_scope if sequential else None,
@@ -6401,6 +6548,7 @@ async def play(
         if call is not None:
             call.result_in_commit = None if staged_turn[0] else result
         composing_at = time.perf_counter()
+        clock.begin("composition")
         calls_before = model_calls_so_far()
         # #177 (FR-RESP-13): the beats the output viewpoint receives, the rest withheld.
         heard = await audience_of(
@@ -6786,6 +6934,7 @@ async def play(
         (``outcome_step``) runs the same hooks over its own beats only (no player input, no
         same-turn stage), and leaves the intent's turn report as it is."""
         committing = time.perf_counter()
+        clock.begin("commit")
         depended_pairs: list[tuple[CheckedClaim, lifecycle.Dependence]] = []
         ids = await beat_event_ids(conn, op.operation_id)
         say_, do_ = (None, None) if outcome_step else (say, do)
@@ -7256,6 +7405,7 @@ async def play(
         )
         if outcome_step:
             # #212: the intent's turn report stands; the completion adds its own section.
+            clock.end("commit")  # #1102: the intent's commit span ends with its transaction
             return
         fixed["raw_render_event_ids"] = await _raw_render_ids(conn, op.operation_id, ids, checked)
         clock.add("commit", time.perf_counter() - committing)
@@ -7305,6 +7455,10 @@ async def play(
             # #168: the render's declared causal steps (#174: every primary's).
             "steps": _steps_report(checked),
         }
+        if structure_failures:
+            # #1092: the renders that never validated and released their safe fallback
+            # (codes and JSON paths only, never the answer's text: invariant 3).
+            report["structure_failures"] = list(structure_failures)
         if timings[0] is not None:
             # #194: the turn's pacing and in-turn timing.
             report["clock"] = clocking.report(timings[0])
@@ -7555,6 +7709,7 @@ async def play(
             read_.resolved.max_tokens,
         )
         rendering = time.perf_counter()
+        clock.begin("render")
         # #214: the outcome step spends O, reserved at planning: its render and output check
         # held, its extraction the owner-only extraction slot.
         planner.draw_outcome(budget, plan)
@@ -7596,6 +7751,7 @@ async def play(
                 )
             )
         if not beats:
+            clock.end("render")  # #1102: no render to time; its span ends here
             return None
         _, _, messages = models.prepare("generation", inputs, variant=NARRATOR_VARIANT)
         rendered_out = Rendered(
@@ -7769,6 +7925,7 @@ async def play(
         heard_state[:] = [heard]
         context = await turn_guard(db, story_id, read_, [p.id for p in ctx.order], merged)
         composing_at = time.perf_counter()
+        clock.begin("composition")
         composition = await compose_turn(
             db,
             models,
@@ -8012,13 +8169,20 @@ async def play(
         registry_turn_cache(),
         turn_memo.scope(),
     ):
-        await run_with_revalidation(
-            op,
-            begin=begin,
-            generate=generate,
-            read_set=read_set,
-            config_recheck=output_recheck(db, models, budget),
-        )
+        try:
+            await run_with_revalidation(
+                op,
+                begin=begin,
+                generate=generate,
+                read_set=read_set,
+                config_recheck=output_recheck(db, models, budget),
+            )
+        except ModelUnavailable as exc:
+            if exc.reason in (INVALID_STRUCTURE, AGE_UNREPAIRED):
+                await _record_structure_failure(
+                    db, op.operation_id, failure_record(exc, rendering[0] if rendering else None)
+                )
+            raise
         if op.is_staged_turn and op.status is OperationStatus.COMMITTED:
             # #212: the intent committed; the turn waits on the game, then completes.
             try:
@@ -8044,6 +8208,33 @@ async def play(
         stored: RespondResult = call.committed_value
         return stored
     return await result(db, op)
+
+
+async def _record_structure_failure(
+    db: AsyncEngine, operation_id: str, record: Mapping[str, Any]
+) -> None:
+    """#1092: a turn that failed because a render never validated keeps why, readable after the
+    fact: its operation's ``turn_report.failure`` (``render.failure_record``: the render, the
+    reason, the attempts and content-free structural codes) and one WARNING line with the same
+    (invariant 3: no generated text). Recording never masks the turn's own error."""
+    log.warning(
+        "structured turn %s failed: render %s never validated after %s attempts (%s); "
+        "structural errors: %s",
+        operation_id,
+        record.get("render"),
+        record.get("attempts"),
+        record.get("reason"),
+        record.get("structural_errors"),
+    )
+    try:
+        async with db.begin() as conn:
+            await conn.execute(
+                update(operations)
+                .where(operations.c.operation_id == operation_id)
+                .values(turn_report={"failure": dict(record)})
+            )
+    except Exception as exc:  # the turn's own error is the one raised
+        log.warning("could not record the failed turn's structure: %s", type(exc).__name__)
 
 
 async def _retiring(db: AsyncEngine, story_id: str, turn: int) -> tuple[str, ...]:
@@ -8178,6 +8369,8 @@ def _degradation(
             extra.append((CLOCK_EFFECT_DROPPED, "state"))  # #996
         if rendered.narrator_kinds_dropped:
             extra.append((NARRATOR_KIND_DROPPED, "narrator"))  # #1059
+        if rendered.foreign_beats_dropped:
+            extra.append((FOREIGN_BEAT_DROPPED, "render"))  # #1092
     if checked is not None:
         extra += checked.degradation
     for step, cause in extra:

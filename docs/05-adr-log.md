@@ -18,7 +18,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -28,35 +28,35 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
-| FR-REPAIR | §10 | 207, 210, 217 |
-| FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
-| FR-DIRECT | §12 | 220, 222 |
+| FR-REPAIR | §10 | 207, 210, 217, 223 |
+| FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
+| FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227 |
 | FR-API | §17 | 092, 138 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
-| FR-LITE | §18.4 | 085, 086, 087, 178 |
+| FR-LITE | §18.4 | 085, 086, 087, 178, 226 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
 | NFR-DETERM | §20 | 045, 080 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
-| NFR-REL | §20 | 045, 054, 127, 175 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
-| NFR-PORT | §20 | 150 |
+| NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
 
@@ -266,7 +266,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 198 | A composition polish that keeps the draft's words is an identity observation | Current | — |
 | 199 | The structured commit batches its epistemic writes | Current | — |
 | 200 | A certification covers the engine's model-call revision, and a certified model is certified at the presets' current fingerprints | Partly superseded | — |
-| 201 | Structured calls get token headroom, and calls to api.anthropic.com disable thinking | Current | — |
+| 201 | Structured calls get token headroom, and calls to api.anthropic.com disable thinking | Amended | 224 |
 | 202 | E-06's repeatability counts only on a host that honours temperature 0 | Current | — |
 | 203 | E-06 judges structure on the model's render, and a released fallback is reported apart | Current | — |
 | 204 | E-03's faithfulness counts only when its judge agrees with the labelled pairs, and entailment may have a judge of its own | Partly superseded | — |
@@ -275,7 +275,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 207 | A real-use fixes milestone follows performance tuning: real-use fixes are M12 and the audit M13 | Partly superseded | 210 |
 | 208 | An owner waiver lets one named version release without current certification records | Current | — |
 | 209 | E-03's judge is trusted only on at least 200 labelled pairs | Current | — |
-| 210 | The repair budget is per render, and a failed beat beside its speaker's real line is dropped | Amended | 216 |
+| 210 | The repair budget is per render, and a failed beat beside its speaker's real line is dropped | Partly superseded | 216, 223 |
 | 211 | A player's message writes memories without a response, and they follow the message, not its response | Current | — |
 | 212 | Slow strict grammars are warmed at start-up, in the background | Amended | 213 |
 | 213 | A strict schema over 16 union-typed parameters goes as parse-validate-retry | Current | — |
@@ -288,6 +288,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
+| 223 | In a turn with one character render, the follow-up shares the narrator's repair budget | Current | — |
+| 224 | A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request | Current | — |
+| 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
+| 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
+| 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
 
 ---
 
@@ -2263,6 +2268,7 @@ Tuning and its exit certification come after every milestone that may change a p
 
 ### ADR-201 — Structured calls get token headroom, and calls to api.anthropic.com disable thinking
 **Status:** Accepted.
+**Amended by:** ADR-224 — the `thinking` extra becomes the default (`reasoning: null`) of a per-model-row `reasoning` param that also maps openrouter.ai and api.deepseek.com; the 400 fallback covers whichever extra was sent.
 **Context:** #735. On `claude-haiku-5-5` a structured render's `max_tokens` (four times the Lite length mapping, #464) ran out before its JSON closed: the model spent most of the cap on reasoning it never shows (about 1.1 visible characters per output token by default, about 2.5 with thinking disabled, in the 2026-11-05 probe). The #818 baseline still had E-06 model errors on 13–22% of cases and `parse_error` on the same seven e12/e13 scenarios on every preset. The owner chose option (c), both remedies, on 2026-11-09, and decided at `/n8-plan M11` round two (2026-11-16) that both bump `MODEL_CALL_REVISION`.
 **Decision:** Applied by #735 (FR-RESP-3, FR-MODEL-7, NFR-QUAL-7).
 - `STRUCTURED_HEADROOM_TOKENS` (1,024) is added once to every structured call's `max_tokens`, on every attempt (retries, corrections, the fallback after a `response_format` 400), and clamped to `MAX_COMPLETION_TOKENS` (4,000). A call that sends no `max_tokens` still sends none. The caller's figure is still the length target: `max_chars` holds a render to its length as before (#464). Prose calls (Lite generation, the composition polish) get no headroom.
@@ -2429,10 +2435,10 @@ Tuning and its exit certification come after every milestone that may change a p
 
 ### ADR-210 — The repair budget is per render, and a failed beat beside its speaker's real line is dropped
 **Status:** Accepted. Amends ADR-010 (the safe fallback as the last rung) and ADR-207 (M12 carries no requirements).
-**Amended by:** ADR-216 — a beat that copies another speaker's line in a turn with several primaries is a violation of its own (`copied_line`): one regeneration, else it is dropped (`repair_dropped`, cause `copied_line`), and the drop rule's post-pass counts it neither way.
+**Amended by:** ADR-216 — a beat that copies another speaker's line in a turn with several primaries is a violation of its own (`copied_line`): one regeneration, else it is dropped (`repair_dropped`, cause `copied_line`), and the drop rule's post-pass counts it neither way; ADR-223 — in a turn with one character render the follow-up shares the narrator's attempts, not the character render's.
 **Context:** #1014, from real use (a consumer's simulated two-character conversation under Full, 2026-11-23). Three of six reply beats were *"Ethan Brooks changes the subject."*, one speaker had the line as both a `do` and a `say` next to a real `say`, and the consumer could not tell why any beat was flagged. #151's ladder counted `repair.max_attempts` per ladder, and a ladder spanned more than one render: the narrator's render shared the first primary's, and the last primary's shared the follow-up's. Full's `max_attempts: 1` then meant one regeneration for two renders, and every other flagged beat went to the fallback line, which FR-REPAIR-3 and the ladder released whatever else its speaker said.
 **Decision:** The owner's decisions at the triage of #1014 (2026-11-23), applied by #1014 (FR-REPAIR-5, new; FR-REPAIR-3 notes it).
-- **Budget per render.** `repair.max_attempts` counts each render's regenerations: the narrator's, each primary's (with the reactions it narrates), each escalated reactor's and, with several primaries, the follow-up's. A turn with one character render (`combined`) keeps one budget for the characters and the follow-up, and the narrator's is its own. A time-stop repair, an outcome-step repair and `regenerate` keep a ladder of their own, as before. The setting's range, default and preset values are unchanged; Full's 1 now means one per render. The turn's call budget (`try_optional`, or a due-event stop's reserved slot) and deadline still decide whether a regeneration starts.
+- **Budget per render.** `repair.max_attempts` counts each render's regenerations: the narrator's, each primary's (with the reactions it narrates), each escalated reactor's and, with several primaries, the follow-up's. A turn with one character render (`combined`) keeps one budget for the characters and the follow-up, and the narrator's is its own. *[superseded by ADR-223: the follow-up shares the narrator's attempts; the character render's are its own]* A time-stop repair, an outcome-step repair and `regenerate` keep a ladder of their own, as before. The setting's range, default and preset values are unchanged; Full's 1 now means one per render. The turn's call budget (`try_optional`, or a due-event stop's reserved slot) and deadline still decide whether a regeneration starts.
 - **The drop rule.** Once a render's beats have been through the ladder, and again over the whole turn before its commit, a `say`, `do` or narration beat that became the fallback line is dropped (`repair_dropped`, `speaker_has_line`) when its speaker (the narrator, for narration) has a committed `say`, `do` or narration beat that is not a fallback line or a State finding's deterministic outcome (#187). When every beat of the speaker failed, its first fallback line is kept and the others dropped (`duplicate_fallback`). An already staged beat leaves the turn stage too. A staged turn's outcome step counts the intent's beats. If a later step removes the beat that justified a drop, the speaker may end with no line: silence is preferred over a fallback line, and nothing re-runs.
 - **The cause per beat.** Each ladder entry in `degradation_details` (`repair_deterministic`, `repair_unextracted`, `safe_fallback`, `repair_dropped`) is per beat and carries `beat`, `character_id` (`null` for the narrator), `rung` (`narrowing`, `substitution`, `regeneration`, `safe_fallback`, `state_settled`, `dropped`) and `violations` (the flagged claims' codes: `contradicted`, `uncertain`, `unpermitted:<reason>`, the repair tags, `hidden_conflict`, `unchecked`). Codes and ids only. The flat `degradation` list stays once per step. The history read's turn summary carries the stored entries, filtered by the viewpoint as `state_effects` are: a beat the viewpoint cannot see has no entry, and a dropped beat's shows when the viewpoint sees a beat of the same speaker.
 - **Metrics.** `epistrel_repair_regenerations_total{outcome}` (`accepted`, `failed`, `skipped_max_attempts`, `skipped_budget`), `epistrel_repair_renders_total{regenerated}`, and `rung="dropped"` on `epistrel_repairs_total` for a dropped line (counted only there). `turn_report.repair` gives the turn's `renders`, `renders_regenerated`, `regenerations`, `fallbacks` and `dropped`.
@@ -2695,6 +2701,104 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A licensed claim's beat sends no `regeneration` call for it and no generic constraint, so `MODEL_CALL_REVISION` moves to 9 (like #978's pass at 6). The guarded snapshot is re-taken, and `docs/evals/INDEX.md` and `docs/openapi.json` (the setting and the settings description) are regenerated.
 - A consumer that wants the strict reading sets `directive_support: selfonly`. Neither value changes Lite or a story with verification off.
 - Tests: `tests/integration/test_m12_1060_licensed.py` covers, on the stub, a say and a do echo, each with the complement of the same beat after a different input; another character's echo; and the directive under both values, with the complements of no directive, a directive whose words do not bear on the claim, and a claim about something else under `selfonly`. It also checks the setting's default, its two values and a 422 for anything else. `tests/test_licensed.py` covers the text rules and their complements.
+
+### ADR-223 — In a turn with one character render, the follow-up shares the narrator's repair budget
+**Status:** Accepted. Amends FR-REPAIR-5(a) and ADR-210 (which render a single-primary turn's follow-up shares).
+**Context:** #1043, found while working #1039. ADR-210 and FR-REPAIR-5(a) say a turn with one character render keeps one `repair.max_attempts` budget for the character and the follow-up, with the narrator's its own; #1014's acceptance criteria said every render, the follow-up included, has its own; #1014's planner note said "two budgets: narrator; characters with the follow-up". The code does none of these for that shape: the follow-up render is the narrator's (its beats are narration), and the final `repair_turn` keys its beats as the narrator's unless the turn has several primaries (`follow_up_render`), so the narrator's render and the follow-up share one budget. `/n8-verify M12` round 6 reproduced it: one primary, the narrator's and the follow-up's beats both flagged under `max_attempts: 1` gives one regeneration, and the follow-up's beat is `repair_deterministic` (`max_attempts`), then dropped.
+**Decision:** The owner's decision on #1043 (2026-12-04): **shared, as the code does.** In a turn with one character render (one primary; `combined` renders always have one), the narrator's render and the follow-up render count against one `repair.max_attempts`, and the character's render (with the reactions it narrates) keeps its own. With several primaries nothing changes: the narrator's beats are repaired with the first primary's render, and the last primary's render and the follow-up each have their own (ADR-210, #1039). No code changes.
+**Alternatives considered:**
+- The follow-up as its own render in every turn (`follow_up_render=True` always), as #1014's acceptance criteria read: one more regeneration per turn at most, and the owner prefers the lower cap, which also suits the interactive-latency work (#1101).
+- The follow-up sharing the character render's budget, as ADR-210 and FR-REPAIR-5(a) read: the follow-up is a narrator render, and pairing it with the character would need a key of its own for one shape.
+**Consequences:**
+- docs/03 FR-REPAIR-5 gains an *[amended by ADR-223]* marker; ADR-210 gains an Amended-by line and a superseded marker on its single-render clause. `docs/OPERATIONS.md` and docs/04's I-12 M12 part say the same.
+- No prompt or call changes, so `MODEL_CALL_REVISION` stays where it is.
+- `follow_up_render=sequential` in `respond_turn`'s final `repair_turn` behaves as `False` would: with several primaries the narrator's own beats never reach that call (character renders cannot return narration), so the follow-up's beats are the only narrator-keyed ones in it. The flag keeps the follow-up's key distinct should that change. The `True` mutant is killed by the test below.
+- Tests: `tests/integration/test_i_12.py::test_i_12__m12_render_budget_follow_up_single_primary` (under `per_character` and `combined`): the narrator's and the follow-up's flagged beats give one regeneration and a dropped follow-up beat; complement, the character's and the follow-up's flagged beats regenerate one each. `::test_i_12__m12_render_budget_follow_up` keeps the several-primary split.
+
+### ADR-224 — A per-model `reasoning` param, mapped per endpoint, and a total deadline per model request
+**Status:** Accepted. Amends ADR-201 (which endpoints get a reasoning control, and what the 400 fallback covers).
+**Context:** #1120. ADR-201 turned hidden reasoning off for api.anthropic.com only, and `ModelParams` (`extra="forbid"`) had no field an operator could set, so a reasoning model served through OpenRouter or DeepSeek reasoned on every structured call. The owner's benchmark on Epistrel-shaped calls (real 0.4.4 schemas, n=12 per config) measured DeepSeek V4.1 Flash at p50 4.3 s and 1,912 reasoning tokens per call by default, and p50 1.1 s with no reasoning tokens with `reasoning: {"enabled": false}` on OpenRouter; Qwen3.5 models were 25–80 s by default and 1.7–3.9 s with reasoning off. A structured turn makes 15–17 calls in sequence, so the setting decides whether a cheaper model is usable. The same benchmark had one call hang for 36 minutes: OpenRouter's keep-alive padding kept a per-read socket timeout from firing. The owner moved the issue into M12 under the Interactive latency epic (#1101) on 2026-12-04.
+**Decision:** Applied by #1120 (FR-MODEL-1, FR-MODEL-12, NFR-PORT-1).
+- `ModelParams.reasoning` is `off`, `low`, `medium`, `high` or `null` (default). It is set on a model-config row through `PUT /admin/model-config/{purpose}` like the other params (any other value is a 422 at `body.params.reasoning`; the `embedding` port refuses it), inherits per key like them, and a call's own params win. Profile routes (`RouteParams`) do not carry it.
+- The adapter maps it per endpoint, by exact host (`openai_compatible.reasoning_extras`, `provider_schema.reasoning_endpoint`), into the body through the SDK's `extra_body`:
+
+  | Endpoint | `null` | `off` | `low` / `medium` / `high` |
+  |---|---|---|---|
+  | api.anthropic.com | `thinking: {"type": "disabled"}` (ADR-201) | the same | nothing (the model's own default) |
+  | openrouter.ai | nothing | `reasoning: {"enabled": false}` | `reasoning: {"effort": <level>}` |
+  | api.deepseek.com | nothing | `thinking: {"type": "disabled"}` | nothing (the model's own default) |
+  | any other | nothing | nothing | nothing |
+
+  `null` therefore sends every endpoint the exact body it got before the param existed. A level on api.anthropic.com or api.deepseek.com means "do not turn reasoning off": neither takes a depth over the OpenAI-compatible protocol that Epistrel has verified, so none is sent.
+- An endpoint with no mapping is sent nothing. The configuration logs `model_config_reasoning_unmapped purpose=<label> host=<host>` once for each chat purpose whose effective endpoint is unmapped while its effective `reasoning` is set: on the first read after start-up, and after each `PUT` or `DELETE` of a model-config row (`config.warn_unmapped_reasoning`). The line carries the purpose label and host only (invariant 3).
+- ADR-201's 400 fallback now covers whichever extra was sent: a 400 naming `thinking` or `reasoning` is retried once without it and remembered per endpoint and model until the `config_revision` moves. The log line is unchanged (`model_call_thinking_fallback`).
+- A reply's `usage.completion_tokens_details.reasoning_tokens` is kept as `ModelResult.reasoning_tokens` and recorded on the `model_call` span as `epistrel.reasoning_tokens` (an integer; absent when the provider sends none). It is not added to the turn response's `model_calls`, so the API contract is unchanged.
+- **The timeout is a total deadline.** The `openai` SDK's `timeout=` is httpx's per-phase timeout (connect, read, write, pool), so a server that sends a byte inside every read window never trips it; `tests/test_reasoning_param.py::test_the_sdks_own_timeout_is_per_read` shows such a call still running after five times its timeout. Every story call was already bounded in total by `ModelAccessLayer.send`'s `asyncio.timeout` (and probes and warm-up by theirs), but the adapter itself was not, which left `tools.model_probe` and any direct adapter caller exposed. The adapter now runs each HTTP request under `asyncio.timeout(timeout)` too, and its expiry raises the SDK's `APITimeoutError`, which the Model Access Layer maps to `ModelUnavailable(timeout)` as before.
+**Alternatives considered:**
+- A boolean `thinking_disabled`: it cannot ask OpenRouter for a depth, and the issue's benchmark shows the levels matter there.
+- Sending OpenRouter's unified `reasoning` object to every unknown endpoint: a strict server would answer it with a 400 on every call, and the fallback would add a round trip per model per revision. Sending nothing and warning is cheaper and visible.
+- `thinking: {"type": "enabled", "budget_tokens": N}` for a level on api.anthropic.com: current Claude models refuse `budget_tokens`, and a budget must stay below `max_tokens`, which the length-sized renders would break.
+- Reporting `reasoning_tokens` in `model_calls`: it widens the turn response for a diagnostic the span and the eval trace (`completion_tokens_details`, #737) already carry.
+**Consequences:**
+- An existing row is unchanged (`reasoning` absent is `null`). `MODEL_CALL_REVISION` is not bumped by this ADR: with `null` no request changes, and the param is deployment configuration. The guarded snapshot moves because the body builders' sources (`request_body`, `sdk_args`) changed, and `provider_schema` gained constants; the integrator re-takes it with the round's other changes.
+- `docs/openapi.json` gains `ModelParams.reasoning` and the `Reasoning` enum.
+- Tests: `tests/test_reasoning_param.py` (each endpoint × value; `null` builds today's exact body on every endpoint, with and without a schema, and the same bytes over HTTP; refused values; the call param over the row; the `reasoning` and DeepSeek `thinking` 400 fallbacks and their complements; `reasoning_tokens` on the result and the span, and its absence; the configuration warning and its complements; the per-read finding, the adapter's total deadline and the Model Access Layer's `timeout` against a server that trickles one byte every 50 ms), `tests/integration/test_model_config_api.py` (the admin API takes, lists, inherits and records `reasoning`, refuses unknown values and the `embedding` port, and warns at write time for an unmapped endpoint only).
+
+---
+
+### ADR-225 — A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage
+**Status:** Accepted. Amends FR-MODEL-15 (a passed `deadline_ms` was 503 `model_unavailable`).
+**Context:** #1104. Two SocialGambit turns on 2026-11-28 failed with 503 `model_unavailable` after about 30 s while every provider call in that window answered 200: the turns had run out of their turn deadline (NFR-PERF-6). The deadline was raised as `ModelUnavailable(purpose, "deadline")` and answered like a provider outage, so the consumer could not tell "too slow" from "the provider is down" and retried at once (21 respond calls in 28 s).
+**Decision:** The owner's decision (2026-12-04): the deadline gets its own status and code, **504 `turn_deadline_exceeded`**.
+- `TurnDeadlineExceeded` (`orchestrator/models/errors.py`) is a subclass of `ModelUnavailable` with `reason: deadline`, so every caller that already degrades on a deadline (the output gate's safe fallback with cause `deadline`, NFR-PERF-7; a rating suggestion's row error) still sees one. Only its code and status differ.
+- It is raised wherever a `TurnBudget`'s deadline passes: a call the budget refuses because the deadline has passed, a call the deadline cut short (its timeout clamped to the time left), the structured caller between attempts, and a consumer purpose call's own checks (FR-MODEL-15, FR-MODEL-16). So a turn, a purpose call, a directive or rewrite parse and a gated write all answer it. A call's own `params.timeout`, a connection error, a 5xx, a 429 and an auth failure stay 503 `model_unavailable` (NFR-REL-3).
+- Its `details` carry `purpose`, `reason`, `elapsed_ms`, `deadline_s`, `model_calls` (the operation's recorded calls, the cut one included, as a failed turn reports them since #69) and `stage`: the budget's stage when the deadline hit (`render`, `narrator`, `extraction`, `guardrail`, ...), or for a purpose call `input_gate`, `viewpoint` or `output_check` when the call's own check found the deadline passed. A queued turn's waiters get the same 504 (FR-CONC-5).
+**Alternatives considered:**
+- Keeping 503 with a distinct code: a consumer that retries on any 503 would still retry blindly.
+- A 200 with the safe fallback for every deadline: the safe fallback needs a checked draft to replace, and a turn with no draft has nothing it may release (NFR-PERF-7).
+- Moving the image prompt check's 30 s limit to 504 too: it is the check's own limit, not a turn's, and the image routes document it as 503 `model_unavailable`; it is unchanged.
+**Consequences:**
+- docs/03 FR-MODEL-15 and the I-29 test plan text gain *[amended by ADR-225]* markers. `api/openapi.py` maps the code to 504 and declares it on every route that lists the turn, gated-write, purpose-call, rewrite and directive errors; `docs/openapi.json` is regenerated, and `docs/OPERATIONS.md` explains what a 504 means for an operator.
+- Nothing a model call sends changes.
+- Consumers (Epistrel-Console, SocialGambit) should show the code apart from `model_unavailable` and not retry it at once.
+- Tests: `tests/integration/test_m12_1104_deadline.py` (a Lite and a structured turn past their deadline, a purpose call past `deadline_ms`, and the complements: a connection error and a 5xx stay 503, and a turn inside its deadline answers 200); `tests/test_structured_output.py` (the error's details, and a call's own timeout and a connection error stay 503); P-09 and I-29 updated to the 504.
+
+### ADR-226 — An ephemeral steer has a length limit, and steers that do not fit together are cut
+**Status:** Accepted.
+**Context:** #1122, reported by SocialGambit#442. A structured render's `resolution_steering` line holds at most 1,000 characters (`GenerationInputs`, `RESOLUTION_STEERING_MAX`). It joins the deferral bias or a directed regeneration's "Author decision", the knowledge steer, the author direction (every queued FR-DIRECT-2 steer after a fixed prefix, and for the narrator `NARRATOR_STEERING`) and, for the narrator after a `possibly_due` pause, the establish-time steer. `POST /stories/{id}/directives` queued a steer of any length up to the request cap, and the next turn failed with a 500 with no error envelope when the joined line passed 1,000.
+**Decision:** The owner's acceptance criteria (2026-12-04):
+- **A steer that can never fit is refused when it is queued.** The limit (`directives.steer_limit()`) is what the line leaves beside every fixed line it can carry at once, the narrator's: 1,000 less the deferral bias, the knowledge steer, the establish-time steer, the direction prefix, `NARRATOR_STEERING` and the spaces joining them, which is **1,288 characters** today. The line's cap rises from 1,000 to 2,000 characters (`RESOLUTION_STEERING_MAX`), because at 1,000 the limit was 288, below the 600 characters SocialGambit already sends (its #406 cap); refusing those at queue time would break steers that render today. On a structured story a longer ephemeral steer is 422 `steer_too_long` with `details.limit` and `details.length`; nothing is queued. A steer of exactly the limit is queued and reaches every render whole.
+- **Steers that fit one at a time but not together are cut, deterministically.** At the turn, `directives.fit_steers` keeps the oldest steers whole, cuts the first that does not fit at a word boundary (dropping it when no word fits), and drops the rest. The turn records the degradation step `steers_cut` (cause `steering`), and every queued steer is consumed as before. If the fixed lines alone pass the limit (a very long directed decision), the line is cut at a word boundary, so a render's inputs always validate.
+- **Lite is unchanged.** A Lite nudge goes into the prompt's author notes (FR-LITE-8), which have no such line, so a Lite story takes a steer up to the request cap and the queued-steer token budget (#696).
+**Alternatives considered:**
+- Keeping the line's 1,000-character cap (limit 288): it would refuse steers SocialGambit sends and renders today. The cap bounds a constraint block inside the render prompt, and 2,000 characters is still small beside the render's context; the limit follows from the cap, so a later change to the cap or the fixed lines moves the limit with it.
+- Refusing at queue time when the queued steers together would not fit: the fixed lines a turn carries are known only at the turn (whether an earlier turn left a thunk open, a flag, a pause), so a cut at the turn is still needed.
+- Keeping a dropped steer queued for the next turn: it would reach a turn it was not written for.
+**Consequences:**
+- `api/openapi.py` declares `steer_too_long` (422) on `apply_directive`, and the route's description names the limit; `docs/openapi.json` is regenerated.
+- A model call sends the same text as before whenever the steers fit. When they do not, the render gets the cut line where it used to fail. The guarded sources (`structured.pipeline._steering`, `directives.steering_line`) changed, so the model-call snapshot is re-taken.
+- Consumers: SocialGambit's 600-character cap (SocialGambit 7e58b1f) is below the 1,288-character limit, so every steer it sends today is still queued; it may raise or drop its cap. A longer steer on a structured story is now a 422 instead of a later 500.
+- Tests: `tests/integration/test_m12_1122_steer_length.py` (the 422 and, at exactly the limit, a 200 whose steer reaches the render whole; four steers that do not fit together give a 200 with `steers_cut`, the oldest whole and all consumed, and one steer alone takes no cut; a Lite story takes a longer steer) and `tests/test_steer_fit.py` (the limit's arithmetic, the cut rules and their complements, and a line that always validates).
+
+### ADR-227 — With several primaries, a render that never validates releases its safe fallback instead of failing the turn
+
+**Status:** Accepted.
+**Context:** #1092. A steered SocialGambit council opener (two primaries: the host and the character the steer asks to answer) failed the whole turn with 503 `model_unavailable` (`invalid_structure`) in about 2 of 4 live Haiku runs, which ended the consumer's season. The structural errors were not recorded anywhere readable after the fact. On a stub, a host render that writes the asked character's answer as a beat of its own with `actor_character_id` naming that character fails validation on every retry, because the steer keeps asking for the answer.
+**Decision:**
+- **A foreign beat gets one correction, then is dropped.** A character render's beat attributed to another character draws one dedicated correction (`FOREIGN_ACTOR_CORRECTION`, the #1059 pattern). If a later attempt still has it, that beat (with its reaction and illustrate hint) is dropped and the turn reports `foreign_beat_dropped`. A beat naming the renderer by name is resolved to the renderer's id.
+- **With two or more primaries, a primary whose render never validates releases its safe fallback line** (degradation `safe_fallback` with cause `invalid_structure`, plus `render_invalid_structure`). The other primaries' renders stand (FR-MULTI-11: one render's failure does not invalidate the others; FR-GUARD-6: bounded retry, then the safe fallback; FR-MODEL-6: never silent acceptance).
+- **A single-primary turn still fails with 503** `invalid_structure`, as #157's test and E-07's `no_silent_acceptance` metric define it. Changing that redefines an eval contract and is left to the owner.
+- **A render the call budget cannot afford is a budget failure, not a structural one.** When the budget refuses a render before its first attempt, no answer was judged: the render fails with `model_unavailable` reason `budget_exhausted` (still 503), never `invalid_structure`. With two or more primaries that primary releases its safe fallback with cause `call_budget`, and no `render_invalid_structure` or `structure_failures` entry is recorded; a single-primary turn fails with that reason. A budget cut after an answer failed validation stays `invalid_structure`.
+- **The structural errors are recorded content-free:** a JSON path plus a rule name, with any remedy naming the cast or quoting input cut off. A degraded turn records them in `turn_report.structure_failures`, a failed turn in its operation's `turn_report.failure`, and both write one content-free WARNING line (invariant 3). A `length` finish is recorded as `finish_reason: length`, no longer as `parse_error`.
+
+**Alternatives considered:**
+- Degrading every never-valid render, single-primary turns included: it would change E-07's contract without the owner.
+- Keeping the 503 for multi-primary turns and fixing only the foreign beat: a different structural failure in one primary would still end a consumer's season while the other primaries' renders were valid.
+
+**Consequences:**
+- A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
+- `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
+- Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
 
 ---
 

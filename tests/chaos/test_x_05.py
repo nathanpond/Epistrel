@@ -5,8 +5,8 @@ REST against the stub while every model call fails at random (``FAULT_RATE``) wi
 stub's fault kinds, and the harness holds a purpose now and then and releases it after a random
 delay, sometimes after the call's timeout. Every request must finish within the turn deadline
 plus ``SLACK_S``, and every operation must be all-or-nothing: committed with exactly its one
-event and a revision step, or failed with no event, no revision change, and a 503 that names
-the purpose.
+event and a revision step, or failed with no event, no revision change, and a 503 (or, for a
+passed deadline, a 504, #1104) that names the purpose.
 
 ``EPISTREL_CHAOS_ITERATIONS`` (default 50, the quick form PR CI runs) sets the number of
 requests and ``EPISTREL_CHAOS_SEED`` replays a run; the seed is printed.
@@ -110,9 +110,15 @@ async def test_x_05(pg_url: str, engine: AsyncEngine) -> None:
                 assert response.json()["timeline_revision"] == after.timeline_revision, context
             else:
                 outcomes["failed"] += 1
-                assert response.status_code == 503, context
+                # #1104 (ADR-225): a passed turn deadline is 504 turn_deadline_exceeded; any
+                # other model failure stays 503 model_unavailable.
                 error = response.json()["error"]
-                assert error["code"] == "model_unavailable", context
+                if response.status_code == 504:
+                    assert error["code"] == "turn_deadline_exceeded", context
+                    assert error["details"]["reason"] == "deadline", context
+                else:
+                    assert response.status_code == 503, context
+                    assert error["code"] == "model_unavailable", context
                 assert error["details"]["purpose"] in PURPOSES, context
                 reasons[error["details"]["reason"]] += 1
                 assert after.statuses[op] == "failed", context

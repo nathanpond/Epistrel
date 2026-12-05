@@ -23427,6 +23427,17 @@
             ],
             "title": "Max Tokens"
           },
+          "reasoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reasoning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's hidden reasoning (#1120): `off`, `low`, `medium` or `high`; `null` keeps the endpoint's default (api.anthropic.com: off). Sent to api.anthropic.com and api.deepseek.com (`off` only) and openrouter.ai (`off` and the levels); any other endpoint is sent nothing for it, and the configuration logs a warning."
+          },
           "seed": {
             "anyOf": [
               {
@@ -35092,7 +35103,7 @@
           },
           "deadline_ms": {
             "default": 60000,
-            "description": "The call's deadline, from its start, the input gate included (default 60 000, at most 300 000). Once it passes, the call is 503 `model_unavailable` with `details.reason: deadline`.",
+            "description": "The call's deadline, from its start, the input gate included (default 60 000, at most 300 000). Once it passes, the call is 504 `turn_deadline_exceeded` with `details.elapsed_ms`, `model_calls`, `deadline_s` and `stage`.",
             "maximum": 300000.0,
             "minimum": 1.0,
             "title": "Deadline Ms",
@@ -36641,6 +36652,17 @@
         ],
         "title": "ReadSetBody",
         "type": "object"
+      },
+      "Reasoning": {
+        "description": "A model's hidden-reasoning setting on a model-config row (#1120, ADR-224): `off` turns reasoning off where the endpoint supports it; `low`, `medium` and `high` ask for that effort where it does; unset keeps the endpoint's default behaviour.",
+        "enum": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "Reasoning",
+        "type": "string"
       },
       "RebuildQueuedResponse": {
         "description": "The ``rebuild_projections`` job a large story's rebuild was handed to (202), with the\nstory's revision when it was queued.",
@@ -55388,7 +55410,7 @@
         "properties": {
           "deadline_ms": {
             "default": 60000,
-            "description": "The call's deadline, from its start, the input gate and the viewpoint included (default 60 000, at most 300 000). Once it passes, the call is 503 `model_unavailable` with `details.reason: deadline`.",
+            "description": "The call's deadline, from its start, the input gate and the viewpoint included (default 60 000, at most 300 000). Once it passes, the call is 504 `turn_deadline_exceeded` with `details.elapsed_ms`, `model_calls`, `deadline_s` and `stage`.",
             "maximum": 300000.0,
             "minimum": 1.0,
             "title": "Deadline Ms",
@@ -86017,7 +86039,7 @@
     },
     "/purposes/{name}/calls": {
       "post": {
-        "description": "Render the purpose's templates with `inputs` and call its model (routed by the purpose's own model configuration, else `generation`'s), and answer the output, valid against the purpose's output schema (FR-MODEL-15). Every string in `inputs` passes the input gate under `content_rating` (default: the deployment's default rating) first: a violation is 422 `guardrail_violation` and the purpose's model is not called. `depicted` declares the people the call depicts with their true ages, so the minors policy applies when one is a minor. Every string of the output passes the output gate under the same rating: a violation is retried once, then refused with 422 `output_policy_violation`, with no part of the output. 404 for an unknown purpose or version (`version_not_found`), 410 `purpose_archived`, 422 `template_render_error` when the template does not render for `inputs`, 502 `model_output_invalid` when no answer matches the schema, 503 `model_unavailable` (`details.reason: deadline` once `deadline_ms` passes).",
+        "description": "Render the purpose's templates with `inputs` and call its model (routed by the purpose's own model configuration, else `generation`'s), and answer the output, valid against the purpose's output schema (FR-MODEL-15). Every string in `inputs` passes the input gate under `content_rating` (default: the deployment's default rating) first: a violation is 422 `guardrail_violation` and the purpose's model is not called. `depicted` declares the people the call depicts with their true ages, so the minors policy applies when one is a minor. Every string of the output passes the output gate under the same rating: a violation is retried once, then refused with 422 `output_policy_violation`, with no part of the output. 404 for an unknown purpose or version (`version_not_found`), 410 `purpose_archived`, 422 `template_render_error` when the template does not render for `inputs`, 502 `model_output_invalid` when no answer matches the schema, 503 `model_unavailable` when the model cannot be reached, and 504 `turn_deadline_exceeded` once `deadline_ms` passes (#1104).",
         "operationId": "call_purpose",
         "parameters": [
           {
@@ -86188,6 +86210,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -86508,6 +86540,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -88942,6 +88984,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -91569,6 +91621,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -91870,6 +91932,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -91885,7 +91957,7 @@
     },
     "/stories/{story_id}/directives": {
       "post": {
-        "description": "An author's direction (FR-DIRECT-1,2): **ephemeral** guidance for the next reply (\"make this scene tense\": `steer_queued`, carried by the next turn's renders and consumed by its commit; nothing else is written) or a **durable** change to the world (\"it starts raining\", \"the next morning, 08:00\", \"Bobby believes he graduated from Florida\"), applied at the next inter-turn slot with the author's authority: facts, State sets, a clock advance and beliefs (`applied`, its `position` `N⁺k`; the revision moves by one). A change to the past is routed into a rewrite session of kind `directive` under `resolution_mode` and `preview` (202, `routed_to_rewrite`). `kind` overrides the classification. Authority comes from this route, never from text claiming it (FR-DIRECT-6). On a Lite story (FR-LITE-8, #244) the same request is a **nudge** (an author note in the next Lite prompt only) or a **lasting author fact** (the author's text recorded at the next slot and in every later Lite prompt, following timeline membership: `applied.author_fact {id, position, text}`); one about the past opens a Lite rewrite session (#245, 202 `routed_to_rewrite`). 422 `guardrail_violation` (nothing written), `directive_unparseable`, `directive_no_changes`, `directive_split_required` (a clock, State or scheduled-event change to now mixed with a change to the past), `directive_ambiguous`, `state_constraint_violation`, `clock_backward`; 409 `story_paused`, `revision_conflict`, `steer_budget_exceeded` (the queued steers would pass 500 tokens); 423 `story_busy`. Scheduled events are created, rescheduled and cancelled with the author as owner; standing guidance answers `hints: [use_custom_instructions]`. An omniscient call: 403 `omniscient_required` for a character.",
+        "description": "An author's direction (FR-DIRECT-1,2): **ephemeral** guidance for the next reply (\"make this scene tense\": `steer_queued`, carried by the next turn's renders and consumed by its commit; nothing else is written) or a **durable** change to the world (\"it starts raining\", \"the next morning, 08:00\", \"Bobby believes he graduated from Florida\"), applied at the next inter-turn slot with the author's authority: facts, State sets, a clock advance and beliefs (`applied`, its `position` `N⁺k`; the revision moves by one). A change to the past is routed into a rewrite session of kind `directive` under `resolution_mode` and `preview` (202, `routed_to_rewrite`). `kind` overrides the classification. Authority comes from this route, never from text claiming it (FR-DIRECT-6). On a Lite story (FR-LITE-8, #244) the same request is a **nudge** (an author note in the next Lite prompt only) or a **lasting author fact** (the author's text recorded at the next slot and in every later Lite prompt, following timeline membership: `applied.author_fact {id, position, text}`); one about the past opens a Lite rewrite session (#245, 202 `routed_to_rewrite`). 422 `guardrail_violation` (nothing written), `directive_unparseable`, `directive_no_changes`, `directive_split_required` (a clock, State or scheduled-event change to now mixed with a change to the past), `directive_ambiguous`, `state_constraint_violation`, `clock_backward`, `steer_too_long` (#1122: on a structured story, an ephemeral steer longer than its renders' steering line can ever hold, 1288 characters; `details.limit` and `details.length`; several queued steers that fit one at a time but not together are cut at the next turn, oldest kept whole, and its `degradation` lists `steers_cut`); 409 `story_paused`, `revision_conflict`, `steer_budget_exceeded` (the queued steers would pass 500 tokens); 423 `story_busy`. Scheduled events are created, rescheduled and cancelled with the author as owner; standing guidance answers `hints: [use_custom_instructions]`. An omniscient call: 403 `omniscient_required` for a character.",
         "operationId": "apply_directive",
         "parameters": [
           {
@@ -92079,7 +92151,7 @@
                 }
               }
             },
-            "description": "Invalid request; nothing was written: `budget_below_safety_minimum`, `clock_backward`, `clock_external`, `clock_unanchored`, `directive_ambiguous`, `directive_no_changes`, `directive_split_required`, `directive_unparseable`, `external_value_not_overridable`, `guardrail_violation`, `rewrite_noop`, `rewrite_unparseable`, `state_constraint_violation`, `state_derived`, `state_unpermitted`, `validation_error`, `viewpoint_unresolved`."
+            "description": "Invalid request; nothing was written: `budget_below_safety_minimum`, `clock_backward`, `clock_external`, `clock_unanchored`, `directive_ambiguous`, `directive_no_changes`, `directive_split_required`, `directive_unparseable`, `external_value_not_overridable`, `guardrail_violation`, `rewrite_noop`, `rewrite_unparseable`, `state_constraint_violation`, `state_derived`, `state_unpermitted`, `steer_too_long`, `validation_error`, `viewpoint_unresolved`."
           },
           "423": {
             "content": {
@@ -92116,6 +92188,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -94784,6 +94866,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -97577,6 +97669,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -99295,6 +99397,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -100261,6 +100373,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -100811,7 +100933,7 @@
     },
     "/stories/{story_id}/respond": {
       "post": {
-        "description": "Play one turn of a story. The request names the acting character (any character of the story; who acts as whom is your decision), what they say and/or do (`player_input`, the turn's first beat and only ever the actor's own words), who answers (`render_character_ids`: default every other character, voiced in the order given and composed into one message), the output viewpoint (`character:<id>` or `omniscient`; default the actor, then the story's default; echoed as `output_viewpoint`, and `beats` are produced for it; where perception is on, both the message and `beats` hold only what that character perceived, unless `player_view` is `story`: FR-RESP-13), prompt parameters (`length`, `temperature`, `top_p`) and optional scene context.\n\nThe consumer does no retrieval or memory work: the prompt is assembled from the story's own records. Scene context is checked against the cast and then ignored: it is never stored and never placed in the model's context.\n\nThe response is the **finished** reply: under the `lite` profile it is generated in one model call (plus one `guardrail_check` per model-assisted output policy) and none of its claims is checked against the story's facts. Before it is released the reply is checked against the story's output policies: a reply that breaks one is generated again with the policy's message as a constraint, up to the story's polish budget (its configuration's `repair.polish.max_regenerations`; none with the polish pass off), and then the character's safe fallback line is returned instead (`guardrail.fallback_used`, `degradation: [\"safe_fallback\"]`). Rejected drafts are audit records only. Several characters are voiced in one generation, and their knowledge is kept apart only by instructions in that shared prompt.\n\nEvery turn runs under a model-call budget and a deadline from the story's effective configuration (`GET /stories/{id}/effective-config`): `budgets.model_calls` (`null`, Lite's: `9 + G`, where G is one call per model-assisted input policy plus one per model-assisted output policy) and `budgets.deadline_ms`, or a smaller `budget: {max_calls, deadline_s}` in the request (above the story's is 422). A budget below one generation plus G is refused with 422 `budget_below_safety_minimum` (`details.minimum_required`) before any model call. A structured turn whose request sends `budget.deadline_s` below the time its safety-minimum calls take at the deployment's `purpose_latency_estimates` (less the time already spent on the request) is refused with 422 `deadline_below_safety_minimum` (`details.estimated_minimum_s`, `deadline_s`, `spent_s`, `slots`) before any model call; a profile's own deadline is never refused. The response reports `model_calls` (every attempt, failed ones included), `call_counts` by purpose, `elapsed_ms`, `budget` `{max_calls, reserved, used}` and each `degradation` step with its cause; a 503 carries `model_calls` and `elapsed_ms` in `details`. `queued_ms` is how long the turn waited in the story's turn queue (null when it never queued) and `first_call_offset_ms` the delay from the turn reaching the front (a queued turn starting, else the request arriving) to its first model call; `elapsed_ms` starts at that same moment.\n\nThe turn captures the story's configuration when it starts and runs under it to the end: the deployment's profile defaults, then the story's engine profile at its latest version, then the story's overrides (FR-PROF-5,6). The generation settings come from it, then from the request's prompt parameters (FR-LITE-4). Every response states that configuration (FR-PROF-16): the engine `profile` (`{id, version}`) and the story's `config_revision` then, its `fingerprint` (`sha256:` over the profile version, each purpose's model and every quality-relevant setting, prompt templates included), the `capabilities` it enables, and its `quality_status` (`uncertified` until a certification matches the fingerprint, which no M3 configuration can have).\n\nOptional headers: `Idempotency-Key` (a retry returns the identical response) and `X-Epistrel-Expected-Revision` (a stale revision is refused with 409 and nothing written).\n\nWhile another turn of the story runs, a story with `turn_concurrency: reject` (the default) answers 423 `story_busy` with `Retry-After`, and one with `queue` queues the turn and plays the queued turns in order, each after the previous one finished. The request waits for its queued turn up to the story's turn deadline (`budgets.deadline_ms`), then answers 202 `{operation_id, position}` with `Location: /operations/{id}` while the turn stays queued; `Prefer: respond-async` answers 202 at once. A retry under the same `Idempotency-Key` waits for the same turn. A full queue (`turn_queue_max`) is 423.",
+        "description": "Play one turn of a story. The request names the acting character (any character of the story; who acts as whom is your decision), what they say and/or do (`player_input`, the turn's first beat and only ever the actor's own words), who answers (`render_character_ids`: default every other character, voiced in the order given and composed into one message), the output viewpoint (`character:<id>` or `omniscient`; default the actor, then the story's default; echoed as `output_viewpoint`, and `beats` are produced for it; where perception is on, both the message and `beats` hold only what that character perceived, unless `player_view` is `story`: FR-RESP-13), prompt parameters (`length`, `temperature`, `top_p`) and optional scene context.\n\nThe consumer does no retrieval or memory work: the prompt is assembled from the story's own records. Scene context is checked against the cast and then ignored: it is never stored and never placed in the model's context.\n\nThe response is the **finished** reply: under the `lite` profile it is generated in one model call (plus one `guardrail_check` per model-assisted output policy) and none of its claims is checked against the story's facts. Before it is released the reply is checked against the story's output policies: a reply that breaks one is generated again with the policy's message as a constraint, up to the story's polish budget (its configuration's `repair.polish.max_regenerations`; none with the polish pass off), and then the character's safe fallback line is returned instead (`guardrail.fallback_used`, `degradation: [\"safe_fallback\"]`). Rejected drafts are audit records only. Several characters are voiced in one generation, and their knowledge is kept apart only by instructions in that shared prompt.\n\nEvery turn runs under a model-call budget and a deadline from the story's effective configuration (`GET /stories/{id}/effective-config`): `budgets.model_calls` (`null`, Lite's: `9 + G`, where G is one call per model-assisted input policy plus one per model-assisted output policy) and `budgets.deadline_ms`, or a smaller `budget: {max_calls, deadline_s}` in the request (above the story's is 422). A budget below one generation plus G is refused with 422 `budget_below_safety_minimum` (`details.minimum_required`) before any model call. A structured turn whose request sends `budget.deadline_s` below the time its safety-minimum calls take at the deployment's `purpose_latency_estimates` (less the time already spent on the request) is refused with 422 `deadline_below_safety_minimum` (`details.estimated_minimum_s`, `deadline_s`, `spent_s`, `slots`) before any model call; a profile's own deadline is never refused. The response reports `model_calls` (every attempt, failed ones included), `call_counts` by purpose, `elapsed_ms`, `budget` `{max_calls, reserved, used}` and each `degradation` step with its cause. A failed turn carries `model_calls` and `elapsed_ms` in `details`: 503 `model_unavailable` when the provider failed, and 504 `turn_deadline_exceeded` (#1104) when the turn ran out of its deadline with nothing it may release, whose `details` also name `deadline_s` and the `stage` that was running. `queued_ms` is how long the turn waited in the story's turn queue (null when it never queued) and `first_call_offset_ms` the delay from the turn reaching the front (a queued turn starting, else the request arriving) to its first model call; `elapsed_ms` starts at that same moment.\n\nThe turn captures the story's configuration when it starts and runs under it to the end: the deployment's profile defaults, then the story's engine profile at its latest version, then the story's overrides (FR-PROF-5,6). The generation settings come from it, then from the request's prompt parameters (FR-LITE-4). Every response states that configuration (FR-PROF-16): the engine `profile` (`{id, version}`) and the story's `config_revision` then, its `fingerprint` (`sha256:` over the profile version, each purpose's model and every quality-relevant setting, prompt templates included), the `capabilities` it enables, and its `quality_status` (`uncertified` until a certification matches the fingerprint, which no M3 configuration can have).\n\nOptional headers: `Idempotency-Key` (a retry returns the identical response) and `X-Epistrel-Expected-Revision` (a stale revision is refused with 409 and nothing written).\n\nWhile another turn of the story runs, a story with `turn_concurrency: reject` (the default) answers 423 `story_busy` with `Retry-After`, and one with `queue` queues the turn and plays the queued turns in order, each after the previous one finished. The request waits for its queued turn up to the story's turn deadline (`budgets.deadline_ms`), then answers 202 `{operation_id, position}` with `Location: /operations/{id}` while the turn stays queued; `Prefer: respond-async` answers 202 at once. A retry under the same `Idempotency-Key` waits for the same turn. A full queue (`turn_queue_max`) is 423.",
         "operationId": "respond",
         "parameters": [
           {
@@ -101046,6 +101168,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -101635,6 +101767,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -102015,6 +102157,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -102247,6 +102399,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [

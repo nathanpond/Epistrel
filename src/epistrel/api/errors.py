@@ -1,7 +1,9 @@
 """The single mapping from errors to the REST envelope ``{"error": {code, message, details}}``.
 
 A model failure that escapes a turn arrives here as ``ModelUnavailable`` (503
-``model_unavailable``, ``details.purpose``/``reason``), after its operation was rolled back.
+``model_unavailable``, ``details.purpose``/``reason``; a passed deadline is its subclass
+``TurnDeadlineExceeded``, 504 ``turn_deadline_exceeded``, #1104), after its operation was rolled
+back.
 
 A lost database connection (SQLAlchemy's ``OperationalError`` or ``InterfaceError``: the server
 went away, restarted, or refused the connection) is 503 ``database_unavailable`` with

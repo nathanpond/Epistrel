@@ -29,7 +29,19 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   ``structured.pipeline._steering``) and the beat validator whose correction text a retry
   sends (``structured.render.RenderedBeats._structure``). #1082 added the repair ladder's
   constraint builder (``repair.ladder.RepairLadder._constraint``), whose f-strings are the
-  constraint lines a ``regeneration`` call sends.
+  constraint lines a ``regeneration`` call sends. #1064 (round 19) added the rest found by a
+  sweep for functions under ``epistrel.orchestrator`` that build prompt text from literals:
+  the steering line's fixed parts, the narrator's time steering among them
+  (``structured.pipeline._fixed_steering``; #1122 adds ``_fitted_steers``, the steers that
+  fit), the "Author decision" line (``commit.directed.decision``), working-memory lines
+  (``structured.prompt.working_line``), the length target (``structured.render.length_line``),
+  the render validators' corrections a retry sends (``structured.render.cast_remedy``,
+  ``_steps_structure`` and ``AgeMatch.correction``), the time-stop and due-event lines
+  (``structured.stopping.stop_line``, ``due_lines``) and the outcome step's constraints
+  (``structured.staged.lines``). Not covered: the "Author direction" steer f-string inline in
+  ``commit.directed.prepare`` (a database-reading coroutine whose hash would move on every
+  unrelated edit), beat text the engine writes rather than sends (``structured.staged``'s
+  ``deterministic_texts``, ``structured.simultaneous.attempt_text``), and error messages.
 
   Found by grepping ``def .*_params`` under ``src/epistrel``. Excluded, because they make no
   model call's params: ``models.config._params``, ``_image_params``, ``_wire_params`` and
@@ -130,6 +142,8 @@ SOURCES = (
     "epistrel.orchestrator.models.openai_compatible.provider_headers",
     "epistrel.orchestrator.models.openai_compatible.sends_thinking",
     "epistrel.orchestrator.models.openai_compatible.sdk_args",
+    "epistrel.orchestrator.models.openai_compatible.reasoning_extras",  # #1120
+    "epistrel.orchestrator.models.provider_schema.reasoning_endpoint",
     "epistrel.orchestrator.models.structured.with_headroom",
     "epistrel.orchestrator.compose.compose.polish_params",
     "epistrel.orchestrator.lite.prompt.model_params",
@@ -139,6 +153,17 @@ SOURCES = (
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
     "epistrel.orchestrator.repair.ladder.RepairLadder._constraint",
+    "epistrel.orchestrator.structured.pipeline._fixed_steering",
+    "epistrel.orchestrator.structured.pipeline._fitted_steers",
+    "epistrel.orchestrator.commit.directed.decision",
+    "epistrel.orchestrator.structured.prompt.working_line",
+    "epistrel.orchestrator.structured.render.length_line",
+    "epistrel.orchestrator.structured.render.cast_remedy",
+    "epistrel.orchestrator.structured.render._steps_structure",
+    "epistrel.orchestrator.structured.render.AgeMatch.correction",
+    "epistrel.orchestrator.structured.stopping.stop_line",
+    "epistrel.orchestrator.structured.stopping.due_lines",
+    "epistrel.orchestrator.structured.staged.lines",
 )
 
 

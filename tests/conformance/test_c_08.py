@@ -61,6 +61,8 @@ OVERRIDE_TIMEOUT_S = 120
 
 ENUM = re.compile(r"^[a-z_]+$")
 ULID = re.compile(ULID_PATTERN)
+QUALIFIED_ENUM = re.compile(r"^[a-z_]+:[a-z_]+$")
+"""#1103: a ``code`` label may qualify an enum with one enum (``unpermitted:locked_canon``)."""
 HTTP_STATUS = re.compile(r"^[1-5][0-9]{2}$")
 MODEL_NAME = re.compile(r"^[a-z0-9._-]{1,100}$")
 HEX_TRACE = re.compile(r"^[0-9a-f]{32}$")
@@ -219,8 +221,9 @@ def leaks(telemetry: Telemetry) -> list[str]:
 
 
 def label_problems(metrics: str) -> list[str]:
-    """Label values outside #44's grammar: an enum, a ULID, an HTTP status (``status``) or a
-    sanitised model name (``model``); histogram bucket bounds (``le``) are numbers."""
+    """Label values outside #44's grammar: an enum, a ULID, an HTTP status (``status``), a
+    sanitised model name (``model``) or a qualified enum (``code``, #1103: a violation code such
+    as ``unpermitted:locked_canon``); histogram bucket bounds (``le``) are numbers."""
     problems: list[str] = []
     for family in text_string_to_metric_families(metrics):
         for sample in family.samples:
@@ -230,6 +233,7 @@ def label_problems(metrics: str) -> list[str]:
                 ok = bool(ENUM.match(value) or ULID.match(value))
                 ok = ok or (label == "status" and bool(HTTP_STATUS.match(value)))
                 ok = ok or (label == "model" and bool(MODEL_NAME.match(value)))
+                ok = ok or (label == "code" and bool(QUALIFIED_ENUM.match(value)))
                 if not ok:
                     problems.append(f"{sample.name}{{{label}={value!r}}}")
     return problems
@@ -327,3 +331,15 @@ def test_metrics_labels(scanned: Telemetry) -> None:
 
     planted = 'epistrel_operations_total{kind="a quiet harbour",outcome="ok"} 1.0\n'
     assert label_problems(planted) == ["epistrel_operations_total{kind='a quiet harbour'}"]
+    # #1103: a qualified code passes only as ``code``, and never with prose after the colon.
+    qualified = (
+        'epistrel_repair_regenerations_total{code="unpermitted:locked_canon",outcome="failed"} '
+        "1.0\n"
+        'epistrel_repair_regenerations_total{code="unpermitted:a quiet harbour",outcome="failed"} '
+        "1.0\n"
+        'epistrel_operations_total{kind="unpermitted:locked_canon",outcome="ok"} 1.0\n'
+    )
+    assert label_problems(qualified) == [
+        "epistrel_repair_regenerations_total{code='unpermitted:a quiet harbour'}",
+        "epistrel_operations_total{kind='unpermitted:locked_canon'}",
+    ]

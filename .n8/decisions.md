@@ -16783,3 +16783,57 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** the four entries are marked reconciled for this repo's plans. Their Console items are not planned here; they belong in nathanpond/Epistrel-Console: the subject-image `prompt` field and `prompt_source` display (ADR-214), the `directive_support` story setting (ADR-222), and later the progressive-turn stream view (#1115).
   **Why:** the owner approved the change set as proposed (2026-11-29).
   **Issue:** #1101, #1115
+
+## /n8-exec M12 round 19 — 2026-12-04
+
+- **Decision:** M12's 24 open issues are executed in four rounds, each with its own milestone PR, as rounds 1–18 were: round 19 is the bugs, Phase 0 and #1120; round 20 is #943 plus Phases 1–3 with their paid evals; round 21 is Phase 4 (progressive turns); round 22 is Phase 5.
+  **Why:** a single branch would carry all 24 issues and a core architecture change through one CI gate. Merging each round keeps failures traceable to their stories, and later phases build on earlier ones (#1106 needs #1103's codes; #1117 needs #1116, #1112 and #1106).
+  **Issue:** #1101, #1015
+- **Decision:** a round's stories are built by subagents in isolated git worktrees, each on its own branch from main. I merge them into `milestone/m12-round19`, do the one `MODEL_CALL_REVISION` bump and snapshot/INDEX regeneration myself, then run the targeted set, with CI's sharded full suite as the gate.
+  **Why:** each worktree's tests start their own throwaway Postgres container, so concurrent runs don't share state. A serial local full run takes ~6 h (round 4's measure); `exec.full_suite: sequential` is honoured through CI's full suite on the merged branch.
+  **Issue:** round 19
+- **Decision:** #976 re-indexes incrementally, not in deferred maintenance work.
+  **Why:** a deferred re-index leaves a window where erasure misses the new subject's references (NFR-PRIV). Recorded on the issue.
+  **Issue:** #976
+- **Decision:** the owner's 2026-12-04 answers apply throughout:
+  - a $50 cap on paid evals
+  - one release at the end
+  - NFR-PERF-9 measured on Haiku 5.5
+  - 504 `turn_deadline_exceeded`
+  - a shared repair budget for #1043
+  - all of #1064 fixed
+  - #1091 and #1092 at sev:high
+  - #1120 under #1101
+  - all three #943 shapes
+
+  **Why:** the owner's answers before `/n8-exec M12`, recorded on each issue.
+  **Issue:** #1101, #1104, #1043, #1064, #1091, #1092, #1120, #943
+- **Decision:** the steering line's cap (`RESOLUTION_STEERING_MAX`) rises from 1,000 to 2,000 characters, so #1122's queue-time steer limit is 1,288 characters, not 288.
+  **Why:** at 288 the new 422 would refuse 289–600-character steers that SocialGambit sends and renders today (its #406 cap is 600). The cap bounds a constraint block inside the render prompt, and 2,000 characters is still small beside the render's context. Recorded in ADR-226. The route description now computes the limit rather than hard-coding it. (Rule 1: the story as built would have broken a working consumer path.)
+  **Issue:** #1122
+- **Decision:** round 19's ADRs are numbered by merge order:
+  - ADR-223: #1043's shared repair budget
+  - ADR-224: #1120's reasoning param and total deadline
+  - ADR-225: #1104's 504
+  - ADR-226: #1122's steer limit
+  - ADR-227: #1092's multi-primary safe fallback, written at integration
+  **Why:** three agents each wrote "the next free number" in parallel.
+  **Issue:** #1043, #1120, #1104, #1122, #1092
+- **Decision:** #1092 degrades only turns with two or more primaries. A single-primary turn whose render never validates still fails with 503 `invalid_structure`.
+  **Why:** #157's test and E-07's `no_silent_acceptance` metric define a never-valid render as failing the turn, and changing an eval contract is the owner's call. The council opener that ended SocialGambit's seasons had two primaries, and its likely root cause (the host writing the asked character's answer as that character's beat) is fixed by the foreign-beat correction.
+  **Issue:** #1092
+- **Decision:** `MODEL_CALL_REVISION` goes to 10 once, for the round. The revision guard's SOURCES swap `pipeline._with_time_steering` (added by #1064's sweep) for `_fixed_steering` and `_fitted_steers`, because #1122 folded the time steer into `_fixed_steering`.
+  **Why:** #1122 (steering cut), #1092 (correction sentence) and #1120 (new extras, inert for existing rows) change what calls can send. One bump per round keeps the fingerprint history readable.
+  **Issue:** #1122, #1092, #1120, #1064
+- **Decision:** #1091 leaves phantom entities that existing stories already hold ("the Flynn") in place, with no data migration.
+  **Why:** the fix stops new phantoms. Merging the old ones is an entity merge on real story data, outside the story's scope. SocialGambit seasons are short-lived, so new seasons start clean.
+  **Issue:** #1091
+- **Decision:** C-08's metric-label grammar (#44's rule, which guards invariant 3) admits one colon-qualified enum on the `code` label only, e.g. `unpermitted:locked_canon`. The alternative was rewriting #1103's label values to a colon-free form.
+  **Why:** the code label reuses the violation vocabulary that `degradation_details` and `turn_report.repairs[].codes` already use, so one PromQL query matches the report. A value of `[a-z_]+:[a-z_]+` is still a bounded enum with no room for prose. The test's complements: prose after the colon, and a qualified value on any other label, are still reported.
+  **Issue:** #1103
+- **Decision:** the round 19 live check (SocialGambit seed 101 on Haiku, $0.51) found two things:
+  - A render the turn's call budget could not afford was labelled `invalid_structure`. This is fixed inside #1092: it is reported as a budget exhaustion, and with several primaries it falls back with cause `call_budget`.
+  - A pre-existing Postgres deadlock between retrieval's memory touch and background memory writes, filed as #1124 (sev:high, M12, round 20).
+
+  **Why:** the mislabel sat in the code #1092 touches and plausibly caused its original 503s (Rule 1). The deadlock is outside every round 19 story.
+  **Issue:** #1092, #1124

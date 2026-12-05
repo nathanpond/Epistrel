@@ -8,7 +8,8 @@ detector, the candidates a turn's beats yield, the weight rules and the sparsity
 - candidates: an interaction between a modeled character and an unmodeled person models the
   person (a description is minted under its phrase, an existing person entity is adopted), the
   salience step's ``characters`` model what a beat names, appearance and non-persons never do,
-  and each entity is a candidate once;
+  and each entity is a candidate once; a word of a person's multi-word name is that person,
+  and a name word people share is neither of them nor anyone new (#1091);
 - the minor window (``max(1, w // 5)``), the minor score factor in the ranking, the minor hot
   budget, the default render character skipping minors, and ``holds_memory``.
 """
@@ -18,6 +19,12 @@ from __future__ import annotations
 from epistrel.core.epistemic import modeling
 from epistrel.core.epistemic.modeling import BeatView, EntityInfo
 from epistrel.core.memory.retirement import Budgets
+from epistrel.core.resolution.entities import (
+    EntityEntry,
+    EntityIndex,
+    ResolutionContext,
+    resolve_reference,
+)
 from epistrel.core.resolution.types import Mention, MentionKind, Reason, ReasonCode
 from epistrel.core.retrieval import rank
 from epistrel.core.turns import CastEntry, StoryCast
@@ -207,6 +214,88 @@ def test_salience_models_what_a_beat_names_and_nothing_else() -> None:
     assert [(c.trigger, c.name, c.beat) for c in found] == [
         ("salience", "the old man on the bench", 2)
     ]
+
+
+AVERY = "01JCHAR00000000000000AVERY"
+FLYNN = "01JCHAR00000000000000FLYNN"
+ALEX_K = "01JCHAR0000000000000ALEXK0"
+ALEX_R = "01JCHAR0000000000000ALEXR0"
+INN = "01JENTI00000000000000INN00"
+CAST = {
+    **ENTITIES,
+    AVERY: EntityInfo(AVERY, "person", "Avery Quill", AVERY, ("Avery Quill",)),
+    FLYNN: EntityInfo(FLYNN, "person", "Flynn Monroe", FLYNN),
+    ALEX_K: EntityInfo(ALEX_K, "person", "Alex Kim", ALEX_K),
+    ALEX_R: EntityInfo(ALEX_R, "person", "Alex Reyes", ALEX_R),
+    INN: EntityInfo(INN, "place", "Crossroads Inn"),
+}
+
+
+def test_a_name_word_is_the_one_person_it_names() -> None:
+    """#1091: "Avery" (of Avery Quill) is Avery, so neither salience nor a vocative models a
+    new "the Avery"; a possessive and a name ending a phrase count too."""
+    text = "Avery and Flynn, you are the reef tribe."
+    beats = [BeatView("say", 2, text, JENNI)]
+    assert modeling.candidates(beats, CAST, salient=["Avery", "Flynn", "Monroe"]) == []
+    assert modeling.candidates([BeatView("say", 2, "Sit down, Flynn.", JENNI)], CAST) == []
+    hits = modeling.interactions("say", "Thanks, Flynn.", actor=JENNI, entities=CAST)
+    assert [(h.object.entity_id, h.object.phrase) for h in hits] == [(FLYNN, "Flynn")]
+    hits = modeling.interactions("do", "Avery's sister waves to Flynn.", entities=CAST)
+    assert [(h.object.entity_id, h.object.phrase) for h in hits] == [(FLYNN, "Flynn")]
+    hits = modeling.interactions("narration", "Avery waves to Jenni.", entities=CAST)
+    assert [(h.subject and h.subject.entity_id, h.object.entity_id) for h in hits] == [
+        (AVERY, JENNI)
+    ]
+    # A word inside another word is no name ("Averyl"), and a place's name word is no person.
+    assert modeling.candidates(
+        [BeatView("say", 2, "Averyl waits at the Crossroads.", JENNI)],
+        CAST,
+        salient=["Averyl", "Crossroads"],
+    ) == [
+        modeling.Candidate(
+            "salience",
+            "salience",
+            2,
+            "Averyl waits at the Crossroads.",
+            "the Averyl",
+        ),
+        modeling.Candidate(
+            "salience",
+            "salience",
+            2,
+            "Averyl waits at the Crossroads.",
+            "the Crossroads",
+        ),
+    ]
+
+
+def test_a_shared_name_word_is_never_a_guess_nor_someone_new() -> None:
+    """#1091: "Alex" is both Alex Kim's and Alex Reyes's: modeling picks neither and models no
+    "the Alex" (the resolver's own answer for such a claim is ``ambiguous``)."""
+    text = "Alex, you are the reef tribe."
+    assert modeling.candidates([BeatView("say", 2, text, JENNI)], CAST, salient=["Alex"]) == []
+    (hit,) = modeling.interactions("say", text, actor=JENNI, entities=CAST)
+    assert (hit.object.entity_id, hit.object.shared_name) == (None, (ALEX_K, ALEX_R))
+    # A full name is still that one person.
+    hits = modeling.interactions("say", "Alex Reyes, sit.", actor=JENNI, entities=CAST)
+    assert [h.object.entity_id for h in hits] == [ALEX_R]
+    # The resolver's convention, which the claim normalization reads.
+    index = EntityIndex(
+        EntityEntry(i, "person", CAST[i].name, character_id=i) for i in (ALEX_K, ALEX_R, AVERY)
+    )
+    found = resolve_reference("Alex", "narrator", ResolutionContext(index))
+    assert found.entity_id is None
+    assert set(found.candidates) == {ALEX_K, ALEX_R}
+    assert found.reason is not None
+    assert found.reason.code is ReasonCode.AMBIGUOUS
+    assert resolve_reference("Avery", "narrator", ResolutionContext(index)).entity_id == AVERY
+
+
+def test_a_new_name_is_still_modeled() -> None:
+    """#1091's complement: a name no person's name holds ("Tom") is still a new person."""
+    text = "A fisherman named Tom mends his nets."
+    (found,) = modeling.candidates([BeatView("say", 2, text, JENNI)], CAST, salient=["Tom"])
+    assert (found.trigger, found.name, found.entity_id) == ("salience", "the Tom", None)
 
 
 def test_the_weight_rules() -> None:

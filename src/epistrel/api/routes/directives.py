@@ -15,7 +15,12 @@ from pydantic import Field
 from epistrel.api.deps import ContextDep, EngineDep, StoryId
 from epistrel.api.idempotency import answered
 from epistrel.api.responses import MutationResponse
-from epistrel.orchestrator.directives import DirectiveApplied, DirectiveRequest, DirectiveResult
+from epistrel.orchestrator.directives import (
+    DirectiveApplied,
+    DirectiveRequest,
+    DirectiveResult,
+    steer_limit,
+)
 from epistrel.orchestrator.rewrite.api import RewriteSession
 
 router = APIRouter(prefix="/stories", tags=["stories"])
@@ -76,7 +81,12 @@ class DirectiveBody(MutationResponse):
         "`guardrail_violation` (nothing written), `directive_unparseable`, "
         "`directive_no_changes`, `directive_split_required` (a clock, State or scheduled-event "
         "change to now mixed with a change to the past), `directive_ambiguous`, "
-        "`state_constraint_violation`, `clock_backward`; 409 `story_paused`, "
+        "`state_constraint_violation`, `clock_backward`, `steer_too_long` (#1122: on a "
+        "structured story, an ephemeral steer longer than its renders' steering line can ever "
+        f"hold, {steer_limit()} characters; `details.limit` and `details.length`; several "
+        "queued steers that "
+        "fit one at a time but not together are cut at the next turn, oldest kept whole, and "
+        "its `degradation` lists `steers_cut`); 409 `story_paused`, "
         "`revision_conflict`, `steer_budget_exceeded` (the queued steers would pass 500 tokens); "
         "423 `story_busy`. Scheduled events are created, rescheduled and cancelled with the "
         "author as owner; standing guidance answers `hints: [use_custom_instructions]`. An "

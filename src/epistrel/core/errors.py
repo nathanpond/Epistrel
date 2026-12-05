@@ -1703,6 +1703,15 @@ class SteerBudgetExceeded(EpistrelError):
     http_status = 409
 
 
+class SteerTooLong(EpistrelError):
+    """An ephemeral steer longer than a structured render's steering line can ever hold beside
+    its fixed lines (#1122): 422; nothing is written. ``details``: ``field``, ``length`` and
+    ``limit`` (characters)."""
+
+    code = "steer_too_long"
+    http_status = 422
+
+
 class AuthorFactLimit(EpistrelError):
     """A Lite story already holds ``lite_author_facts_max`` active lasting author facts (#699,
     FR-LITE-8): 409; nothing is written. ``details``: ``active`` and ``max``."""

@@ -78,6 +78,7 @@ from epistrel.orchestrator.structured import progressive
 from epistrel.testing import perf
 from tests import multi_support as ms
 from tests.auth_support import auth_settings
+from tests.live_support import live_target  # at import: the autouse fixture strips EPISTREL_*
 from tests.perf import stub_latency_support as sl
 from tests.perf.scale_support import (
     REFERENCE,
@@ -556,7 +557,6 @@ async def test_p_12__haiku(
     live_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
     """See the module docstring. Paid: run only by hand, under the owner's dollar cap."""
-    from tests.live_support import live_target
 
     target = live_target()
     turns = int(os.environ.get(SEASON_VAR, str(SEASON_TURNS)))

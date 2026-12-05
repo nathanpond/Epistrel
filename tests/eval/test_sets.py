@@ -30,6 +30,8 @@ SIZES = {
     "e03": 150,
     "e04": 200,
     "e05": 300,
+    # #1108: E-05 declared scores the render's declarations against E-05's own set (ADR-233).
+    "e05_declared": 300,
     "e06": 200,
     "e07": 200,
     "e10": 300,

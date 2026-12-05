@@ -49,7 +49,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -57,6 +57,7 @@ from epistrel.core.errors import InvalidRequest, StoryCharacterNotFound
 from epistrel.core.ids import ULID_PATTERN, new_ulid
 from epistrel.core.resolution.entities import EntitySpec, descriptors_of, words_of
 from epistrel.core.tables import characters, entities
+from epistrel.core.trimmed import trim_as_sent
 
 log = logging.getLogger(__name__)
 
@@ -68,10 +69,14 @@ GENESIS_PLACES_MAX = 200
 """At most this many places in one ``POST /stories``."""
 
 PlaceName = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PLACE_NAME_MAX)
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=PLACE_NAME_MAX),
+    BeforeValidator(trim_as_sent(PLACE_NAME_MAX)),
 ]
 Descriptor = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=DESCRIPTOR_MAX)
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=DESCRIPTOR_MAX),
+    BeforeValidator(trim_as_sent(DESCRIPTOR_MAX)),
 ]
 
 

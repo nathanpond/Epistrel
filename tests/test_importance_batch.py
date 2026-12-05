@@ -126,18 +126,18 @@ async def test_blank_texts__score_zero_and_are_not_sent() -> None:
     batch of only blank memories makes no call. Complement: the others are sent, by their
     own position's label."""
     mal = _models()
-    found = await importance.score(mal, [("  ", "episodic"), ("", "semantic")], budget=_budget())
+    found = await importance.score(mal, [("  ", "semantic"), ("", "semantic")], budget=_budget())
     assert found == importance.Scored((0.0, 0.0), called=False)
     assert mal.stub.calls == []
 
     mal.stub.script(PURPOSE, [_answer(("m2", 0.7))])
     found = await importance.score(
-        mal, [(" ", "episodic"), ("Ann left.", "episodic")], budget=_budget()
+        mal, [(" ", "semantic"), ("Ann left.", "semantic")], budget=_budget()
     )
     assert found.scores == (0.0, 0.7)
     (call,) = mal.stub.calls
     assert "[m1]" not in call.messages[-1].content
-    assert "[m2] episodic memory: Ann left." in call.messages[-1].content
+    assert "[m2] semantic memory: Ann left." in call.messages[-1].content
 
 
 async def test_more_than_a_batch__is_refused() -> None:

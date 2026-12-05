@@ -14,6 +14,7 @@ puts the owner's content where the read finds it, so the matrix can also expect 
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -390,6 +391,18 @@ async def _bound(client: httpx.AsyncClient, kind: Kind, entity: Entity) -> dict[
 
 async def _story_character(client: httpx.AsyncClient, kind: Kind, entity: Entity) -> dict[str, Any]:
     """The story's non-player character, Ada, for a promotion (#114)."""
+    return {"character_id": entity.ids["ada"]}
+
+
+async def _placed_at_a_place(
+    client: httpx.AsyncClient, kind: Kind, entity: Entity
+) -> dict[str, Any]:
+    """A new place in the story (#943), its id kept on the entity for the placement's body, and
+    the story's Ada to place there."""
+    created = await _post(
+        client, kind, entity, "/places", {"name": f"Camp {uuid.uuid4().hex[:8]}"}, 201
+    )
+    entity.ids["place"] = created["id"]
     return {"character_id": entity.ids["ada"]}
 
 
@@ -942,6 +955,11 @@ CALLS: dict[tuple[str, str], Call] = {
     # -- stories: a character benched and reactivated (#831)
     ("POST", f"{S}/characters/{{character_id}}/bench"): Call(200, {}, prepare=_story_character),
     ("POST", f"{S}/characters/{{character_id}}/reactivate"): Call(200, prepare=_benched_character),
+    # -- stories: a place created, and a character placed there, with no model call (#943)
+    ("POST", f"{S}/places"): Call(201, lambda e: {"name": f"Hut {uuid.uuid4().hex[:8]}"}),
+    ("PUT", f"{S}/characters/{{character_id}}/placement"): Call(
+        200, lambda e: {"place_id": e.ids["place"]}, prepare=_placed_at_a_place
+    ),
     # -- stories: a benched character's mode switched (#832)
     ("PATCH", f"{S}/characters/{{character_id}}/bench"): Call(
         200, {"mode": "present"}, prepare=_benched_character

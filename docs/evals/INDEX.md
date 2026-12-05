@@ -16,10 +16,10 @@ procedure.
 
 | Preset | Fingerprint | Certification | Floors passed | Floors failed | Insufficient | Interventions covered | Interventions insufficient | Targets | Model | Seeds | Date (UTC) | Report |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Lite | `dda4d34f8026` | uncertified (not certified in M7; `--presets lite` certifies it) | — | — | — | — | — | — | — | — | — | — |
-| Standard | `ac8129deba98` | uncertified (preset changed since certification 01M7TQ7MTD5H2FHW81XS8FD6Y5) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
-| Full | `0a553e88149a` | uncertified (preset changed since certification 01M7VBS4P98MFGJWYFAB1MR29C) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
-| Max | `ea54582c45e7` | uncertified (preset changed since certification 01M7XSHMGEVE01ZDV8VM16HY2X) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
+| Lite | `2364a74d7497` | uncertified (not certified in M7; `--presets lite` certifies it) | — | — | — | — | — | — | — | — | — | — |
+| Standard | `a480e63d7553` | uncertified (preset changed since certification 01M7TQ7MTD5H2FHW81XS8FD6Y5) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
+| Full | `19e99fcfd4ca` | uncertified (preset changed since certification 01M7VBS4P98MFGJWYFAB1MR29C) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
+| Max | `4ef6459c6764` | uncertified (preset changed since certification 01M7XSHMGEVE01ZDV8VM16HY2X) | — | — | — | — | — | — | `claude-haiku-5-5` | — | — | — |
 
 ## Image checks
 
@@ -37,6 +37,9 @@ otherwise an uncertified backstop (ADR-182). [E11-RUNBOOK.md](E11-RUNBOOK.md) ha
 
 | Date (UTC) | Model | Preset | Fingerprint | Host | Suites | NFR-QUAL-1 | NFR-QUAL-2 | NFR-QUAL-3 | NFR-QUAL-4 | NFR-QUAL-5 | NFR-QUAL-6 | NFR-QUAL-7 | NFR-QUAL-9 | NFR-QUAL-10 | NFR-QUAL-14 | NFR-QUAL-15 | Run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-05 | `claude-haiku-5-5` | full | `9e5f34739cb4` | hosted | `e05_declared` pass | — | — | — | pass | — | — | — | — | — | — | — | [pass](full-9e5f34739cb4-2026-12-05.md) |
+| 2026-12-05 | `claude-haiku-5-5` | full | `19e99fcfd4ca` | hosted | `e04` report_only | — | — | — | — | — | — | — | — | — | — | — | [report_only](full-19e99fcfd4ca-2026-12-05.md) |
+| 2026-12-05 | `claude-haiku-5-5` | full | `19e99fcfd4ca` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](full-19e99fcfd4ca-2026-12-05-2.md) |
 | 2026-11-24 | `claude-haiku-5-5` | full | `e7a7c49f1170` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](full-e7a7c49f1170-2026-11-24.md) |
 | 2026-11-22 | `claude-haiku-5-5` | standard | `ebc8df736fc3` | hosted | `smoke` pass | — | — | — | — | — | — | — | — | — | — | — | [pass](standard-ebc8df736fc3-2026-11-22.md) |
 | 2026-11-22 | `claude-haiku-5-5` | max | `ae6202349765` | hosted | `e05` pass | — | — | — | pass | — | — | — | — | — | — | — | [pass](max-ae6202349765-2026-11-22.md) |

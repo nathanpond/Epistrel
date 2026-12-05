@@ -108,6 +108,9 @@ Declare each factual claim as a proposition (subject, relation, object). Name ev
 {% if illustrate_instruction %}
 {{ illustrate_instruction }}
 {% endif %}
+{% if salience_instruction %}
+{{ salience_instruction }}
+{% endif %}
 {% for constraint in policy_constraints %}
 {{ constraint }}
 {% endfor %}

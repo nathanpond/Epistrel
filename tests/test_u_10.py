@@ -18,7 +18,9 @@ from epistrel.orchestrator.models.registry import (
     DELIVERED,
     IMPORTANCE_SCORING,
     RESERVED,
+    ImportanceMemory,
     ImportanceScore,
+    ImportanceScores,
 )
 from epistrel.orchestrator.models.stub import digest_score
 
@@ -33,19 +35,23 @@ def _cases() -> list[dict[str, object]]:
 @pytest.mark.part("M4", "FR-MEM-7")
 def test_u_10__importance() -> None:
     """Importance is assignable through the Model Access Layer and decays (FR-MEM-7): the
-    ``importance_scoring`` purpose is delivered (off the hot path, ``{text, kind}`` →
-    ``{importance: 0..1}``); ``decayed_importance`` halves a score every half-life of committed
-    turns (default 200), counts an unscored memory as 0.5, and does not decay a memory with no
-    age. On E-04's fixture, every pivotal memory outranks every trivial one after decay, the
-    pivotal ones being up to 180 turns older. Complement: without decay a trivial memory
-    scored above a pivotal one would win; decay alone never reorders two memories of one age."""
+    ``importance_scoring`` purpose is delivered (off the hot path, a batch of ``{id, text,
+    kind}`` → ``{scores: [{id, importance: 0..1}]}``, #1118); ``decayed_importance`` halves a
+    score every half-life of committed turns (default 200), counts an unscored memory as 0.5,
+    and does not decay a memory with no age. On E-04's fixture, every pivotal memory outranks
+    every trivial one after decay, the pivotal ones being up to 180 turns older. Complement:
+    without decay a trivial memory scored above a pivotal one would win; decay alone never
+    reorders two memories of one age."""
     assert "importance_scoring" in DELIVERED
     assert "importance_scoring" not in RESERVED
     assert IMPORTANCE_SCORING.hot_path is False
-    assert set(IMPORTANCE_SCORING.input_schema.model_fields) == {"text", "kind"}
-    assert IMPORTANCE_SCORING.response_schema is ImportanceScore
+    assert set(IMPORTANCE_SCORING.input_schema.model_fields) == {"memories"}
+    assert set(ImportanceMemory.model_fields) == {"id", "text", "kind"}
+    assert IMPORTANCE_SCORING.response_schema is ImportanceScores
     with pytest.raises(ValueError, match="less than or equal to 1"):
         ImportanceScore.model_validate({"importance": 1.5})
+    with pytest.raises(ValueError, match="less than or equal to 1"):
+        ImportanceScores.model_validate({"scores": [{"id": "m1", "importance": 1.5}]})
 
     half = DEFAULT_IMPORTANCE_HALF_LIFE_TURNS
     assert MemorySettings().memory_importance_half_life_turns == half == 200

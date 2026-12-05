@@ -380,9 +380,13 @@ class Commitment(ProfileModel):
     """Commitment (FR-COMMIT) and its salience detection."""
 
     enabled: Annotated[bool, DATA_PRODUCING, INTERPRETIVE, RELEVANT] = False
-    salience: Annotated[Literal["rules", "rules_and_model"], BEHAVIORAL, PROSPECTIVE, RELEVANT] = (
-        "rules"
-    )
+    salience: Annotated[
+        Literal["rules", "rules_and_model", "declared"], BEHAVIORAL, PROSPECTIVE, RELEVANT
+    ] = "rules"
+    """How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no
+    model call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or
+    ``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``
+    is a backstop called only for a beat with an open reference that declared nothing)."""
     salience_bias: Annotated[Literal["balanced", "recall"], BEHAVIORAL, INTERPRETIVE, RELEVANT] = (
         "balanced"
     )

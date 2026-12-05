@@ -304,6 +304,13 @@ class CreatedCharacterBody(CharacterRefBody):
     role_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
+class CreatedPlaceBody(BaseModel):
+    """A place a blank story was created with (#943): its entity id and name."""
+
+    id: str
+    name: str
+
+
 class StoryCreatedBody(MutationResponse):
     """The new story (201): its id, its cast's ids (request order for a blank story, the
     scenario's role order for one created from a scenario), its rating and its revision. A
@@ -322,6 +329,9 @@ class StoryCreatedBody(MutationResponse):
     engine_profile: ProfileVersionRef | None = None
     report: CreationReport | None = None
     impact: ImpactReport | None = None
+    places: list[CreatedPlaceBody] | None = Field(default=None, exclude_if=lambda v: v is None)
+    """#943: a blank story's places (``places`` in the request), request order; absent for a
+    story created from a scenario (its world's locations are entities already)."""
 
     @classmethod
     def of(cls, created: CreatedStory | CreationHeld) -> StoryCreatedBody:
@@ -350,6 +360,9 @@ class StoryCreatedBody(MutationResponse):
             engine_profile=created.engine_profile,
             report=created.report,
             impact=created.impact,
+            places=None
+            if created.places is None
+            else [CreatedPlaceBody(id=p.id, name=p.name) for p in created.places],
         )
 
 
@@ -775,9 +788,14 @@ SETTINGS_PATCH_DESCRIPTION = (
     "`request_order`; `state:<name>` names a number State of the story, else 422 "
     "`tie_break_state_invalid`), `reactive_interjections` "
     "(whether reactive narration may give a reactive character a brief interjection; default "
-    "`false`), `player_view` (`character` | `story`: whether a character viewpoint's output "
-    "holds only what that character perceived, the audience filter, or every beat; default "
-    "`character`; a no-op where perception is `none`) and `player_authority` (`own_character` | "
+    "`false`), `primary_selection` (`requested` | `addressed`: under per-character renders, "
+    "whether every requested character renders, the default, or only those the player's input "
+    "names or addresses, plus the turn actor, the first requested one when it addresses none; "
+    "the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn "
+    "renders, the rest reacting), `player_view` (`character` | `story`: whether a character "
+    "viewpoint's output holds only what that character perceived, the audience filter, or "
+    "every beat; default `character`; a no-op where perception is `none`) and "
+    "`player_authority` (`own_character` | "
     "`co_author`: whether player input describing another character is a request that "
     "character resolves or narration of its observable actions, checked against its viewpoint "
     "and never its thoughts; default `own_character`; a Lite story gets it as a prompt "
@@ -958,7 +976,10 @@ CREATE_DESCRIPTION = (
     "`definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) "
     "passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. "
     "A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) "
-    'is 422 `validation_error` with `{cap: "cast_max", limit, actual}`.'
+    'is 422 `validation_error` with `{cap: "cast_max", limit, actual}`. Optional `places` '
+    "(`[{name, descriptors?}]`, #943) become `place` entities at genesis with no model call, "
+    "answered in `places` (`[{id, name}]`, request order); a name repeated among them, or a "
+    "cast member's, is 422 `validation_error` (`reason: duplicate`)."
     "\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): "
     "the scenario (and a published version; default the latest), who fills each NPC role "
     "(`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and "

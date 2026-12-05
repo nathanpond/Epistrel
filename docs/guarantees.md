@@ -47,7 +47,7 @@ states its `quality_status`, and `docs/evals/INDEX.md` publishes each preset's r
 | deterministic claim detectors | `claim_detectors` | deterministic | — (tested, not measured) | `verification` at `declared` or above | — |
 | generation | `generation` | model-dependent | NFR-QUAL-7 | none (every profile) | `generation` |
 | model extraction of undeclared claims | `claim_extraction` | model-dependent | NFR-QUAL-10 | `verification` at `extraction` or above | `extraction_backstop` |
-| salience | `salience` | model-dependent | NFR-QUAL-4 | `commitment`; `commitment.salience = rules_and_model` | `salience_detection` |
+| salience | `salience` | model-dependent | NFR-QUAL-4 | `commitment`; `commitment.salience = rules_and_model` or `commitment.salience = declared` | `salience_detection` |
 | time estimation | `time_estimation` | model-dependent | NFR-QUAL-9 | `clock` at `on` | `time_estimation` |
 | Lite time estimation | `lite_time_estimation` | model-dependent | NFR-QUAL-9 | `pipeline` at `lite`; `clock` at `prompt_only` | `time_estimation` |
 | entailment fallback | `entailment_fallback` | model-dependent | NFR-QUAL-2 | `verification` at `entailment` | `entailment` |
@@ -84,7 +84,7 @@ states its `quality_status`, and `docs/evals/INDEX.md` publishes each preset's r
 - `claim_detectors`: Every detected claim is matched to a declared one or checked as a new claim: zero unchecked detected claims is a guarantee (FR-VERIFY-13). Complete detection is not: it is a measured rate (NFR-QUAL-10).
 - `generation`: Includes a regeneration after an output policy's violation (FR-GUARD).
 - `claim_extraction`: Complete detection is a measured rate, reported per layer and per `extraction_mode` (E-10). Under `gated`, the default, it runs only on the beats a detector flagged, and a shadow sample records what gating missed (FR-OBS-4).
-- `salience`: At `commitment.salience = rules`, salience is detected by rules only.
+- `salience`: At `commitment.salience = rules`, salience is detected by rules only. Under `declared` (ADR-233) the render declares its salient spans and `salience_detection` is a backstop for a beat with an open reference that declared nothing; NFR-QUAL-4 applies to it as measured by E-05's declared variant (`e05_declared`), and a shadow sample records what the declarations missed (`GET /admin/evals/salience-shadow`).
 - `time_estimation`: Under `lite`, see `lite_time_estimation`.
 - `lite_time_estimation`: With the prompt-only clock, a narrated skip with no stated amount is estimated by at most one call per turn (FR-LITE-7) and bounded by FR-CLOCK-8's rules; a refused or unestimated skip is not applied (Lite has no repair) and the clock moves by pacing only. Due events never stop a Lite skip (FR-CLOCK-9 is structured-only).
 - `belief_adjudication`: At `testimony = defaulted`, every acceptance follows the deterministic default of trust, priors and consistency, and no model is called.

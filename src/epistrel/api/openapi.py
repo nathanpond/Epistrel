@@ -659,6 +659,14 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         # an ingested outcome (#217): an effect the story does not know
         "effect_not_found",
     ),
+    # #943: a place added and a character placed (inter-turn slot operations, no model call).
+    "create_place": ("story_archived", "story_paused", "erased_subject_referenced"),
+    "set_placement": (
+        "story_archived",
+        "story_paused",
+        "module_off",
+        "erased_subject_referenced",
+    ),
     # The world clock (#193): a consumer's advance between turns, and its settings.
     "advance_clock": (
         "story_archived",

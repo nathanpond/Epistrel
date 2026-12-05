@@ -26,6 +26,8 @@ or, failing that, by one word of a person's multi-word name: "Avery" for Avery Q
 resolver's ``implicit_token`` rule) is that person, so a first name never models a new "the
 Avery". A name word two or more people share ("Alex" for Alex Kim and Alex Reyes) is none of
 them and is never modeled as someone new either (``Party.shared_name``): never a guess.
+``addressed`` (#1110) reads the player's input with the same resolution, its vocatives and its
+interaction verbs, for the characters the input addresses (``primary_selection = addressed``).
 
 ``maybe_model(entity, trigger)`` is the one gate: an ``appearance`` trigger, an entity already
 modeled (its ``entities.character_id`` is set), the player or a story that refuses new arrivals
@@ -103,6 +105,7 @@ from epistrel.core.resolution.types import Mention
 from epistrel.core.settings_schema import DEFAULT_MINOR_HOT_BUDGET_FRACTION
 from epistrel.core.tables import characters, entities, entity_aliases, events
 from epistrel.core.tables.characters import TRUE_AGE_MAX, TRUE_AGE_MIN
+from epistrel.core.verify.other_agent import sentences
 
 log = logging.getLogger(__name__)
 
@@ -588,6 +591,73 @@ def interactions(
     if kind == "narration":
         return _verb_interactions(text, mentions, known, lex, None)
     return []
+
+
+_SENTENCE_END = ".!?\n"
+
+
+def _sentence_initial(text: str, pos: int) -> bool:
+    """Whether ``pos`` opens a sentence (only spaces and opening quotes after the text's start
+    or a sentence end), where a capital letter says nothing about a name."""
+    i = pos - 1
+    while i >= 0 and (text[i] in " \t" or text[i] in _OPEN_QUOTES):
+        i -= 1
+    return i < 0 or text[i] in _SENTENCE_END
+
+
+def addressed(
+    say: str | None,
+    do: str | None,
+    entities: Mapping[str, EntityInfo],
+    *,
+    speaker: str | None = None,
+) -> list[str]:
+    """#1110 (ADR-232): the entities a player's input names or addresses, in first-mention
+    order, by this module's name resolution (#1091: a canonical name or alias, else one word of
+    a person's multi-word name; a word several names share is none of them). Deterministic, no
+    model call. Four forms:
+
+    - a vocative opening or closing one sentence of the ``say`` ("Maren, what do you think?");
+    - a party of an interaction verb in the ``do`` ("I turn to Maren");
+    - ``@name`` anywhere, in any case;
+    - the name in the text, not opening a sentence.
+
+    A vocative or a name in the text counts only written with its capital, and a capital opening
+    a sentence only as a vocative, so a name that is also an ordinary word ("Will you…", "I
+    hope…", "hope, maybe" of Will and Hope) is never taken for one; ``@name`` is explicit.
+
+    ``speaker`` (the player's character) is never among them."""
+    lex = lexicon()
+    hits: list[tuple[int, Party | None]] = []
+    offset = 0
+    for kind, text in (("say", say or ""), ("do", do or "")):
+        if kind == "say":
+            for start, end in sentences(text):
+                hits.extend(
+                    (offset + start + v.object.span[0], v.object)
+                    for v in _vocatives(text[start:end], (), entities, lex, speaker)
+                    if v.object.phrase[:1].isupper()
+                )
+        else:
+            for v in _verb_interactions(text, (), entities, lex, speaker):
+                hits.extend(
+                    (offset + p.span[0], p)
+                    for p in (v.object, v.subject)
+                    if p is not None and p.phrase[:1].isupper()
+                )
+        for word in _WORD.finditer(text):
+            pos = word.start()
+            tagged = pos > 0 and text[pos - 1] == "@"
+            if tagged or (text[pos].isupper() and not _sentence_initial(text, pos)):
+                hits.append((offset + pos, _name_at(text, pos, entities)))
+        offset += len(text) + 1
+    found: list[str] = []
+    for _, party in sorted(hits, key=lambda h: h[0]):
+        if party is None or party.entity_id is None or party.entity_id == speaker:
+            continue
+        if party.entity_id not in found:
+            found.append(party.entity_id)
+    return found
 
 
 def is_interaction(kind: str, text: str) -> bool:
@@ -1208,6 +1278,7 @@ __all__ = [
     "ModelingPlan",
     "Party",
     "Trigger",
+    "addressed",
     "candidates",
     "holds_memory",
     "interactions",

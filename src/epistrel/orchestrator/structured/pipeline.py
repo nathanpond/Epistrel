@@ -192,6 +192,7 @@ from epistrel.core.canon import facts as canon_facts
 from epistrel.core.canon.canonize import CanonRequest, canonize_all
 from epistrel.core.commit import boundary, hidden, lifecycle, matching
 from epistrel.core.commit import epistemic as knowledge_flags
+from epistrel.core.commit import salience_shadow as salience_samples
 from epistrel.core.commit.sketch import ThunkSketch, fills, open_sketch
 from epistrel.core.concurrency import check_expected_revision, run_with_revalidation
 from epistrel.core.config_changes import read_section
@@ -320,6 +321,7 @@ from epistrel.core.turns.beats import (
     LATENT_UNNORMALIZED,
     OBSERVABLE_KINDS,
     AssertedClaim,
+    DeclaredSalient,
     Introduction,
     TurnBeat,
     beat_event_ids,
@@ -379,8 +381,7 @@ from epistrel.orchestrator.budget import (
     TurnBudget,
     counted_embedder,
 )
-from epistrel.orchestrator.commit import resolution, salience
-from epistrel.orchestrator.commit.salience import SALIENCE_SKIPPED
+from epistrel.orchestrator.commit import resolution, salience, salience_shadow
 from epistrel.orchestrator.compose import compose as composing
 from epistrel.orchestrator.epistemic import adjudicate, speech
 from epistrel.orchestrator.images import auto as auto_images
@@ -466,11 +467,13 @@ from epistrel.orchestrator.structured.render import (
     NARRATOR_KIND_DROPPED,
     RENDER_INVALID_STRUCTURE,
     RENDER_UNAFFORDED,
+    SALIENCE_INSTRUCTION,
     STRUCTURED,
     BeatDecl,
     IntroductionDecl,
     PropositionSketch,
     RenderedBeats,
+    SalientBeatDecl,
     StepDecl,
     advances_of,
     declared_of,
@@ -544,7 +547,41 @@ def resolve_structured_cast(
     effective profile settings (``None``: one primary, as M4). #180: under ``player_authority =
     own_character`` a character the input asks something of renders (``player_authority``'s
     ``requested_renders``): after the named primaries under ``per_character`` renders, else as
-    the default render character."""
+    the default render character. #1110: under ``per_character`` renders the story's
+    ``primary_selection`` and ``max_primaries`` then choose which of those render
+    (``multi.select_primaries``; the rest react)."""
+    resolved, keep = _requested_cast(story, request, settings, story_id)
+    if settings is None or not multi.per_character(settings):
+        return resolved
+    chosen = multi.select_primaries(
+        resolved.render,
+        cast=story.cast,
+        say=request.player_input.say_text,
+        do=request.player_input.do_text,
+        actor_id=resolved.actor.id,
+        selection=multi.primary_selection_of(story.settings),
+        cap=multi.max_primaries_of(story.settings),
+        keep=keep,
+    )
+    if chosen is None:
+        return resolved
+    return replace(
+        resolved,
+        render=chosen.selected,
+        selected=tuple(c.id for c in chosen.selected),
+        demoted=chosen.demoted,
+    )
+
+
+def _requested_cast(
+    story: StoryCast,
+    request: RespondRequest,
+    settings: ProfileSettings | None,
+    story_id: str,
+) -> tuple[ResolvedCast, frozenset[str]]:
+    """``resolve_structured_cast``'s requested characters, and those #1110's selection never
+    demotes: a request's ``primary`` override (#176) and a character the input asks something
+    of (#180, whose render resolves the request)."""
     resolved = resolve_cast(story, request)
     if settings is None or not multi.per_character(settings):
         # #176: a stored role is inert here; a request's role override is refused.
@@ -560,7 +597,7 @@ def resolve_structured_cast(
         render = (*resolved.render, *extra) if request.render_character_ids else extra
         resolved = ResolvedCast(actor=resolved.actor, render=render)
         multi.check(settings or _COMBINED, story_id, story.settings, request, resolved.render)
-        return resolved
+        return resolved, frozenset(promoted)
     # #180 (FR-RESP-11): the characters an ``own_character`` input asks something of.
     asked = authority_rules.requested_renders(
         story.cast,
@@ -570,6 +607,7 @@ def resolve_structured_cast(
         actor_id=resolved.actor.id,
         rendering=[c.id for c in resolved.render] if request.render_character_ids else [],
     )
+    keep = frozenset(c.id for c in asked)
     per_character = settings is not None and multi.per_character(settings)
     if request.render_character_ids is not None:
         if settings is None:
@@ -579,21 +617,21 @@ def resolve_structured_cast(
         if asked and per_character and multi.mode_of(story.settings, request) == multi.SEQUENTIAL:
             # Appended after the named primaries, in mention order.
             resolved = ResolvedCast(actor=resolved.actor, render=(*resolved.render, *asked))
-        return resolved
+        return resolved, keep
     if not per_character:
         multi.refuse_override(story_id, request)
     if asked:
         # The requested characters render (one under ``combined``).
         return ResolvedCast(
             actor=resolved.actor, render=tuple(asked) if per_character else (asked[0],)
-        )
+        ), keep
     others = [c for c in story.cast if c.id != resolved.actor.id]
     # #163: a minor (lazily modeled) character is never the default render character.
     chosen = next(
         (c for c in others if not c.is_player and not c.minor),
         next((c for c in others if not c.is_player), others[0] if others else resolved.actor),
     )
-    return ResolvedCast(actor=resolved.actor, render=(chosen,))
+    return ResolvedCast(actor=resolved.actor, render=(chosen,)), keep
 
 
 def _skip_key(candidate: skipping.Candidate) -> tuple[Any, ...]:
@@ -608,7 +646,7 @@ def _planned_cast(cast_: ResolvedCast, plan: planner.TurnPlan) -> ResolvedCast:
     """The cast the plan renders (#174: the primaries the budget deferred left out)."""
     if len(cast_.render) <= plan.primaries:
         return cast_
-    return ResolvedCast(actor=cast_.actor, render=cast_.render[: plan.primaries])
+    return replace(cast_, render=cast_.render[: plan.primaries])
 
 
 # -- respond ------------------------------------------------------------------------------------
@@ -1385,6 +1423,7 @@ def _beats_of(
     beats: list[TurnBeat] = []
     sketches: dict[int, list[PropositionSketch]] = {}
     marked = auto_images.first_hints(render.hints())  # #265: the render's illustration points
+    characters = tuple(render.declared_characters())  # #1108
     for offset, decl in enumerate(render.beats):
         number = start + offset
         scope = decl.visibility.scope if decl.visibility is not None else "objective"
@@ -1415,6 +1454,8 @@ def _beats_of(
                 reschedules=reschedules_of(decl.effects),
                 flashback=decl.flashback,
                 illustrate=marked.get(offset),
+                declared_salient=_declared_salient(decl),
+                declared_characters=characters,
             )
         )
         sketches[number] = [*decl.propositions, *_reschedule_sketches(decl, narrator=narrator)]
@@ -1422,6 +1463,38 @@ def _beats_of(
     if unmapped:
         count_auto_points_dropped("unmapped", unmapped)
     return beats, sketches
+
+
+def _declared_report(checked: Checked) -> dict[str, Any]:
+    """#1108: ``turn_report.commit.salience``'s declared-salience part (counts and offsets only):
+    under ``declared``, the renders' declarations (``declared``); on a shadow sample, the spans
+    the turn's salience took (``spans``) and ``shadow: pending`` (``core.commit.salience_shadow``
+    writes the sample over it)."""
+    if not checked.salience_counts and not checked.salience_shadow:
+        return {}
+    found: dict[str, Any] = {"declared": dict(checked.salience_counts)}
+    if checked.salience_shadow:
+        found["spans"] = [
+            [beat.index, span[0], span[1]] for beat, _, span in checked.salient if span is not None
+        ]
+        found["shadow"] = salience_samples.PENDING
+    return found
+
+
+def _declared_salient(decl: BeatDecl) -> tuple[DeclaredSalient, ...]:
+    """#1108: the spans a beat declared salient (none unless its render was asked to)."""
+    if not isinstance(decl, SalientBeatDecl):
+        return ()
+    return tuple(
+        DeclaredSalient(
+            span=s.span,
+            subject=s.proposition_sketch.subject,
+            relation=s.proposition_sketch.relation,
+            object=s.proposition_sketch.object,
+            time=s.proposition_sketch.time,
+        )
+        for s in decl.salient
+    )
 
 
 def _reschedule_sketches(decl: BeatDecl, *, narrator: bool) -> list[PropositionSketch]:
@@ -1766,6 +1839,14 @@ class Checked:
     salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]]
     salient_characters: list[str] = field(default_factory=list)
     """The figures #146's salience step marked as characters to model (#163)."""
+    salience_counts: dict[str, int] = field(default_factory=dict)
+    """#1108: under ``commitment.salience = declared``, the renders' declared spans located
+    (``declared``) and dropped (``unlocated``), and the backstop's beats and calls
+    (``turn_report.commit.salience.declared``)."""
+    salience_shadow: bool = False
+    """#1108: the turn is a salience shadow sample (``salience_shadow_sample_rate``): after the
+    commit, the ``salience_shadow`` job runs the model salience and records what the
+    declarations missed."""
     degradation: list[tuple[str, str]] = field(default_factory=list)
     staged: list[Record] = field(default_factory=list)
     """The overlay's staged claims after this check (a follow-up's check starts from them)."""
@@ -2112,7 +2193,8 @@ async def _check_turn(
     turn = read.turn
     input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
     async with db.connect() as conn:
-        config = DetectionConfig.of(settings, await read_section(conn, VerifySettings))
+        verify_settings = await read_section(conn, VerifySettings)
+        config = DetectionConfig.of(settings, verify_settings)
         if not backstop:
             config = replace(config, level=DECLARED_LEVEL)
         # #176: a narrated reaction's reactor speaks in its own view.
@@ -2486,6 +2568,7 @@ async def _check_turn(
     # Salience (#146): every render's observable beats.
     salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]] = []
     salient_characters: list[str] = []
+    salience_counts: dict[str, int] = {}
     mode = salience.salience_mode(settings) if with_salience else None
     if mode is not None:
         for render_group in (narrator_beats, character_beats):
@@ -2496,37 +2579,42 @@ async def _check_turn(
                     b.text,
                     speaker_entity=b.character_id,
                     speaker_name=read.names.get(b.character_id or ""),
+                    declared=b.declared_salient,
                 )
                 for b in render_group
             ]
             if not sal_beats:
                 continue
-            verdict = await salience.detect_salience(
+            index = {b.index: b for b in sal_beats}
+            claims = [
+                (index[c.claim.beat], c.claim.sketch)
+                for c in checked
+                if c.claim.beat in index and c.claim.sketch is not None
+            ]
+            # #146 (#1108: under ``declared``, the render's declarations first and the model a
+            # gated backstop): the render's references, merged with ``rules_salient``.
+            rendered_salience = await salience.render_salience(
                 sal_beats,
+                claims,
                 scene_context,
                 mode=mode,
                 models=models,
                 budget=budget,
                 routes=routes,
                 bias=salience.salience_bias(settings),
+                characters=[c for b in render_group for c in b.declared_characters],
             )
-            degradation += [(d, "salience") for d in verdict.degradation]
-            if SALIENCE_SKIPPED in verdict.degradation:
-                # #156: salience is optional work; unfunded, every beat is texture.
-                continue
-            index = {b.index: b for b in sal_beats}
-            salient_characters.extend(verdict.characters)
-            for span in verdict.salient:
-                at = index.get(span.span.beat)
-                if at is not None:
-                    salient.append((at, span.proposition_sketch, (span.span.start, span.span.end)))
-            claims = [
-                (index[c.claim.beat], c.claim.sketch)
-                for c in checked
-                if c.claim.beat in index and c.claim.sketch is not None
-            ]
-            for at, claim_sketch in salience.rules_salient(claims):
-                salient.append((at, claim_sketch, None))
+            degradation += [(d, "salience") for d in rendered_salience.degradation]
+            salient_characters.extend(rendered_salience.characters)
+            salient.extend(rendered_salience.references)
+            if mode == "declared":
+                for key, n in (
+                    ("declared", rendered_salience.declared),
+                    ("unlocated", rendered_salience.unlocated),
+                    ("backstop_beats", rendered_salience.backstop_beats),
+                    ("backstop_calls", int(rendered_salience.called)),
+                ):
+                    salience_counts[key] = salience_counts.get(key, 0) + n
     if settle_salience:
         budget.settle_optional(SALIENCE)
     input_checked = [c for c in checked if c.claim.beat == 1]
@@ -2544,6 +2632,12 @@ async def _check_turn(
         verifier=verifier,
         salient=salient,
         salient_characters=list(dict.fromkeys(salient_characters)),
+        salience_counts=salience_counts,
+        # #1108: a share of ``declared`` turns is a shadow sample (drawn from the operation).
+        salience_shadow=mode == "declared"
+        and extraction.shadow_sampled(
+            operation_id, verify_settings.salience_shadow_sample_rate, salt="salience"
+        ),
         degradation=degradation,
         staged=list(staged.staged),
         rejected_bindings=rejected_bindings,
@@ -2742,6 +2836,7 @@ async def _follow_up(
                     clock_fixed=False if book is None else book.clock_fixed,
                     items=None if book is None else book.names_item,
                     illustrate=bool(sections.illustrate_instruction),
+                    declare_salience=bool(sections.salience_instruction),
                 ),
                 variant=NARRATOR_VARIANT,
                 params=params,
@@ -4691,6 +4786,9 @@ def _merge_checked(into: Checked, extra: Checked) -> Checked:
     into.degradation += [d for d in extra.degradation if d not in into.degradation]
     into.staged = extra.staged
     into.salient += extra.salient
+    for key, n in extra.salience_counts.items():
+        into.salience_counts[key] = into.salience_counts.get(key, 0) + n
+    into.salience_shadow = into.salience_shadow or extra.salience_shadow
     into.salient_characters = list(
         dict.fromkeys([*into.salient_characters, *extra.salient_characters])
     )
@@ -5677,6 +5775,10 @@ async def play(
             illustrate_instruction=auto_images.STRUCTURED_ILLUSTRATE_INSTRUCTION
             if illustration.instructs
             else "",
+            # #1108: under ``commitment.salience = declared`` the render declares its salience.
+            salience_instruction=SALIENCE_INSTRUCTION
+            if salience.salience_mode(settings) == "declared"
+            else "",
         )
         budget_tokens = settings.render.prompt_token_budget
         max_beats = settings.render.max_beats
@@ -5751,6 +5853,9 @@ async def play(
             order=[p.id for p in order],
             order_source=ordered.source,
             deferred=list(plan.deferred) if plan is not None else [],
+            # #1110: the story's primary selection, when it selects.
+            selected=None if cast_.selected is None else list(cast_.selected),
+            demoted=list(cast_.demoted),
         )
         multis[:] = [report_multi]
         if plan is not None and plan.reduced:
@@ -5866,6 +5971,7 @@ async def play(
                                 clock_fixed=book.clock_fixed,
                                 items=book.names_item,
                                 illustrate=bool(sections.illustrate_instruction),
+                                declare_salience=bool(sections.salience_instruction),
                             ),
                             variant=NARRATOR_VARIANT,
                             params=params,
@@ -5927,6 +6033,7 @@ async def play(
                         clock_fixed=book.clock_fixed,
                         items=book.names_item,
                         illustrate=bool(sections.illustrate_instruction),
+                        declare_salience=bool(sections.salience_instruction),
                     ),
                     variant=STRUCTURED,
                     params=params,
@@ -7319,6 +7426,7 @@ async def play(
                             for r in sal.recorded
                         ],
                         "degradation": list(sal.degradation),
+                        **_declared_report(checked),
                     },
                     "canonized": len(canonized),
                     "hidden_commits": [h.report() for h in hidden_commits],
@@ -7614,6 +7722,9 @@ async def play(
         )
         if extraction.shadow_owed(checked.outcomes):
             await extraction.enqueue_shadow(conn, story_id, op.operation_id)
+        if checked.salience_shadow and lifecycle.commitment_enabled(settings):
+            # #1108: a declared turn's salience shadow sample, after the commit.
+            await salience_shadow.enqueue_shadow(conn, story_id, op.operation_id)
 
     # -- #212: a staged turn's later stages -------------------------------------------------
 
@@ -7700,6 +7811,7 @@ async def play(
             constraints=staged_turns.lines(answers, recorded, dict(read_.names)),
             pending_outcomes=(),
             illustrate_instruction="",  # #265: the outcome step marks no illustration point
+            salience_instruction="",  # #1108: its schema asks for no declaration
         )
         inputs = prompts.narrator_inputs(
             sections, read_.actor, say=None, do=None, budget=ctx.budget_tokens

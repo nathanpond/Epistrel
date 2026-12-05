@@ -466,7 +466,8 @@ class AlreadyCorrected(EpistrelError):
 class DatabaseUnavailable(EpistrelError):
     """The database kept refusing a transaction that cannot be retried by the caller: a fork's
     snapshot copy hit a serialization failure on every attempt (#67; ``details``: ``attempts``),
-    or the connection to it was lost (#75; ``details``: ``reason`` ``connection``, REST only).
+    or the connection to it was lost (#75; ``details``: ``reason`` ``connection``, REST only),
+    or a deadlock or serialization failure rolled it back (#1124; ``reason`` ``conflict``).
     Nothing was written."""
 
     code = "database_unavailable"

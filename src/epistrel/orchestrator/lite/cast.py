@@ -37,6 +37,11 @@ class ResolvedCast:
 
     actor: CastEntry
     render: tuple[CastEntry, ...]
+    selected: tuple[str, ...] | None = None
+    """#1110: the primaries a structured turn's ``primary_selection``/``max_primaries`` chose
+    (``None``: no selection, every requested character renders)."""
+    demoted: tuple[str, ...] = ()
+    """#1110: the requested characters that selection left to react."""
 
     @property
     def render_ids(self) -> list[str]:

@@ -44,6 +44,7 @@ from epistrel.core import (
     offboarding,
     operation_view,
     ownership,
+    places,
     principals,
     projections,
     ratings,
@@ -77,6 +78,7 @@ from epistrel.core.catalog import search as catalog_search
 from epistrel.core.catalog import service as catalog_service
 from epistrel.core.catalog.report import ValidationResult
 from epistrel.core.commit import lifecycle as commitment
+from epistrel.core.commit import salience_shadow as salience_samples
 from epistrel.core.concurrency import check_expected_revision
 from epistrel.core.config_changes import read_section
 from epistrel.core.context import SYSTEM_PRINCIPAL, RequestContext, requesting_principal
@@ -382,6 +384,9 @@ CODECS: dict[str, ResultCodec[Any]] = {
     "reactivate_character": ResultCodec.of(stories.BenchChanged),
     # #832: a benched character's mode switched (an inter-turn slot operation).
     "set_bench_mode": ResultCodec.of(stories.BenchChanged),
+    # #943: a place added and a character placed (story-scoped inter-turn slot operations).
+    "create_place": ResultCodec.of(places.PlaceCreated, status=201),
+    "set_placement": ResultCodec.of(places.PlacementSet),
     # #193: the world clock moved forward between turns, and its settings changed.
     "advance_clock": ResultCodec.of(clock_service.ClockMoved),
     "update_clock": ResultCodec.of(clock_service.ClockSettingsWrite, revision_field=_CONFIG),
@@ -3795,6 +3800,68 @@ class Engine:
         settings. 404 for an unknown story."""
         return await clock_service.read_clock(self.db, story_id)
 
+    async def create_place(
+        self, ctx: RequestContext, story_id: str, request: places.PlaceSpec
+    ) -> places.PlaceCreated:
+        """Add a place entity to the story (#943), with no model call: an inter-turn slot
+        operation after the head turn that records ``place_defined`` and bumps the revision.
+        404 for an unknown story; 409 ``story_archived``, ``story_paused`` or
+        ``revision_conflict``; 422 ``validation_error`` (``reason: duplicate``) for a name a
+        place or a character of the story has. Answers the new place's id."""
+        principal = self.require_principal(ctx)
+
+        async def run(ctx: RequestContext) -> places.PlaceCreated:
+            await self.check_expected_revision(ctx, story_id)
+            return await places.create_place(
+                self.db,
+                story_id,
+                request,
+                principal=principal,
+                idempotency_key=ctx.idempotency_key,
+            )
+
+        return await self._keyed(
+            ctx,
+            "create_place",
+            run,
+            story_id=story_id,
+            material={"story_id": story_id, "body": _body(request)},
+        )
+
+    async def set_placement(
+        self,
+        ctx: RequestContext,
+        story_id: str,
+        character_id: str,
+        request: places.PlacementRequest,
+    ) -> places.PlacementSet:
+        """Place a story character at one of the story's places from the next turn on (#943),
+        with no model call: an author ``located_at`` fact written by an inter-turn slot
+        operation at the slot's position, so the previous placement is closed from there only.
+        404 for an unknown story or a character not in the cast; 422 ``validation_error``
+        (``unknown_place``, ``not_a_place``); 409 ``module_off`` for a Lite story,
+        ``story_archived``, ``story_paused`` or ``revision_conflict``."""
+        principal = self.require_principal(ctx)
+
+        async def run(ctx: RequestContext) -> places.PlacementSet:
+            await self.check_expected_revision(ctx, story_id)
+            return await places.set_placement(
+                self.db,
+                story_id,
+                character_id,
+                request,
+                principal=principal,
+                idempotency_key=ctx.idempotency_key,
+            )
+
+        return await self._keyed(
+            ctx,
+            "set_placement",
+            run,
+            story_id=story_id,
+            material={"story_id": story_id, "character_id": character_id, "body": _body(request)},
+        )
+
     async def advance_clock(
         self, ctx: RequestContext, story_id: str, request: clock_service.ClockAdvanceRequest
     ) -> clock_service.ClockMoved:
@@ -4803,6 +4870,26 @@ class Engine:
                 story_id=story_id,
                 limit=limit,
                 after=after,
+            )
+
+    # -- declared salience's shadow sample (#1108, ADR-233) ------------------------------------
+
+    @refuses_nul()
+    async def salience_shadow_report(
+        self,
+        ctx: RequestContext,
+        *,
+        window_from: datetime | None = None,
+        window_to: datetime | None = None,
+        story_id: str | None = None,
+    ) -> salience_samples.SalienceShadowReport:
+        """What ``commitment.salience = declared`` renders' declarations missed over a window
+        (30 days by default; one story or every one), with the declarations counted beside it
+        (``core.commit.salience_shadow``)."""
+        del ctx
+        async with self.db.connect() as conn:
+            return await salience_samples.report(
+                conn, window_from=window_from, window_to=window_to, story_id=story_id
             )
 
     # -- escalation yield and gate tightening (FR-OBS-2,4, NFR-PERF-5; #155) -------------------

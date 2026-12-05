@@ -259,6 +259,14 @@ bear on passes; ``selfonly``: only such a claim about the actor itself
 (``orchestrator.verify.licensed``)."""
 DEFAULT_DIRECTIVE_SUPPORT: DirectiveSupport = "support"
 DEFAULT_INTERACTION_MODE: InteractionMode = "sequential"
+PrimarySelection = Literal["requested", "addressed"]
+"""#1110 (FR-MULTI-6,9; ADR-232): which of a turn's requested characters render as primaries.
+``requested``: every one (the behaviour before #1110); ``addressed``: those the player's input
+names or addresses, plus the turn actor, the rest reacting through reactive narration."""
+DEFAULT_PRIMARY_SELECTION: PrimarySelection = "requested"
+MAX_PRIMARIES_LIMIT = 6
+"""The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
+the highest ``max_primaries``."""
 IllustrationMode = Literal["on_request", "auto"]
 """FR-IMG-6 (#265): whether a story's images are made only when the consumer asks
 (``on_request``) or also automatically at the points a render marks (``auto``)."""
@@ -455,6 +463,24 @@ class StorySettings(BaseModel):
     against the reactor's viewpoint like any ``say``. Off by default (the owner's decision): a
     reactive character's narrated speech escalates it to a primary render instead (FR-MULTI-10).
     A request overrides it. Prospective."""
+
+    primary_selection: Annotated[PrimarySelection, PROSPECTIVE] = DEFAULT_PRIMARY_SELECTION
+    """Which of a per-character turn's requested characters render as primaries (#1110,
+    ADR-232; FR-MULTI-9,10): ``requested`` (the default) renders every one; ``addressed``
+    renders those the player's input names or addresses (a vocative, ``@name``, or the name in
+    the text) plus the turn actor, in request order, and the first requested one when it
+    addresses nobody. The others react through attributed reactive narration and escalate as
+    any reactive character does. Deterministic: no model call. No effect under ``combined``
+    renders or Lite. Genesis keeps the scenario's value inactive until the story runs
+    per-character renders. Prospective."""
+
+    max_primaries: Annotated[StrictInt | None, PROSPECTIVE] = Field(
+        default=None, ge=1, le=MAX_PRIMARIES_LIMIT
+    )
+    """The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the
+    default): every selected one. Applied after ``primary_selection``, keeping the earliest in
+    request order; the rest react. A fixed ``primary`` or a request's ``primary`` role
+    override is never cut. No effect under ``combined`` renders or Lite. Prospective."""
 
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the
@@ -1493,6 +1519,7 @@ ENTAILMENT_MAX_RECORDS_LIMIT = 200
 
 
 DEFAULT_EXTRACTION_SHADOW_SAMPLE_RATE = 0.1
+DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE = 0.1
 DEFAULT_PROTECTED_INDEX_MAX = 5_000
 PROTECTED_INDEX_MAX_LIMIT = 100_000
 
@@ -1509,7 +1536,8 @@ class VerifySettings(BaseModel):
     ``deployment_state.settings``: the most rows one ``fact_neighborhood`` returns
     (``neighborhood_max_facts``) and the most holder records one entailment request carries
     (``entailment_max_records``), claim detection's shadow sample rate and protected-index
-    cap (#148), and the neighborhood size above which a repair is a ``cascade``
+    cap (#148), declared salience's shadow sample rate (#1108), and the neighborhood size
+    above which a repair is a ``cascade``
     (``cascade_threshold``, #151), and when a shadowed gate tightening may be promoted
     (``gate_promotion_min_cases`` escalations of the shape in its shadow window, of which a
     share of at least ``gate_promotion_min_agreement`` agreed with the model; #155). The gate,
@@ -1530,6 +1558,13 @@ class VerifySettings(BaseModel):
     )
     """The share of ``gated`` renders whose extraction still runs after the turn commits, to
     record what gating missed (FR-OBS-4; #148). Not quality-relevant: it changes no render."""
+    salience_shadow_sample_rate: Annotated[StrictFloat, PROSPECTIVE] = Field(
+        default=DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE, ge=0.0, le=1.0
+    )
+    """The share of ``commitment.salience = declared`` turns whose model salience still runs
+    after the turn commits, to record the salient spans the render's declarations missed
+    (#1108, ADR-233; ``GET /admin/evals/salience-shadow``). Not quality-relevant: it changes no
+    render."""
     protected_index_max: Annotated[StrictInt, PROSPECTIVE] = Field(
         default=DEFAULT_PROTECTED_INDEX_MAX, ge=1, le=PROTECTED_INDEX_MAX_LIMIT
     )

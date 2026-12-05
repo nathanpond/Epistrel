@@ -276,8 +276,9 @@ async def test_the_importance_job_scores_each_memory_once(
     engine: AsyncEngine, models: ModelAccessLayer
 ) -> None:
     """A turn's commit enqueues one coalesced scoring job; a run calls ``importance_scoring``
-    once per unscored memory with ``{text, kind}`` only, and the stub's score is derived from
-    the text. An author-set importance is never overwritten, and a second run calls nothing.
+    once for all its unscored memories (#1118) with ``{memories: [{id, text, kind}]}`` only,
+    and the stub's score is derived from each text. An author-set importance is never
+    overwritten (nor sent), and a second run calls nothing.
     Complement: a story whose module is off gets no call even when a job is queued."""
     w = await _structured_world(engine)
     story = w.story_id
@@ -297,8 +298,14 @@ async def test_the_importance_job_scores_each_memory_once(
     models.stub.calls.clear()
     assert await run_importance(engine, models, story) == [queue.CommitOutcome.COMMITTED]
     calls = [c for c in models.stub.calls if c.purpose == "importance_scoring"]
-    assert len(calls) == len(found) - 1
-    assert all(set(c.fields or ()) <= {"text", "kind"} for c in calls)
+    assert len(calls) == 1
+    assert set(calls[0].fields or ()) <= {
+        "memories",
+        "memories.id",
+        "memories.text",
+        "memories.kind",
+    }
+    assert calls[0].messages[-1].content.count("] episodic memory: ") == len(found) - 1
     scored = await memory_rows(engine, story)
     assert scored[pinned].importance == pytest.approx(0.99)
     for memory_id, row in scored.items():
@@ -337,8 +344,24 @@ async def test_the_e_04_fixture_ranks_pivotal_over_trivial_after_decay(
     story = w.story_id
     for case in cases:
         await turn(engine, story, say=None, reply=case["inputs"]["text"])
-        models.stub.when(case["inputs"]["text"], case["stub_answer"], purpose="importance_scoring")
-    await run_importance(engine, models, story)
+    # #1118: a run scores up to 20 memories, oldest first, in one call labeled m1...: one
+    # scripted answer per run, from each case's one-memory ``stub_answer``.
+    per_run = importance.MAX_PER_RUN
+    models.stub.script(
+        "importance_scoring",
+        [
+            json.dumps(
+                {
+                    "scores": [
+                        {"id": importance.label(i), **json.loads(c["stub_answer"])}
+                        for i, c in enumerate(cases[start : start + per_run])
+                    ]
+                }
+            )
+            for start in range(0, len(cases), per_run)
+        ],
+    )
+    await run_importance(engine, models, story, limit=len(cases))
     found = await memory_rows(engine, story)
     async with engine.connect() as conn:
         now = await records.committed_turns(conn, story)

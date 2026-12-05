@@ -17,18 +17,18 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | Area | Spec | ADRs |
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229 |
 | FR-BITEMP | §3 | 189 |
-| FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
+| FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
-| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211 |
-| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173 |
+| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228, 230 |
+| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233 |
 | FR-RET | §8 | 129, 167, 192, 193 |
-| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
+| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
-| FR-REPAIR | §10 | 207, 210, 217, 223 |
+| FR-REPAIR | §10 | 207, 210, 217, 223, 230 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
@@ -36,10 +36,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227 |
-| FR-API | §17 | 092, 138 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232 |
+| FR-API | §17 | 092, 138, 228 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
-| FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186 |
+| FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
@@ -50,12 +50,12 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
-| NFR-DETERM | §20 | 045, 080 |
+| NFR-DETERM | §20 | 045, 080, 232 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
-| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209 |
+| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225 |
 | NFR-SEC | §20 | 138, 149, 152 |
-| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205 |
+| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
 | NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
@@ -293,6 +293,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
+| 228 | Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position | Current | — |
+| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Current | — |
+| 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
+| 232 | Addressed primary selection and `max_primaries` | Current | — |
+| 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 
 ---
 
@@ -2799,6 +2804,114 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
 - `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
 - Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
+
+### ADR-228 — Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position
+
+**Status:** Accepted.
+**Context:** #943, found by SocialGambit#115. Perception routing (`co_location`, `full`; FR-TURN-9) reads canon `located_at` facts through the `placement` projection, which keeps a row only when the fact's object is one of the story's entities. A blank story (`POST /stories` with a cast and no scenario) has no place entity until a scenario's genesis or a durable directive makes one, and the directive is an LLM rewrite session (59 s on a local 24B model). `POST /admin/stories/{id}/facts` writes a **position-less** author fact, and a position-less closer closes the previous placement at every position, so a history read re-routed earlier beats against the new place. SocialGambit worked around both with places as benched, silent cast members and a clock advance, a `/supersede` and a new fact per move.
+**Decision:** The owner's decision of 2026-12-04, all three shapes, layered (FR-ADMIN-1, FR-STORE-31, FR-TURN-9, FR-PROP-6):
+- **At genesis:** `StorySpec.places: [{name, descriptors?}]` (at most 200). Each becomes a `place` entity in the genesis commit, recorded on `story_created` as `places [{id, name}]`, and `POST /stories` answers `places [{id, name}]` in request order (absent for a story created from a scenario). A name repeated among the places, or a cast member's, is 422 `validation_error` with `reason: duplicate`, ignoring case, and nothing is created.
+- **Later:** `POST /stories/{id}/places {name, descriptors?}` creates one place entity in an inter-turn slot operation (`N⁺k` after the head turn) under the story lock, with a `place_defined` event, and answers 201 with its id. The duplicate rule is the same, against the story's places and characters, checked again under the lock. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured (codec `create_place`).
+- **Moves:** `PUT /stories/{id}/characters/{cid}/placement {place_id}` writes an author `located_at` fact (`objective`, unbounded valid-time) from an inter-turn slot operation **at the slot's position** (`slot_k` on the fact), with a `character_placed` event. Canon's functional key supersedes the previous placement, and the projection closes its row at `N⁺k`: a read through turn N keeps the old place, and turn N+1 starts at the new one. 404 for a character not in the cast; 422 `validation_error` `unknown_place` or `not_a_place`; 409 `module_off` on a Lite story, which keeps no canon.
+- **Names:** a place's canonical name is a `canonical` alias, and its name's words and the request's descriptors are the entity's descriptors, so "Reef Camp", "the reef camp" and "the camp" resolve to it and a turn's minting (`core.verify.introduce`) is never asked for them.
+- **No model call** on any of the three paths. Place names do not pass the input gate, which may call a model; they are short labels a consumer supplies, like an entity name a scenario's world carries.
+
+**Alternatives considered:**
+- A `places` table, or a placement table beside the projection: refused. The entity store and canon already hold both; a new table would be a schema change for no new information (the brief's Rule 4).
+- A position-less control operation for `POST /places`: an entity has no timeline membership either way, but the AC asks for the next inter-turn slot, and a slot keeps the event ordered with the moves that use the place.
+- An author memory per move, as `POST /admin/stories/{id}/facts` writes: left out. Routing and the scene read the projection, and a memory per move adds an embedding job and retrieval noise to a consumer that moves people often. A move still retires the author memories of the placements it supersedes.
+- A no-op when the character is already at the place: not done; the PUT writes a new version all the same, which keeps the route's answer (`fact_id`) uniform.
+
+**Consequences:**
+- New routes `POST /stories/{id}/places` (`create_place`) and `PUT /stories/{id}/characters/{cid}/placement` (`set_placement`), authenticated like every route (invariant 4), with their error codes in `OPERATION_ERRORS`; `docs/openapi.json` is regenerated. New event types `place_defined` and `character_placed` (control); `story_created` gains an optional `places`. No migration.
+- No model call changed: nothing a model call sends is different.
+- Consumers: SocialGambit can drop its places-as-cast workaround (cast slots, one GET and two POSTs per move); the Console can surface the three shapes.
+- Tests: `tests/integration/test_m12_943_places.py` (genesis places and their 422s; the places route, its replay, conflict, duplicates, 404 and 401; placement facts at the slot, the closed row at `N⁺k`, and the 404/422/409 refusals writing no fact; a move between two stub turns whose history read of the earlier turn still routes against the old place, and the routed memories agreeing; zero model calls on the three paths; place names resolving to the place entity, with a missing place still minted); C-03 and C-15 drive both routes on the structured fork (parity and keyed replay), and the FR-API-6 route table lists them.
+
+### ADR-229 — A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict`
+
+**Status:** Accepted.
+**Context:** #1124. A live SocialGambit council turn (26 s, 15 paid calls) failed with 503 on Postgres `deadlock detected`. The killed statement was retrieval's touch, `UPDATE memories SET last_accessed_at … WHERE id IN (…)`, run by the turn's deferred touches (`flush_touches`, #618) in the turn's `finally`. It took its row locks in the plan's scan order while a background memory writer (an `importance_scoring` or `consolidation` commit) held one of the rows and then asked for another the touch held. The writers serialize with each other on the story row lock (FR-CONC-2); the touch takes no story lock, so it was the one statement that could form a cycle with them. A database error escaping the touch also replaced a turn that had already committed and answered. Such an error reached the consumer as 503 `database_unavailable` with `details.reason` `connection`, the same as a lost connection.
+**Decision:**
+- **The touch never waits on a row lock.** `_touch` locks the rows it can in id order and skips any row another transaction holds (`UPDATE … WHERE id IN (SELECT id … ORDER BY id FOR UPDATE SKIP LOCKED)`). A statement that never waits cannot be one side of a deadlock. A skipped row keeps its old `last_accessed_at`, which is a recency hint (FR-MEM-8's "oldest last access"), not truth.
+- **A touch never fails a turn.** The deferred touches run in their own short transaction per story after the turn's work. A database error there is logged (class name, SQLSTATE and story id, no content: invariant 3) and dropped. A touch outside a deferral scope runs under a savepoint in the caller's transaction, so a serialization failure under a snapshot rolls back only the touch.
+- **Memory writers lock in id order.** `records.lock_in_id_order` takes the locks of a multi-row `UPDATE … WHERE id IN (…)` in id order first; consolidation's coverage update uses it. `set_importance` and the vector writes already write one row at a time in id order.
+- **A deadlock (`40P01`) or serialization failure (`40001`) that reaches REST is 503 `database_unavailable` with `details.reason` `conflict`.** The pool is kept, and nothing was written. A retry under the same `Idempotency-Key` is expected to succeed. It was never `model_unavailable`: the code was already distinct, and only the reason was misleading.
+
+**Alternatives considered:**
+- Ordered locks that still wait (`ORDER BY id FOR UPDATE`, no `SKIP LOCKED`): consistent order prevents a cycle only if every writer of those rows locks in the same order through every statement it runs. The touch would still wait behind a long commit, so the turn's answer would wait too.
+- Swallowing errors without `SKIP LOCKED`: the turn survives, but Postgres still aborts one side of the deadlock, and that side may be the background job's commit. It also waits up to `deadlock_timeout` first.
+- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path.
+
+**Consequences:**
+- Nothing a model call sends changes. No schema change.
+- `DatabaseUnavailable`'s docstring, `api/errors.py`'s module docs and its handler name the new reason. The OpenAPI tables already list `database_unavailable` on every route, so `docs/openapi.json` is unchanged.
+- Tests: `tests/integration/test_touch_deadlock.py` (the control: opposite-order waiting locks deadlock on real Postgres; the touch under the same interleaving returns at once and the writer commits; the complement: free rows are touched and counted; a failed flush is logged content-free and never raised; an inline touch's serialization failure is dropped at its savepoint; `lock_in_id_order` holds the lower id while it waits on the higher) and `tests/test_db.py` (40P01/40001 are `reason: conflict` with the pool kept; a lost connection and a statement timeout stay `connection`).
+
+### ADR-230 — Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections
+
+**Status:** Accepted.
+**Context:** #1106, #1107 (the Interactive latency epic, #1101). In production almost every character line was rewritten once: 32 regenerations for about 60 renders, each costing about 3 s (the regeneration plus the re-check's extraction). A paid SocialGambit season on round 19's code put three violation codes on top (#1103's `code` label): `uncertain`, `unpermitted:other_character_secret` and `player_character`. The character render gave no standing epistemic guidance; `KNOWLEDGE_STEERING` appears only after a soft flag. The regeneration prompt (`regeneration.j2`) left out the render's `## What you believe`, `## Your sense of time`, `## Your private memories`, `## Just now` and the step contract, although docs/02 §5 gives a regeneration "the generation inputs for that character" and the ladder already passes them (`RegenerationInputs` is built from the render's `GenerationInputs`). With less context than the render it replaces, a rewrite failed its re-check more often.
+**Decision:**
+- **Every character render carries `## What you may state`** (`epistemic_steering.j2`, before `## Your part`): state as fact only your own thoughts, feelings and actions and what the prompt shows; other characters' thoughts, feelings, memories, plans and past are theirs to tell (say what you see, hear or were told); the same for the player's character; keep amounts, times, places and possessions as exact as the prompt has them; recall only what your memories hold. It mirrors the measured codes and the ladder's `_constraint` classes (`think_leak`, `confabulation`, `hidden_conflict`, `unpermitted`). It is five lines (about 90 words) because it is sent on every render. The narrator's render and Lite never carry it. It is steering, not a check: verification and the repair ladder are unchanged, so no guarantee moves (FR-TURN-8, FR-REPAIR-1).
+- **A regeneration renders the knowledge sections its render had, with the same text and from the same inputs** (no new reads). A character beat's regeneration renders through the same `viewpoint_self.j2` and `viewpoint_scene.j2` as the render, and carries the steer too. A narrator beat's uses the narrator's headings (`## What has happened`, not `## What you remember`) and gains `## Awaiting the game` and `## The time now`. The `user` message is the input as the render had it, with a character's perceived envelope lines (#572). A regeneration never shows a line its render did not (NFR-PRIV-4).
+- **The step contract becomes one fixed line in a regeneration.** `RegeneratedBeat` has no `steps`, `step` or `cites` (it forbids extra fields, and `regeneration` is a parse-validate-retry purpose), so the render's contract would ask for fields the rewrite cannot return and waste an attempt. Where the render had the contract (`belief_steps`), the regeneration says the declared steps stand, the beat keeps its place among them, it declares no `steps`, and it observes only what is really there.
+**Alternatives considered:**
+- A Python constant passed as a new input field: it would change the `generation` input schema for a fixed text the template can hold. Templates are already in the profile fingerprint.
+- The steer only after a flag, as `KNOWLEDGE_STEERING` is: it would not prevent the first violation, which is the one that costs the regeneration.
+- The step contract verbatim in the regeneration (as #1107's text asked): see above. Adding `steps` to `RegeneratedBeat` would mean re-verifying a rewrite's steps against the turn's others, which is a larger change than this story.
+**Consequences:**
+- What the `generation` (structured character variant) and `regeneration` calls send changes (templates `structured_generation.j2`, `regeneration.j2`, new `epistemic_steering.j2`). No Python-held constant or schema changed. `MODEL_CALL_REVISION` moves with the round's bump, and `docs/evals/INDEX.md` is regenerated with it.
+- A character render costs about 110 more input tokens. A regeneration costs its render's belief, time, private-memory and just-now lines plus the steer.
+- Measured on E-06 Full on Haiku, under the owner's cap: regenerations per render against the 2026-11-24 baseline (`RegeneratedBeat` 32 / `CharacterRender` 115), the regeneration acceptance share, the released-fallback rate and the leak rate. The numbers are posted on #1106 and #1107.
+- Tests: `tests/test_epistemic_steering.py` (the steer in a character render, before `## Your part`; absent from the narrator's and Lite's; at most 120 words) and `tests/test_regeneration_context.py` (through `RepairLadder._regenerate`: the render's sections with its text; another character's private memory and belief absent, and no regeneration line its render did not show; the step contract's fixed line and its complement; the narrator's sections; the perceived input).
+
+### ADR-232 — Addressed primary selection and `max_primaries`
+
+**Status:** Accepted.
+**Context:** #1110, part of the Interactive latency epic (#1101). Each primary is a full render (about 8 s today, about 2.5 s at the target). ADR-031 names reactive roles as "the main latency lever". Most chat input addresses one or two characters, but a consumer that names the whole scene in `render_character_ids` pays for every render. The director's ordering call (`director_order`, FR-MULTI-6) could choose who speaks, but it is a model call of its own (about 1.5 s).
+**Decision:**
+- **Two story settings** (FR-MULTI-6,9,10), flat like the other multi-character settings: `primary_selection` (`requested` | `addressed`, default `requested`) and `max_primaries` (1 to 6, default `null`, unbounded). Both are prospective, are wired through `StorySettingsDefaults` with capability `multi_character` (kept `inactive` at genesis until the story runs per-character renders, #181), and are validated: an unknown value or an out-of-range cap is 422. The issue named them `multi.primaries` and `multi.max_primaries`. The flat names follow `interaction_mode`, `sequence_order` and `reactive_interjections`, and no story setting is nested by module.
+- **Selection is deterministic and makes no model call** (`orchestrator.structured.multi.select_primaries`). It runs in `resolve_structured_cast`, before the planner, so a demoted character is never budgeted. Under `addressed`, the primaries are the requested characters the player's input names or addresses, plus the turn actor, in request order. When the input addresses none of them, the first requested character is the primary. `max_primaries` then keeps the earliest selected primaries, under either value.
+- **Name matching reuses the epistemic model's resolution** (`core.epistemic.modeling.addressed`, over #1091's `_name_at`, its vocatives and its interaction verbs). The forms are a vocative in any sentence of the `say`, an interaction verb's party in the `do`, `@name` in any case, and the name in the text. A word two characters' names share names neither (#1091), so the whole cast is the matching universe. A vocative or a plain name counts only when written with its capital, and a capital that opens a sentence counts only as a vocative, so a name that is also an ordinary word ("Will you…", "I hope…") is not taken for one. One documented limit follows: a name that opens a sentence without being a vocative ("Ethan nods.") is not counted.
+- **Some characters are never demoted or cut by the cap:** a character whose stored role is a fixed `primary` (a fixed role is a bound, ADR-126), a request's `primary` role override, and a character an `own_character` input asks something of (#180, whose render resolves the request).
+- **Demoted characters react.** They leave the rendering list and take their ordinary present role, so their reactions are narrated by a primary's render with attribution (FR-MULTI-9). Escalation is unchanged (FR-MULTI-10). No new role source is added, so the `roles` response schema is unchanged.
+- **`turn_report.multi` adds `selected` and `demoted`** (character ids) only when the story selects (`addressed`, or a cap set). Under the defaults the report and every stored row are as before.
+
+**Alternatives considered:**
+- Selecting through the director's ordering call: it costs a model call of about 1.5 s, which defeats the purpose.
+- A second matcher over the player's text: it would drift from the resolution #1091 fixed.
+- Counting any capitalised word as a name: a common-word name opening a sentence would be taken for an address.
+- A new role source `demoted`: it would change the `roles` response contract for no gain over `default`.
+
+**Consequences:**
+- Under `requested` with no cap, a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1). No prompt template, steering constant or schema changed. Under `addressed`, fewer character renders run, and the primaries that render list the demoted characters in `## Others present` as data.
+- `docs/openapi.json` is regenerated for the story settings and the PATCH description.
+- Tests: `tests/test_m12_1110_selection.py` (the issue's plan, the common-word names Will and Hope, the forms of address, #1091 first and shared names, the actor and the never-demoted characters, the `requested` complement, the settings and their inactive values) and `tests/integration/test_m12_1110_addressed.py` (one render with no director call, the demoted characters reactive with a narrated reaction, the cap, the 422s, and the determinism-comparator complement with `addressed` as its contrast).
+
+### ADR-233 — Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop
+
+**Status:** Accepted.
+**Context:** #1108, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29). Under `commitment.salience = rules_and_model` every render pays one `salience_detection` call (about 1.5 s) after it is written (FR-COMMIT-3). The render's structured output already declares its propositions, so it can declare what it makes salient in the same call.
+**Decision:** applied by #1108 (FR-COMMIT-3,7; NFR-QUAL-4; no new requirement).
+- **A third mode.** `commitment.salience` gains `declared`. `rules` and `rules_and_model` are unchanged: their render schema and prompt are byte for byte what they were, and the declarations are never asked for or read.
+- **The render's declaration.** Under `declared` only, the render schema (`render_schema(declare_salience=True)`) gives each observable beat (`say`, `do`, `narration`) an optional `salient: [{span, proposition_sketch}]` and the render an optional `characters`, mirroring `SalienceResult`; the prompt carries one fixed line (`render.SALIENCE_INSTRUCTION`) after the beat rules. A `think` or `latent` declaration is ignored. The render schema still has no strict wire form, so ADR-213's 16-union limit is not reached; both fields are optional.
+- **Located and merged as model spans are.** Each declared span is located in its beat by the #461 quote search; one not found is dropped and counted (`unlocated`), never guessed. The located spans merge with `rules_salient` exactly as model spans do (`salience.render_salience`) and feed the ledger, `owed_references` and the follow-up render, testimony salience and `plan_modeling` (FR-COMMIT-3,7 unchanged). The declared `characters` are the render's characters to model (#163).
+- **The gated backstop.** `salience_detection` is called only for the beats that have an open reference (`rules_salient`'s condition: an open-slot claim on a `do` or narration beat) and declared no located span, carrying only those beats. Otherwise no call is made. A backstop the budget cannot pay for is `salience_skipped`, and the declarations still stand (under `rules_and_model` an unfunded call still leaves every beat texture). The planner keeps reserving salience as optional work.
+- **The shadow sample.** A share of declared turns (`salience_shadow_sample_rate`, a deployment setting beside `extraction_shadow_sample_rate`, default 0.1, drawn from the operation id) records the spans the turn took (`turn_report.commit.salience.spans`, offsets only) and `shadow: pending`. After the commit the `salience_shadow` job runs `detect_salience` at `rules_and_model` over the turn's observable beats (the narrator's, then the characters', under its own budget of 2 calls) and writes into the sampled turn's report the model spans no taken span covers (E-05's hit rule). No new table: a sample lives and dies with its turn's report. `GET /admin/evals/salience-shadow` (authenticated, invariant 4) sums the active samples over a window, with the declarations, unlocated spans and backstop calls of every declared turn. Counts and offsets only (invariant 3).
+- **NFR-QUAL-4 applies to `declared`.** Its floors (recall ≥ 95 %, precision ≥ 70 %) are measured for the declaration by E-05's declared variant, `e05_declared`: each case's beats go to the render's model (the preset's `generation` route, else the run's model) through `salience_detection`'s eval-only `declared` template variant, whose contract line is `SALIENCE_INSTRUCTION` verbatim, and the answer is located exactly as a render's declaration is. Its rows are `nfr_qual_4.declared.recall` and `nfr_qual_4.declared.precision`, never pooled with `e05`'s. The suite is `standalone` (run only when named), since no preset runs `declared` yet. The guarantee table's `salience` row names both modes.
+- **Backfill.** An imported turn declared nothing, so under `declared` its reply is read by `salience_detection` as under `rules_and_model` (#228).
+
+**Alternatives considered:**
+- Always sending the `salient` field: it would change every `rules` and `rules_and_model` render's schema and prompt.
+- A backstop on every beat that declared nothing: it would call the model on most renders (most beats are texture) and give back most of the saving.
+- A new `salience_shadow` table like `extraction_shadow`: a schema change for a sum the turn report can carry, and the turn report already follows truncation, pruning, erasure and story deletion.
+- Scoring the declaration inside full rendered turns: E-05's gold set is fixed text, so the variant asks the render's model to declare a written passage under the same instruction. It measures the declaration skill, not a declaration made while writing.
+
+**Consequences:**
+- What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
+- No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
+- Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
 
 ---
 

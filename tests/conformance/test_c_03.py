@@ -137,6 +137,7 @@ from epistrel.api.routes.ownership import (
     StoryRelationBody,
 )
 from epistrel.api.routes.personas import PersonaBody, PersonaListBody
+from epistrel.api.routes.places import CharacterPlacementBody, PlaceCreatedBody
 from epistrel.api.routes.predicates import PredicateDecisionBody, PredicateListBody
 from epistrel.api.routes.purposes import PurposeCallBody, StoryPurposeCallBody
 from epistrel.api.routes.reconciliation import (
@@ -235,6 +236,7 @@ from epistrel.core.mutation import FactRequest, QuarantineRequest, SanitizeReque
 from epistrel.core.offboarding import OffboardingPlan, OffboardingRequest
 from epistrel.core.outbox import CompensateRequest, ResolveRequest
 from epistrel.core.ownership import OwnerTransferRequest, RelationRequest
+from epistrel.core.places import PlacementRequest, PlaceSpec
 from epistrel.core.policies.model import Scope
 from epistrel.core.profiles.certification import ImageCheckCertificationRequest, InvalidateRequest
 from epistrel.core.profiles.impact import ImpactPreviewRequest
@@ -1589,6 +1591,28 @@ def _steps() -> list[Step]:
             ),
             group=MUTATION_GROUP,
         ),
+        # #943: a place added to the structured fork, and Ada placed there (no model call).
+        Step(
+            "create_place",
+            lambda ids: Rest("POST", "/stories/{fork}/places", {"name": "Parity Square"}),
+            lambda e, ids: _place_created(
+                e.create_place(CTX, ids["fork"], PlaceSpec(name="Parity Square"))
+            ),
+            _keep("fork_place", "id"),
+        ),
+        Step(
+            "set_placement",
+            lambda ids: Rest(
+                "PUT",
+                "/stories/{fork}/characters/{fork_ada}/placement",
+                {"place_id": ids["fork_place"]},
+            ),
+            lambda e, ids: _placed(
+                e.set_placement(
+                    CTX, ids["fork"], ids["fork_ada"], PlacementRequest(place_id=ids["fork_place"])
+                )
+            ),
+        ),
         # An author belief (#160): the fork follows the seeded ``Structured`` profile's latest
         # version, which keeps partitions (#181), so both surfaces write it (201).
         Step(
@@ -2799,6 +2823,16 @@ def _steps() -> list[Step]:
                 params={"from": SHADOW_FROM.isoformat(), "to": SHADOW_TO.isoformat()},
             ),
             lambda e, ids: _extraction_shadow_report(e),
+        ),
+        # -- declared salience's shadow report (#1108): the same fixed window
+        Step(
+            "salience_shadow_report",
+            lambda ids: Rest(
+                "GET",
+                "/admin/evals/salience-shadow",
+                params={"from": SHADOW_FROM.isoformat(), "to": SHADOW_TO.isoformat()},
+            ),
+            lambda e, ids: _salience_shadow_report(e),
         ),
         # -- the re-embed run (#138): no model change yet, so nothing to report or retry
         Step(
@@ -4136,6 +4170,14 @@ async def _clock_settings(call: Awaitable[Any]) -> dict[str, Any]:
     return dump(ClockSettingsWriteBody.of(await call))
 
 
+async def _place_created(call: Awaitable[Any]) -> dict[str, Any]:
+    return dump(PlaceCreatedBody.of(await call))
+
+
+async def _placed(call: Awaitable[Any]) -> dict[str, Any]:
+    return dump(CharacterPlacementBody.of(await call))
+
+
 async def _clock_advanced(call: Awaitable[Any]) -> dict[str, Any]:
     return dump(ClockAdvancedBody.of(await call))
 
@@ -4277,6 +4319,13 @@ async def _extraction_shadow_report(engine: Engine) -> dict[str, Any]:
 
     found = await engine.extraction_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
     return dump(ExtractionShadowBody.of(found))
+
+
+async def _salience_shadow_report(engine: Engine) -> dict[str, Any]:
+    from epistrel.api.routes.admin.verify import SalienceShadowBody
+
+    found = await engine.salience_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
+    return dump(SalienceShadowBody.of(found))
 
 
 GATE_SHAPE = "eval|c03|test|affirmed"

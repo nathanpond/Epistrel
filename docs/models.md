@@ -78,6 +78,7 @@ Writes the reply of a Lite turn from the story's prompt sections; in a structure
 | `belief_steps` | `constraint` |
 | `clock_contract` | `constraint` |
 | `illustrate_instruction` | `constraint` |
+| `salience_instruction` | `constraint` |
 | `player_input.name` | `player_input` |
 | `player_input.say` | `player_input` |
 | `player_input.do` | `player_input` |
@@ -260,20 +261,21 @@ Pairwise prose comparisons and single-message scores for the eval harness (NFR-Q
 
 ### `importance_scoring`
 
-Scores one memory's importance, 0 (trivia) to 1 (pivotal) (FR-MEM-7).
+Scores a run's memories' importance in one call, 0 (trivia) to 1 (pivotal) (FR-MEM-7).
 
 - **Hot path:** no
 - **Default model:** the `default` row of `model_config`, unless the purpose has its own
 - **Template:** `importance_scoring.j2`
 - **Capability floor:** structured output: constrained `json_schema` decoding, or output reliable enough to parse, validate and retry; minimum context 8,192 tokens
-- **Returns:** `ImportanceScore` (`importance`), validated strictly; no free-text field
+- **Returns:** `ImportanceScores` (`scores`), validated strictly; its free text is author-facing
 
 **Receives**
 
 | Field | Content category |
 |---|---|
-| `text` | `memory_text` |
-| `kind` | `memory_text` |
+| `memories.id` | `memory_text` |
+| `memories.text` | `memory_text` |
+| `memories.kind` | `memory_text` |
 
 **Never receives:** `rating_guidance`, `custom_instructions`, `character_definition`, `pinned_memory`, `rolling_summary`, `recent_message`, `player_input`, `policy_text`, `subject_true_age`, `checked_text`, `catalog_text`, `rating_description`, `scenario_text`, `director_notes`, `eval_text`, `record_meta`, `scope_meta`, `claim_text`, `canon_record`, `render_text`, `scene`, `working_memory`, `retrieved_memories`, `canon_facts`, `constraint`, `verified_beat`, `belief_record`, `belief_state`, `utterance_text`, `author_instruction`, `tracked_values`, `external_data`, `image`, `subject_label`, `visual_descriptor`, `image_prompt`, `caption_alt_text`, `reference_image`, `consumer_input`
 
@@ -334,7 +336,7 @@ Tells content placed to be noticed from background texture in one render's beats
 
 - **Hot path:** yes
 - **Default model:** the `default` row of `model_config`, unless the purpose has its own
-- **Template:** `salience.j2`
+- **Template:** `salience.j2`; variants: declared `salience_declared.j2`
 - **Capability floor:** structured output: constrained `json_schema` decoding, or output reliable enough to parse, validate and retry; minimum context 8,192 tokens
 - **Returns:** `SalienceResult` (`salient`, `texture`, `characters`, `confidence`), validated strictly; its free text is author-facing
 
@@ -415,6 +417,7 @@ Rewrites one beat of a structured render that contradicted canon or asserted wha
 | `belief_steps` | `constraint` |
 | `clock_contract` | `constraint` |
 | `illustrate_instruction` | `constraint` |
+| `salience_instruction` | `constraint` |
 | `player_input.name` | `player_input` |
 | `player_input.say` | `player_input` |
 | `player_input.do` | `player_input` |

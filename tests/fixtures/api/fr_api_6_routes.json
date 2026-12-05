@@ -1497,6 +1497,16 @@
       "requirement": "FR-CLOCK-13"
     },
     {
+      "method": "POST",
+      "path": "/stories/{story_id}/places",
+      "requirement": "FR-ADMIN-1"
+    },
+    {
+      "method": "PUT",
+      "path": "/stories/{story_id}/characters/{character_id}/placement",
+      "requirement": "FR-ADMIN-1"
+    },
+    {
       "method": "PATCH",
       "path": "/stories/{story_id}/clock",
       "requirement": "FR-CLOCK-5"
@@ -1595,6 +1605,11 @@
       "method": "GET",
       "path": "/admin/evals/extraction-shadow",
       "requirement": "FR-OBS-4"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/evals/salience-shadow",
+      "requirement": "FR-COMMIT-3"
     },
     {
       "method": "GET",

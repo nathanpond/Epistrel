@@ -735,6 +735,11 @@ CLASSES: dict[str, tuple[FieldClass, Use | None]] = {
         FieldClass.configuration,
         Use.story_setting,
     ),
+    "story_settings_defaults.primary_selection": (  # #1110
+        FieldClass.configuration,
+        Use.story_setting,
+    ),
+    "story_settings_defaults.max_primaries": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.turn_concurrency": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.player_authority": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.co_author_knowledge": (FieldClass.configuration, Use.story_setting),

@@ -3,13 +3,23 @@
 
 Edit in place: the ``system`` block holds the generation inputs of the render the beat came
 from (the rating guidance always first, FR-RATE-4; the custom instructions; a scenario story's
-scenario text; the rendering character's definition, or for a narrator beat the director's
-notes; the pinned memories; the scene, the working memory, the retrieved context and the
-canon it may know, and ``## Tracked values``, #187), then ``## Repair``: the beat as it was rendered, the canon facts it
-contradicted, the facts that hang on them (their neighborhood) and one line per constraint the
-rewrite must keep. The ``user`` block is the player input. The rewritten beat comes back as the
-call's ``response_schema`` (one beat of the same kind: its text and the propositions it
-declares). -#}
+scenario text), then the knowledge sections that render had, from the same inputs and in the
+same text (#1107, ADR-230; no new reads, so a regeneration never sees what its render could
+not, NFR-PRIV-4). A character beat's: its definition, deflection style and own age, ``## What
+you believe``, ``## Your sense of time`` and ``## Your private memories`` (``viewpoint_self.j2``),
+the pinned memories and rolling summary when the render had them, then ``## Scene``, ``## What
+you remember``, ``## Just now``, ``## Retrieved`` and ``## Canon`` (``viewpoint_scene.j2``). A
+narrator beat's: the director's notes, the pinned memories, the scene, ``## What has
+happened``, the retrieved context and the canon, ``## Awaiting the game`` and ``## The time
+now``. Both then get ``## Tracked values`` (#187) and the external data; a character beat also
+gets ``## What you may state`` (#1106, ``epistemic_steering.j2``). Then ``## Repair``: the beat
+as it was rendered, the canon facts it contradicted, the facts that hang on them (their
+neighborhood) and one line per constraint the rewrite must keep. Where the render carried the
+step contract (``belief_steps``), the regeneration carries one fixed line in its place: the
+rewritten beat (``RegeneratedBeat``) declares no ``steps``, and keeps the beat's own ``step``.
+The ``user`` block is the player input as the render had it (#572: a character's as it perceived
+it, its envelope lines included). The rewritten beat comes back as the call's
+``response_schema`` (one beat of the same kind: its text and the propositions it declares). -#}
 {% block system %}
 {% if rating_guidance %}
 ## Content rating guidance
@@ -25,14 +35,9 @@ declares). -#}
 {{ scenario_text }}
 
 {% endif %}
-{% for character in character_definitions %}
-## You are {{ character.name }}
-{{ character.definition }}
-{% if character.deflection_style %}
-When {{ character.name }} refuses or changes the subject: {{ character.deflection_style }}
+{% if character_definitions %}
+{% include "viewpoint_self.j2" %}
 {% endif %}
-
-{% endfor %}
 {% if director_notes %}
 ## Director guidance (not facts)
 {{ director_notes }}
@@ -52,13 +57,16 @@ When {{ character.name }} refuses or changes the subject: {{ character.deflectio
 {% endfor %}
 
 {% endif %}
+{% if character_definitions %}
+{% include "viewpoint_scene.j2" %}
+{% else %}
 {% if scene %}
 ## Scene
 {{ scene }}
 
 {% endif %}
 {% if working_memory %}
-## What you remember
+## What has happened
 {% for beat in working_memory %}
 - {{ beat }}
 {% endfor %}
@@ -78,6 +86,7 @@ When {{ character.name }} refuses or changes the subject: {{ character.deflectio
 {% endfor %}
 
 {% endif %}
+{% endif %}
 {% if tracked_values %}
 ## Tracked values
 {% for line in tracked_values %}
@@ -87,6 +96,20 @@ When {{ character.name }} refuses or changes the subject: {{ character.deflectio
 
 {% endif %}
 {% include "external_data.j2" %}
+{% if pending_outcomes %}
+## Awaiting the game
+The game was asked to make these changes; never narrate one as done unless its line says the game confirmed it:
+{% for line in pending_outcomes %}
+- {{ line }}
+{% endfor %}
+
+{% endif %}
+{% if clock_now %}
+## The time now
+By the story's clock it is {{ clock_now }} as this turn starts. The characters know only the time they can know.
+
+{% endif %}
+{% include "epistemic_steering.j2" %}
 ## Repair
 This `{{ beat_kind }}` beat{% if voiced_characters %} of {{ voiced_characters | join(", ") }}{% endif %} broke the story's facts:
 {{ rejected_text }}
@@ -106,6 +129,9 @@ These facts hang together with them and must stay true:
 {% endif %}
 
 Rewrite only this beat, as a `{{ beat_kind }}` beat in the same voice, so that it keeps every constraint below and asserts nothing the facts above deny. Declare each factual claim it makes as a proposition (subject, relation, object).
+{% if belief_steps %}
+The steps this reply declared stand, and this beat keeps its place among them: declare no `steps`, and observe only what is really there for you to see.
+{% endif %}
 {% for constraint in constraints %}
 - {{ constraint.text }}
 {% endfor %}
@@ -115,5 +141,10 @@ Rewrite only this beat, as a `{{ beat_kind }}` beat in the same voice, so that i
 {% include "steering_resolution.j2" %}
 {% endblock %}
 {% block user %}
+{% for heard in player_input.heard %}
+{{ heard }}
+{% endfor %}
+{% if player_input.say or player_input.do or not player_input.heard %}
 {{ player_input.name }}:{% if player_input.say %} "{{ player_input.say }}"{% endif %}{% if player_input.do %} *{{ player_input.do }}*{% endif %}
+{% endif %}
 {% endblock %}

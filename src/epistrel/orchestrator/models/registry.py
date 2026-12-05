@@ -349,6 +349,10 @@ class GenerationInputs(InputSchema):
     ``## Your part``, ``STRUCTURED_ILLUSTRATE_INSTRUCTION`` after a beat render's beat rules),
     present only when the story is ``auto``, an image adapter is configured and its per-turn cap
     is above 0; it never names the cap."""
+    salience_instruction: Annotated[str, C.CONSTRAINT] = Field(default="", max_length=1_000)
+    """#1108: the render's salience instruction (``structured.render.SALIENCE_INSTRUCTION``, after
+    a beat render's beat rules), present only when the story's ``commitment.salience`` is
+    ``declared``; the render's schema then has the ``salient`` and ``characters`` fields."""
     player_input: PlayerInput
     player_authority: Annotated[Literal["", "own_character", "co_author"], C.CONSTRAINT] = ""
     """A Lite prompt's ``## Player authority`` (FR-RESP-11; #180): the story's setting, rendered
@@ -750,19 +754,54 @@ class QualityJudgeScore(BaseModel):
     reasons: str = Field(default="", max_length=JUDGE_REASONS_MAX)
 
 
-class ImportanceScoringInputs(InputSchema):
-    """One memory to score (FR-MEM-7; #135): its text and its kind."""
+IMPORTANCE_BATCH_MAX = 20
+"""The most memories one ``importance_scoring`` call carries (#1118: the job's run size)."""
 
+
+class ImportanceMemory(InputSchema):
+    """One memory to score (FR-MEM-7; #135): a label naming it in this call (``m1``...; never
+    the memory's own id), its text and its kind."""
+
+    id: Annotated[str, C.MEMORY_TEXT] = Field(max_length=16)
     text: Annotated[str, C.MEMORY_TEXT]
     kind: Annotated[Literal["episodic", "semantic", "reflection"], C.MEMORY_TEXT] = "episodic"
 
 
+class ImportanceScoringInputs(InputSchema):
+    """The memories one run scores, in one call (FR-MEM-7; #135, batched by #1118)."""
+
+    memories: Annotated[list[ImportanceMemory], C.MEMORY_TEXT] = Field(
+        min_length=1, max_length=IMPORTANCE_BATCH_MAX
+    )
+
+
 class ImportanceScore(BaseModel):
-    """The structured result of one ``importance_scoring`` call: a number, no free text."""
+    """One memory's importance, a number and no free text (#135). E-04's labeled set scripts
+    each case's stub answer in this shape."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     importance: float = Field(ge=0.0, le=1.0)
+
+
+class ScoredMemory(BaseModel):
+    """One entry of an ``importance_scoring`` answer: a label from the request and its score."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(max_length=16)
+    importance: float = Field(ge=0.0, le=1.0)
+
+
+class ImportanceScores(BaseModel):
+    """The structured result of one ``importance_scoring`` call (#1118): a score per labeled
+    memory, no free text. A label the request did not carry, or one answered twice, is ignored
+    by the caller; a memory left out stays unscored. No union-typed parameter, so the schema
+    has a strict wire form on api.anthropic.com (ADR-213)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scores: list[ScoredMemory] = Field(default_factory=list, max_length=IMPORTANCE_BATCH_MAX)
 
 
 class EntailmentRecord(InputSchema):
@@ -1065,6 +1104,43 @@ class SalienceResult(BaseModel):
     """How sure the model is of this split (optional, #227). Below the deployment's
     ``uncertain_below`` the answer is uncertain (FR-MODEL-7): no answer under
     ``commitment.salience_bias = balanced``, every span salient under ``recall``."""
+
+
+SALIENCE_DECLARED_VARIANT = "declared"
+"""#1108: ``salience_detection``'s eval-only template variant (``salience_declared.j2``): E-05's
+declared variant asks the render's model for the render's own salience declaration."""
+
+
+class DeclaredSalientQuote(BaseModel):
+    """A span one beat declares salient, as a render declares it (#1108; the render's
+    ``SalientDecl``): its exact words and the proposition it raises."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    span: str = Field(min_length=1, max_length=SALIENCE_QUOTE_MAX)
+    proposition_sketch: SalienceSketch
+
+
+class DeclaredBeat(BaseModel):
+    """One beat's declared salient spans (#1108)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    beat: int = Field(ge=0)
+    salient: list[DeclaredSalientQuote] = Field(default_factory=list, max_length=5)
+
+
+class DeclaredSalienceAnswer(BaseModel):
+    """The answer of ``salience_detection``'s ``declared`` variant (#1108, E-05's declared
+    variant): each beat's declared spans and the render's ``characters``, the shape a
+    ``commitment.salience = declared`` render declares them in. The default declares nothing."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    beats: list[DeclaredBeat] = Field(default_factory=list, max_length=SALIENCE_MAX_BEATS)
+    characters: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=SALIENCE_MAX_CHARACTERS
+    )
 
 
 EXTRACTION_MAX_BEATS = 50
@@ -1740,15 +1816,17 @@ QUALITY_JUDGE = Purpose(
 
 IMPORTANCE_SCORING = Purpose(
     name="importance_scoring",
-    description="Scores one memory's importance, 0 (trivia) to 1 (pivotal) (FR-MEM-7).",
+    description=(
+        "Scores a run's memories' importance in one call, 0 (trivia) to 1 (pivotal) (FR-MEM-7)."
+    ),
     default_model_key=DEFAULT_MODEL_KEY,
     capability_floor=CapabilityFloor(structured_output=StructuredOutput.PARSE_VALIDATE_RETRY),
     input_schema=ImportanceScoringInputs,
     template="importance_scoring.j2",
     hot_path=False,
-    # The memory's own text and kind only: never a definition, a policy, an age or eval text.
+    # The memories' own text and kind only: never a definition, a policy, an age or eval text.
     never_receives=_EVERYTHING - {C.MEMORY_TEXT},
-    response_schema=ImportanceScore,
+    response_schema=ImportanceScores,
 )
 
 ENTAILMENT = Purpose(
@@ -1805,6 +1883,9 @@ SALIENCE_DETECTION = Purpose(
     # policy, an age, a think/latent beat or eval text.
     never_receives=_EVERYTHING - {C.RENDER_TEXT, C.SCENE},
     response_schema=SalienceResult,
+    # #1108 (ADR-233): E-05's declared variant asks for the render's own declaration of a
+    # written passage (``DeclaredSalienceAnswer``); no turn sends it.
+    variants=types.MappingProxyType({SALIENCE_DECLARED_VARIANT: "salience_declared.j2"}),
 )
 
 EXTRACTION_BACKSTOP = Purpose(
@@ -2353,6 +2434,7 @@ __all__ = [
     "IMAGE_GENERATION",
     "IMAGE_PROMPT",
     "IMAGE_PROMPT_MAX",
+    "IMPORTANCE_BATCH_MAX",
     "IMPORTANCE_SCORING",
     "LITE_PARSE_FACTS_MAX",
     "LITE_PARSE_RECENT_MAX",
@@ -2370,6 +2452,7 @@ __all__ = [
     "REWRITE_RECORD",
     "RULE_DEFAULT_MARKER",
     "SAFETY_PURPOSES",
+    "SALIENCE_DECLARED_VARIANT",
     "SALIENCE_DETECTION",
     "SALIENCE_LAST_BEATS",
     "SALIENCE_MAX_BEATS",
@@ -2398,6 +2481,9 @@ __all__ = [
     "ConsolidationStatement",
     "ConstraintKind",
     "ContentCategory",
+    "DeclaredBeat",
+    "DeclaredSalienceAnswer",
+    "DeclaredSalientQuote",
     "DirectiveChange",
     "DirectiveParseResult",
     "DirectorCandidate",
@@ -2425,7 +2511,9 @@ __all__ = [
     "ImagePromptSubject",
     "ImageSubject",
     "ImageVerdict",
+    "ImportanceMemory",
     "ImportanceScore",
+    "ImportanceScores",
     "ImportanceScoringInputs",
     "InputSchema",
     "JudgeCriteria",
@@ -2468,6 +2556,7 @@ __all__ = [
     "SalientQuote",
     "SalientSpan",
     "SceneContext",
+    "ScoredMemory",
     "StructuredOutput",
     "Subject",
     "SubjectClass",

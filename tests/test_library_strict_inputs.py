@@ -316,6 +316,8 @@ STRICTER: frozenset[tuple[str, str]] = frozenset(
         ("/admin/evals/escalation-yield", "to"),
         ("/admin/evals/extraction-shadow", "from"),
         ("/admin/evals/extraction-shadow", "to"),
+        ("/admin/evals/salience-shadow", "from"),
+        ("/admin/evals/salience-shadow", "to"),
     }
 )
 """``admin/verify.py``'s ``from``/``to``: strings with an RFC 3339 pattern, stricter than

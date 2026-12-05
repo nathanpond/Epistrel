@@ -16808,3 +16808,23 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 
   **Why:** the owner's answers before `/n8-exec M12`, recorded on each issue.
   **Issue:** #1101, #1104, #1043, #1064, #1091, #1092, #1120, #943
+- **Decision:** the steering line's cap (`RESOLUTION_STEERING_MAX`) rises from 1,000 to 2,000 characters, so #1122's queue-time steer limit is 1,288 characters, not 288.
+  **Why:** at 288 the new 422 would refuse 289–600-character steers that SocialGambit sends and renders today (its #406 cap is 600). The cap bounds a constraint block inside the render prompt, and 2,000 characters is still small beside the render's context. Recorded in ADR-226. The route description now computes the limit rather than hard-coding it. (Rule 1: the story as built would have broken a working consumer path.)
+  **Issue:** #1122
+- **Decision:** round 19's ADRs are numbered by merge order:
+  - ADR-223: #1043's shared repair budget
+  - ADR-224: #1120's reasoning param and total deadline
+  - ADR-225: #1104's 504
+  - ADR-226: #1122's steer limit
+  - ADR-227: #1092's multi-primary safe fallback, written at integration
+  **Why:** three agents each wrote "the next free number" in parallel.
+  **Issue:** #1043, #1120, #1104, #1122, #1092
+- **Decision:** #1092 degrades only turns with two or more primaries. A single-primary turn whose render never validates still fails with 503 `invalid_structure`.
+  **Why:** #157's test and E-07's `no_silent_acceptance` metric define a never-valid render as failing the turn, and changing an eval contract is the owner's call. The council opener that ended SocialGambit's seasons had two primaries, and its likely root cause (the host writing the asked character's answer as that character's beat) is fixed by the foreign-beat correction.
+  **Issue:** #1092
+- **Decision:** `MODEL_CALL_REVISION` goes to 10 once, for the round. The revision guard's SOURCES swap `pipeline._with_time_steering` (added by #1064's sweep) for `_fixed_steering` and `_fitted_steers`, because #1122 folded the time steer into `_fixed_steering`.
+  **Why:** #1122 (steering cut), #1092 (correction sentence) and #1120 (new extras, inert for existing rows) change what calls can send. One bump per round keeps the fingerprint history readable.
+  **Issue:** #1122, #1092, #1120, #1064
+- **Decision:** #1091 leaves phantom entities that existing stories already hold ("the Flynn") in place, with no data migration.
+  **Why:** the fix stops new phantoms. Merging the old ones is an entity merge on real story data, outside the story's scope. SocialGambit seasons are short-lived, so new seasons start clean.
+  **Issue:** #1091

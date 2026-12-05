@@ -36654,12 +36654,14 @@
         "type": "object"
       },
       "Reasoning": {
+        "description": "A model's hidden-reasoning setting on a model-config row (#1120, ADR-224): `off` turns reasoning off where the endpoint supports it; `low`, `medium` and `high` ask for that effort where it does; unset keeps the endpoint's default behaviour.",
         "enum": [
           "off",
           "low",
           "medium",
           "high"
         ],
+        "title": "Reasoning",
         "type": "string"
       },
       "RebuildQueuedResponse": {

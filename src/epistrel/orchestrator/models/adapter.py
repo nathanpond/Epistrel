@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from contextvars import ContextVar
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
@@ -57,7 +57,17 @@ class Message(BaseModel):
         return {"role": self.role, "content": parts}
 
 
-type Reasoning = Literal["off", "low", "medium", "high"]
+type Reasoning = Annotated[
+    Literal["off", "low", "medium", "high"],
+    Field(
+        title="Reasoning",
+        description=(
+            "A model's hidden-reasoning setting on a model-config row (#1120, ADR-224): `off` "
+            "turns reasoning off where the endpoint supports it; `low`, `medium` and `high` ask "
+            "for that effort where it does; unset keeps the endpoint's default behaviour."
+        ),
+    ),
+]
 """A model's hidden-reasoning setting (#1120)."""
 REASONING_LEVELS: tuple[Reasoning, ...] = ("off", "low", "medium", "high")
 

@@ -903,8 +903,13 @@ async def _audience(
             messages[str(row.operation_id)] = row.payload or {}
         elif _is_beat(row) and row.narrative_turn is not None:
             beats.setdefault(str(row.operation_id), []).append(row)
+    # A turn still between its progressive stages (#1113) has committed beats and no message
+    # yet: it is routed too, over the beats committed so far, so a history read during the
+    # turn never shows a viewpoint what it did not perceive (FR-RESP-13).
     wanted = {
-        op: found for op, found in beats.items() if (messages.get(op) or {}).get("perception_level")
+        op: found
+        for op, found in beats.items()
+        if op not in messages or messages[op].get("perception_level")
     }
     if not wanted:
         return _Audience(stated, level, player_view)

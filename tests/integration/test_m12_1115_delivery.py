@@ -420,6 +420,41 @@ async def test_m12_1115_whisper_hidden(
         assert "Jenni whispers something to Dot" in json.dumps(polled.json()["delivered"])
 
 
+
+async def test_m12_1115_history_mid_turn(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-RESP-13 between stages: while a progressive turn holds after Jenni's stage, a history
+    read for Cal shows the whisper's envelope and never its words; Dot's read shows the words
+    (complement), and so does Cal's never once the turn settles."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine, perception="full")
+        _script(stub, ids, whisper=True)
+
+        async def history(name: str) -> str:
+            found = await client.get(
+                f"/stories/{story}/history",
+                params={"viewpoint": f"character:{ids[name]}"},
+                headers=READ,
+            )
+            assert found.status_code == 200, found.text
+            return found.text
+
+        with _after_stage(monkeypatch, 1) as (reached, release):
+            playing = asyncio.create_task(respond(client, story, _three(ids), {KEY: "h-1"}))
+            await asyncio.wait_for(reached.wait(), 60)
+            cal, dot = await history("Cal"), await history("Dot")
+            release.set()
+            assert (await asyncio.wait_for(playing, 60)).status_code == 200
+        assert WORDS not in cal
+        assert "Jenni whispers something to Dot" in cal
+        assert WORDS in dot
+        assert WORDS not in await history("Cal")
+
 # -- refusals ---------------------------------------------------------------------------------
 
 

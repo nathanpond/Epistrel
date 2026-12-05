@@ -276,6 +276,11 @@ class ComposeBeat(InputSchema):
     text: Annotated[str, C.VERIFIED_BEAT] = Field(max_length=8_000)
 
 
+RESOLUTION_STEERING_MAX = 1_000
+"""The most characters a render's ``resolution_steering`` line holds: its fixed lines and the
+queued steers (#1122: ``directives.fit_steers`` keeps the steers inside it)."""
+
+
 class GenerationInputs(InputSchema):
     """The Lite prompt's sections (FR-LITE-1), in prompt order; M3-only sections join in M3.
 
@@ -322,7 +327,9 @@ class GenerationInputs(InputSchema):
     policy_constraints: Annotated[list[str], C.POLICY_TEXT] = Field(default_factory=list)
     """On a guardrail regeneration (FR-GUARD-6; #68): one line per output policy an earlier
     draft of this turn broke, naming the policy's message — never a subject or an age."""
-    resolution_steering: Annotated[str, C.CONSTRAINT] = Field(default="", max_length=1_000)
+    resolution_steering: Annotated[str, C.CONSTRAINT] = Field(
+        default="", max_length=RESOLUTION_STEERING_MAX
+    )
     """A structured render's deferral bias (FR-COMMIT-11; #154, ``steering_resolution.j2``): a
     fixed line, present when an open thunk an earlier turn introduced is in the context."""
     length_target: Annotated[str, C.CONSTRAINT] = Field(default="", max_length=300)
@@ -2358,6 +2365,7 @@ __all__ = [
     "REGENERATION",
     "REGENERATION_MAX_RECORDS",
     "RESERVED",
+    "RESOLUTION_STEERING_MAX",
     "REWRITE_PARSE",
     "REWRITE_RECORD",
     "RULE_DEFAULT_MARKER",

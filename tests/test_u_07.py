@@ -308,7 +308,8 @@ async def test_u_07__follow_ups(
     - **standing guidance**: a steer the parse reads as standing answers
       ``hints: [use_custom_instructions]``;
     - **steer budget**: steers past 500 queued tokens are 409 ``steer_budget_exceeded``
-      ``{tokens, max: 500}``, nothing written;
+      ``{tokens, max: 500}``, nothing written; one steer longer than #1122's limit is 422
+      ``steer_too_long`` first;
     - **TTL**: the sweep expires an unconsumed steer older than
       ``directive_steer_ttl_minutes`` (disposition ``expired``) and keeps a fresh one."""
     from epistrel.orchestrator.directives import expire_steers
@@ -411,20 +412,12 @@ async def test_u_07__follow_ups(
         assert standing.status_code == 200, standing.text
         assert standing.json()["hints"] == ["use_custom_instructions"]
 
-        # The steer budget: 500 tokens of queued steers.
+        # #1122: a steer longer than a structured render's steering line can hold is 422
+        # ``steer_too_long`` before the budget is counted; nothing is queued.
         long = "Keep every reply hushed and slow, with the rain loud on the roof. " * 50
-        refused = await _directive(client, story, text=long, kind="ephemeral")
-        assert refused.status_code == 409, refused.text
-        details = refused.json()["error"]["details"]
-        assert details["max"] == 500
-        assert details["tokens"] > 500
-        (queued,) = await rows(
-            engine,
-            "SELECT count(*) AS n FROM directives WHERE story_id = :s "
-            "AND disposition = 'steer_queued'",
-            s=story,
-        )
-        assert queued.n == 1
+        too_long = await _directive(client, story, text=long, kind="ephemeral")
+        assert too_long.status_code == 422, too_long.text
+        assert too_long.json()["error"]["code"] == "steer_too_long"
 
         # The TTL: an old unconsumed steer expires; the fresh one stays.
         fresh = await _directive(client, story, text="Make it tense.", kind="ephemeral")
@@ -446,3 +439,26 @@ async def test_u_07__follow_ups(
         }
         assert found[standing.json()["directive_id"]] == "expired"
         assert found[fresh.json()["directive_id"]] == "steer_queued"
+
+        # The steer budget: 500 tokens of queued steers, reached by steers each within #1122's
+        # length limit; the refused one queues nothing.
+        steer = "Keep every reply hushed and slow, with the rain loud on the roof. " * 4
+        refused = None
+        for _ in range(20):
+            answer = await _directive(client, story, text=steer, kind="ephemeral")
+            if answer.status_code != 200:
+                refused = answer
+                break
+        assert refused is not None
+        assert refused.status_code == 409, refused.text
+        details = refused.json()["error"]["details"]
+        assert details["max"] == 500
+        assert details["tokens"] > 500
+        (queued,) = await rows(
+            engine,
+            "SELECT count(*) AS n FROM directives WHERE story_id = :s "
+            "AND disposition = 'steer_queued' AND text = :t",
+            s=story,
+            t=steer.strip(),
+        )
+        assert 1 <= queued.n < 20

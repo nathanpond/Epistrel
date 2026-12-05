@@ -30,7 +30,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
 | FR-REPAIR | §10 | 207, 210, 217 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169 |
-| FR-DIRECT | §12 | 220, 222 |
+| FR-DIRECT | §12 | 220, 222, 224 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 223 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
@@ -43,7 +43,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
-| FR-LITE | §18.4 | 085, 086, 087, 178 |
+| FR-LITE | §18.4 | 085, 086, 087, 178, 224 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
@@ -289,6 +289,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
 | 223 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
+| 224 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 
 ---
 
@@ -2713,6 +2714,23 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - Nothing a model call sends changes.
 - Consumers (Epistrel-Console, SocialGambit) should show the code apart from `model_unavailable` and not retry it at once.
 - Tests: `tests/integration/test_m12_1104_deadline.py` (a Lite and a structured turn past their deadline, a purpose call past `deadline_ms`, and the complements: a connection error and a 5xx stay 503, and a turn inside its deadline answers 200); `tests/test_structured_output.py` (the error's details, and a call's own timeout and a connection error stay 503); P-09 and I-29 updated to the 504.
+
+### ADR-224 — An ephemeral steer has a length limit, and steers that do not fit together are cut
+**Status:** Accepted.
+**Context:** #1122, reported by SocialGambit#442. A structured render's `resolution_steering` line holds at most 1,000 characters (`GenerationInputs`, `RESOLUTION_STEERING_MAX`). It joins the deferral bias or a directed regeneration's "Author decision", the knowledge steer, the author direction (every queued FR-DIRECT-2 steer after a fixed prefix, and for the narrator `NARRATOR_STEERING`) and, for the narrator after a `possibly_due` pause, the establish-time steer. `POST /stories/{id}/directives` queued a steer of any length up to the request cap, and the next turn failed with a 500 with no error envelope when the joined line passed 1,000.
+**Decision:** The owner's acceptance criteria (2026-12-04):
+- **A steer that can never fit is refused when it is queued.** The limit (`directives.steer_limit()`) is what the line leaves beside every fixed line it can carry at once, the narrator's: 1,000 less the deferral bias, the knowledge steer, the establish-time steer, the direction prefix, `NARRATOR_STEERING` and the spaces joining them, which is **288 characters** today. On a structured story a longer ephemeral steer is 422 `steer_too_long` with `details.limit` and `details.length`; nothing is queued. A steer of exactly the limit is queued and reaches every render whole.
+- **Steers that fit one at a time but not together are cut, deterministically.** At the turn, `directives.fit_steers` keeps the oldest steers whole, cuts the first that does not fit at a word boundary (dropping it when no word fits), and drops the rest. The turn records the degradation step `steers_cut` (cause `steering`), and every queued steer is consumed as before. If the fixed lines alone pass the limit (a very long directed decision), the line is cut at a word boundary, so a render's inputs always validate.
+- **Lite is unchanged.** A Lite nudge goes into the prompt's author notes (FR-LITE-8), which have no such line, so a Lite story takes a steer up to the request cap and the queued-steer token budget (#696).
+**Alternatives considered:**
+- Raising the line's 1,000-character cap: possible, but the cap bounds a constraint block inside the render prompt and the criteria named it as the budget. The limit follows from it, so a later change to the cap or the fixed lines moves the limit with it.
+- Refusing at queue time when the queued steers together would not fit: the fixed lines a turn carries are known only at the turn (whether an earlier turn left a thunk open, a flag, a pause), so a cut at the turn is still needed.
+- Keeping a dropped steer queued for the next turn: it would reach a turn it was not written for.
+**Consequences:**
+- `api/openapi.py` declares `steer_too_long` (422) on `apply_directive`, and the route's description names the limit; `docs/openapi.json` is regenerated.
+- A model call sends the same text as before whenever the steers fit. When they do not, the render gets the cut line where it used to fail. The guarded sources (`structured.pipeline._steering`, `directives.steering_line`) changed, so the model-call snapshot is re-taken.
+- Consumers: SocialGambit's 600-character cap (SocialGambit 7e58b1f) is above the limit, so a steer of 289 to 600 characters on a structured story is now a 422 instead of a later 500.
+- Tests: `tests/integration/test_m12_1122_steer_length.py` (the 422 and, at exactly the limit, a 200 whose steer reaches the render whole; four steers that do not fit together give a 200 with `steers_cut`, the oldest whole and all consumed, and one steer alone takes no cut; a Lite story takes a longer steer) and `tests/test_steer_fit.py` (the limit's arithmetic, the cut rules and their complements, and a line that always validates).
 
 ---
 

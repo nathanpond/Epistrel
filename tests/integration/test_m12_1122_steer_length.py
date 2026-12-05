@@ -89,9 +89,14 @@ async def test_steers_that_do_not_fit_together_are_cut(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
     limit = directives.steer_limit()
-    # Four steers, each within the limit, joined well past what any render's line holds
-    # (1,000 characters less the direction prefix).
-    steers = [_words(limit - 10, word) for word in ("calm", "loud", "dark", "cold")]
+    # Three steers, each well within the limit, joined past what any render's line holds
+    # (2,000 characters less the direction prefix) while staying inside the queued-steer
+    # token budget (500 tokens at four characters a token, #696).
+    size = 666
+    assert 3 * (size // 4) <= 500
+    assert 3 * size + 2 > directives.steer_room([])
+    assert size < limit
+    steers = [_words(size, word) for word in ("calm", "loud", "dark")]
     async with respond_client(stub_settings, engine) as (client, lib):
         story, ids = await structured_story(client, "Wren", "Ada")
         for text in steers:
@@ -124,7 +129,8 @@ async def test_steers_that_do_not_fit_together_are_cut(
 async def test_a_lite_story_takes_a_long_steer(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
-    long = _words(directives.steer_limit() * 3, "mist")
+    # Past the structured limit, inside the queued-steer token budget (500 tokens, #696).
+    long = _words(directives.steer_limit() + 400, "mist")
     async with respond_client(stub_settings, engine) as (client, lib):
         story, ids = await new_story(client, PLAYER, FIRST)
         queued = await _steer(client, story, long)

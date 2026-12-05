@@ -136,3 +136,8 @@ async def test_a_purpose_call_past_its_deadline_is_504(
         stub.reset()
         stub.script(name, [answer()])
         assert (await client.post(f"/purposes/{name}/calls", json=CALL, headers=WRITE)).is_success
+
+        # Archived, so the purpose does not outlive the test in listings other tests read
+        # (the I-29 tests' cleanup).
+        archived = await client.post(f"/admin/purposes/{name}/archive", headers=OPERATOR)
+        assert archived.status_code == 200, archived.text

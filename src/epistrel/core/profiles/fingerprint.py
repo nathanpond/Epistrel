@@ -65,7 +65,7 @@ from epistrel.core.settings_schema import flatten
 
 FINGERPRINT_PREFIX = "sha256:"
 FINGERPRINT_PATTERN = r"^sha256:[0-9a-f]{64}$"
-MODEL_CALL_REVISION: Final[int] = 12
+MODEL_CALL_REVISION: Final[int] = 13
 """The engine's model-call revision, a fingerprint input (#818; ADR-200). 2: #735's structured
 headroom and api.anthropic.com's ``thinking`` extra (ADR-201). 3: #750's render validation
 (cast names resolved, a latent's named holder repaired, the cast in an unknown character's
@@ -103,7 +103,10 @@ prompt carrying its render's viewpoint sections; #1108's ``declared`` salience f
 instruction (only under ``commitment.salience: declared``); #1118's batched
 ``importance_scoring`` (one call per run, ``max_tokens`` 550). 12: round 21 (M12): #1127's
 fixture placement (a character's own ``do`` beat at a place the turn minted passes with no
-``entailment`` call and no regeneration, ADR-234; no template changed). Bump it with any
+``entailment`` call and no regeneration, ADR-234; no template changed). 13: round 23 (M12):
+#1117's ``speculation`` optional kind (last in ``OPTIONAL_PRIORITY``; with ``speculate: on`` a
+discarded speculation sends extra render and gate calls, ADR-240; ``off`` sends what it did).
+Bump it with any
 change to what a model call sends that no prompt template hash or quality-relevant setting
 captures; ``tests/test_model_call_revision.py`` fails until it moves."""
 TEMPLATES_KEY = "prompt_templates"

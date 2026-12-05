@@ -43,6 +43,8 @@ SETTING_CAPABILITIES: Final[Mapping[str, str | None]] = {
     "sequence_order": MULTI_CHARACTER,
     "simultaneous_tie_break": MULTI_CHARACTER,
     "reactive_interjections": MULTI_CHARACTER,
+    "primary_selection": MULTI_CHARACTER,
+    "max_primaries": MULTI_CHARACTER,
     "turn_concurrency": None,
     "player_authority": None,
     "co_author_knowledge": None,

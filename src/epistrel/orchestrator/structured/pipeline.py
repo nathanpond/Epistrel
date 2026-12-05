@@ -544,7 +544,41 @@ def resolve_structured_cast(
     effective profile settings (``None``: one primary, as M4). #180: under ``player_authority =
     own_character`` a character the input asks something of renders (``player_authority``'s
     ``requested_renders``): after the named primaries under ``per_character`` renders, else as
-    the default render character."""
+    the default render character. #1110: under ``per_character`` renders the story's
+    ``primary_selection`` and ``max_primaries`` then choose which of those render
+    (``multi.select_primaries``; the rest react)."""
+    resolved, keep = _requested_cast(story, request, settings, story_id)
+    if settings is None or not multi.per_character(settings):
+        return resolved
+    chosen = multi.select_primaries(
+        resolved.render,
+        cast=story.cast,
+        say=request.player_input.say_text,
+        do=request.player_input.do_text,
+        actor_id=resolved.actor.id,
+        selection=multi.primary_selection_of(story.settings),
+        cap=multi.max_primaries_of(story.settings),
+        keep=keep,
+    )
+    if chosen is None:
+        return resolved
+    return replace(
+        resolved,
+        render=chosen.selected,
+        selected=tuple(c.id for c in chosen.selected),
+        demoted=chosen.demoted,
+    )
+
+
+def _requested_cast(
+    story: StoryCast,
+    request: RespondRequest,
+    settings: ProfileSettings | None,
+    story_id: str,
+) -> tuple[ResolvedCast, frozenset[str]]:
+    """``resolve_structured_cast``'s requested characters, and those #1110's selection never
+    demotes: a request's ``primary`` override (#176) and a character the input asks something
+    of (#180, whose render resolves the request)."""
     resolved = resolve_cast(story, request)
     if settings is None or not multi.per_character(settings):
         # #176: a stored role is inert here; a request's role override is refused.
@@ -560,7 +594,7 @@ def resolve_structured_cast(
         render = (*resolved.render, *extra) if request.render_character_ids else extra
         resolved = ResolvedCast(actor=resolved.actor, render=render)
         multi.check(settings or _COMBINED, story_id, story.settings, request, resolved.render)
-        return resolved
+        return resolved, frozenset(promoted)
     # #180 (FR-RESP-11): the characters an ``own_character`` input asks something of.
     asked = authority_rules.requested_renders(
         story.cast,
@@ -570,6 +604,7 @@ def resolve_structured_cast(
         actor_id=resolved.actor.id,
         rendering=[c.id for c in resolved.render] if request.render_character_ids else [],
     )
+    keep = frozenset(c.id for c in asked)
     per_character = settings is not None and multi.per_character(settings)
     if request.render_character_ids is not None:
         if settings is None:
@@ -579,21 +614,21 @@ def resolve_structured_cast(
         if asked and per_character and multi.mode_of(story.settings, request) == multi.SEQUENTIAL:
             # Appended after the named primaries, in mention order.
             resolved = ResolvedCast(actor=resolved.actor, render=(*resolved.render, *asked))
-        return resolved
+        return resolved, keep
     if not per_character:
         multi.refuse_override(story_id, request)
     if asked:
         # The requested characters render (one under ``combined``).
         return ResolvedCast(
             actor=resolved.actor, render=tuple(asked) if per_character else (asked[0],)
-        )
+        ), keep
     others = [c for c in story.cast if c.id != resolved.actor.id]
     # #163: a minor (lazily modeled) character is never the default render character.
     chosen = next(
         (c for c in others if not c.is_player and not c.minor),
         next((c for c in others if not c.is_player), others[0] if others else resolved.actor),
     )
-    return ResolvedCast(actor=resolved.actor, render=(chosen,))
+    return ResolvedCast(actor=resolved.actor, render=(chosen,)), keep
 
 
 def _skip_key(candidate: skipping.Candidate) -> tuple[Any, ...]:
@@ -608,7 +643,7 @@ def _planned_cast(cast_: ResolvedCast, plan: planner.TurnPlan) -> ResolvedCast:
     """The cast the plan renders (#174: the primaries the budget deferred left out)."""
     if len(cast_.render) <= plan.primaries:
         return cast_
-    return ResolvedCast(actor=cast_.actor, render=cast_.render[: plan.primaries])
+    return replace(cast_, render=cast_.render[: plan.primaries])
 
 
 # -- respond ------------------------------------------------------------------------------------
@@ -5751,6 +5786,9 @@ async def play(
             order=[p.id for p in order],
             order_source=ordered.source,
             deferred=list(plan.deferred) if plan is not None else [],
+            # #1110: the story's primary selection, when it selects.
+            selected=None if cast_.selected is None else list(cast_.selected),
+            demoted=list(cast_.demoted),
         )
         multis[:] = [report_multi]
         if plan is not None and plan.reduced:

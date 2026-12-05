@@ -5460,6 +5460,67 @@
         "title": "CharacterPatch",
         "type": "object"
       },
+      "CharacterPlacementBody": {
+        "description": "The placement: the character, the place, the ``located_at`` fact written\n(``fact_id``), the fact versions it closed (``superseded``: the previous placement), the\nslot operation and its ``position``, and the story's revision.",
+        "properties": {
+          "character_id": {
+            "title": "Character Id",
+            "type": "string"
+          },
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "place_id": {
+            "title": "Place Id",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Position",
+            "type": "object"
+          },
+          "superseded": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Superseded",
+            "type": "array"
+          },
+          "timeline_revision": {
+            "title": "Timeline Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeline_revision",
+          "character_id",
+          "place_id",
+          "fact_id",
+          "superseded",
+          "operation_id",
+          "position"
+        ],
+        "title": "CharacterPlacementBody",
+        "type": "object"
+      },
       "CharacterPublicCard": {
         "additionalProperties": false,
         "description": "What a player browsing the catalog may see (FR-CAT-2): the name, a public description\n(never seeded into a story) and the images.",
@@ -7362,6 +7423,25 @@
           "name"
         ],
         "title": "CreatedCharacterBody",
+        "type": "object"
+      },
+      "CreatedPlaceBody": {
+        "description": "A place a blank story was created with (#943): its entity id and name.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CreatedPlaceBody",
         "type": "object"
       },
       "CreationCounts": {
@@ -27037,6 +27117,90 @@
         "title": "PinnedMemoriesWritten",
         "type": "object"
       },
+      "PlaceCreatedBody": {
+        "description": "The new place: its entity ``id`` and ``name``, the slot operation that created it and\nits ``position`` (``{turn, variant, slot_k, beat, step}``), and the story's revision.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Position",
+            "type": "object"
+          },
+          "timeline_revision": {
+            "title": "Timeline Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeline_revision",
+          "id",
+          "name",
+          "operation_id",
+          "position"
+        ],
+        "title": "PlaceCreatedBody",
+        "type": "object"
+      },
+      "PlaceSpec": {
+        "additionalProperties": false,
+        "description": "A place to create: its ``name`` (its canonical name and an alias) and optional\n``descriptors``, the words a description of it matches (\"hut\", \"beach\"); the name's own\nwords are descriptors already.",
+        "examples": [
+          {
+            "descriptors": [
+              "camp",
+              "beach"
+            ],
+            "name": "Reef Camp"
+          }
+        ],
+        "properties": {
+          "descriptors": {
+            "items": {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Descriptors",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PlaceSpec",
+        "type": "object"
+      },
       "PlacementBody": {
         "description": "Where the entity is: at a ``location`` (with the places that contain it, nearest\nfirst, ``within``) or in a ``container`` (the entity holding it); the valid-time bounds and,\nfor ``omniscient``, the canon fact behind it.",
         "properties": {
@@ -27110,6 +27274,27 @@
           "source_fact_id"
         ],
         "title": "PlacementBody",
+        "type": "object"
+      },
+      "PlacementRequest": {
+        "additionalProperties": false,
+        "description": "``PUT /stories/{id}/characters/{cid}/placement``: the place the character is at from the\nnext turn on (a ``place`` entity of the story).",
+        "examples": [
+          {
+            "place_id": "01J9Z8Q4N5V6W7X8Y9Z0A1B2C9"
+          }
+        ],
+        "properties": {
+          "place_id": {
+            "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+            "title": "Place Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place_id"
+        ],
+        "title": "PlacementRequest",
         "type": "object"
       },
       "PlannedReveal": {
@@ -53964,6 +54149,20 @@
               }
             ]
           },
+          "places": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CreatedPlaceBody"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Places"
+          },
           "report": {
             "anyOf": [
               {
@@ -56438,6 +56637,15 @@
             "default": null,
             "description": "The story's owner principal (default: the requesting principal; never `system`). Recorded, never interpreted.",
             "title": "Owner"
+          },
+          "places": {
+            "description": "#943: places to create at genesis, each a `place` entity with no model call: `{name, descriptors?}`. The response answers their ids in request order. A name repeated among the places, or a cast member's, is 422 `validation_error` (`reason: duplicate`), ignoring case.",
+            "items": {
+              "$ref": "#/components/schemas/PlaceSpec"
+            },
+            "maxItems": 200,
+            "title": "Places",
+            "type": "array"
           },
           "provider_bindings": {
             "description": "The story's ids at its external-data providers (#204): `{provider: {external_ids}}`, each provider registered and each binding giving every `{binding.<key>}` its manifest uses (422 `binding_incomplete`).",
@@ -86372,7 +86580,7 @@
         ]
       },
       "post": {
-        "description": "Create a story, blank or from a scenario, in one operation; answers 201 with `Location`.\n\n**Blank** (`StorySpec`): its cast (each character with a required `true_age`), its content rating (default: the deployment's) and its settings. Every character `definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}`.\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): the scenario (and a published version; default the latest), who fills each NPC role (`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and default roles kept as pre-filled need none), each player's principal and persona (`players`, saved or ad hoc, in the scenario's player role), permitted `overrides`, an optional rating, engine profile and `max_characters_at_start`, and `strict`. The story is created in one transaction: one genesis operation, full snapshots of the scenario and of each catalog character (`catalog_id@version`), story settings and policies, a `player` relation per player principal, and the opening narration as turn 1. A refusal writes nothing: one 422 whose code is the first present of `creation_conflicts` (under `strict`), `slot_required`, `locked_slot_reassigned`, `player_role_fixed`, `persona_required`, `entry_archived`, `not_published`, `override_not_allowed`, `eligibility_failed`, `cast_limit_exceeded`, `rating_check_failed`, then the input gate's `guardrail_violation`, then, for a story whose profile runs the `structured` pipeline, `seed_unnormalizable` (a canon seed naming an entity the cast and world lack), with the full creation report in `details.report`. A structured story's knowledge seeds, story rules, places and entities are materialized in the same transaction (#149): the report lists each item's outcome under `materialized` and the merge conflicts it dropped. A scenario rating mismatch is a warning (FR-RATE-5). Owners and listing statuses are never checked (FR-AUTH-8). A cast, every filled role and the player included, larger than the deployment's `max_story_cast` (FR-MULTI-12) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}` on its own, without a report. When the engine profile leaves a capability the scenario recommends unmet, the answer is 200 with `applied: false` and the reports, unless the request sets `ignore_warnings` (FR-PROF-7).",
+        "description": "Create a story, blank or from a scenario, in one operation; answers 201 with `Location`.\n\n**Blank** (`StorySpec`): its cast (each character with a required `true_age`), its content rating (default: the deployment's) and its settings. Every character `definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}`. Optional `places` (`[{name, descriptors?}]`, #943) become `place` entities at genesis with no model call, answered in `places` (`[{id, name}]`, request order); a name repeated among them, or a cast member's, is 422 `validation_error` (`reason: duplicate`).\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): the scenario (and a published version; default the latest), who fills each NPC role (`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and default roles kept as pre-filled need none), each player's principal and persona (`players`, saved or ad hoc, in the scenario's player role), permitted `overrides`, an optional rating, engine profile and `max_characters_at_start`, and `strict`. The story is created in one transaction: one genesis operation, full snapshots of the scenario and of each catalog character (`catalog_id@version`), story settings and policies, a `player` relation per player principal, and the opening narration as turn 1. A refusal writes nothing: one 422 whose code is the first present of `creation_conflicts` (under `strict`), `slot_required`, `locked_slot_reassigned`, `player_role_fixed`, `persona_required`, `entry_archived`, `not_published`, `override_not_allowed`, `eligibility_failed`, `cast_limit_exceeded`, `rating_check_failed`, then the input gate's `guardrail_violation`, then, for a story whose profile runs the `structured` pipeline, `seed_unnormalizable` (a canon seed naming an entity the cast and world lack), with the full creation report in `details.report`. A structured story's knowledge seeds, story rules, places and entities are materialized in the same transaction (#149): the report lists each item's outcome under `materialized` and the merge conflicts it dropped. A scenario rating mismatch is a warning (FR-RATE-5). Owners and listing statuses are never checked (FR-AUTH-8). A cast, every filled role and the player included, larger than the deployment's `max_story_cast` (FR-MULTI-12) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}` on its own, without a report. When the engine profile leaves a capability the scenario recommends unmet, the answer is 200 with `applied: false` and the reports, unless the request sets `ignore_warnings` (FR-PROF-7).",
         "operationId": "create_story",
         "parameters": [
           {
@@ -89634,6 +89842,215 @@
           }
         ],
         "summary": "Set a story character's participation role",
+        "tags": [
+          "stories"
+        ]
+      }
+    },
+    "/stories/{story_id}/characters/{character_id}/placement": {
+      "put": {
+        "description": "Say where a character is (#943): an author `located_at` fact (`provenance = authority = author`, `objective`) from the character to `place_id`, written **at the slot's position**. It supersedes the character's previous placement (`superseded`) from that position only: a read through an earlier turn (a history read of it, the scene as of it) still finds the old place, and perception routing (`co_location`, `full`) starts the next turn at the new one. A position-less fact from `POST /admin/stories/{id}/facts` closes the old placement at every position instead. No author memory is written. Placing a character where it is already writes a new version all the same. An inter-turn slot operation after the head turn (`N⁺k`, FR-STORE-31) under the story lock: it bumps the story's `timeline_revision`, so a turn generating meanwhile revalidates. No model call is made. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured. Records a `character_placed` event beside the fact's `fact_committed`. 404 for an unknown story or a character not in the cast; 422 `validation_error` with `reason: unknown_place` (no entity of the story) or `not_a_place` (an entity of another kind); 409 `module_off` for a Lite story (it keeps no canon), `story_archived` or `story_paused`.",
+        "operationId": "set_placement",
+        "parameters": [
+          {
+            "description": "The story's id (a ULID).",
+            "in": "path",
+            "name": "story_id",
+            "required": true,
+            "schema": {
+              "description": "The story's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C3"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Story Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of one of the story's characters (a ULID), as `GET /stories/{id}` lists them.",
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "description": "The id of one of the story's characters (a ULID), as `GET /stories/{id}` lists them.",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2CA"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Character Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opaque requesting principal (FR-AUTH-4): required on every mutation (400 `principal_required` when missing, blank, longer than 256 characters, holding a control character, or the reserved `system`), recorded for attribution and never interpreted. Surrounding spaces and tabs are trimmed.",
+            "in": "header",
+            "name": "X-Epistrel-Principal",
+            "required": true,
+            "schema": {
+              "pattern": "^[\\t ]*[^\\x00-\\x1f\\x7f-\\x9f]{1,256}[\\t ]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes the call idempotent (FR-CONC-6): a retry with the same key and request returns the stored response; generated when absent and echoed either way.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The story revision the call expects; a stale one is 409 `revision_conflict` with nothing written (FR-RESP-6).",
+            "in": "header",
+            "name": "X-Epistrel-Expected-Revision",
+            "required": false,
+            "schema": {
+              "pattern": "^\\s*[+-]?[0-9]+\\s*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterPlacementBody"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotency-Key": {
+                "description": "The request's key, echoed (generated if absent).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replay": {
+                "description": "`true` when this is a stored response replayed for a retry.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad request: `principal_required`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict; nothing was written: `erased_subject_referenced`, `idempotency_conflict`, `module_off`, `revision_conflict`, `story_archived`, `story_importing`, `story_paused`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "423": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The story is busy: `story_busy`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `original_in_flight_timeout`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Place a story character",
         "tags": [
           "stories"
         ]
@@ -97687,6 +98104,200 @@
           }
         ],
         "summary": "Replace the story's pinned memories",
+        "tags": [
+          "stories"
+        ]
+      }
+    },
+    "/stories/{story_id}/places": {
+      "post": {
+        "description": "Create a `place` entity in the story (#943): `name` (1 to 200 characters) is its canonical name and an alias, and its words and the optional `descriptors` (at most 20 words or short phrases) are the words a description of it matches, so the mention resolver finds it by name (\"Reef Camp\", \"the camp\") and a turn never mints a new place for it. Use its id as `place_id` in `PUT /stories/{id}/characters/{cid}/placement`. The place exists on every profile; only a structured story places characters. An entity has no timeline membership, so a truncation keeps the place. An inter-turn slot operation after the head turn (`N⁺k`, FR-STORE-31) under the story lock: it bumps the story's `timeline_revision`, so a turn generating meanwhile revalidates. No model call is made. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured. Records a `place_defined` event. 404 for an unknown story; 409 `story_archived` or `story_paused`; 422 `validation_error` with `reason: duplicate` when a place or a character of the story has the name (ignoring case). Answers 201 with the new place's id.",
+        "operationId": "create_place",
+        "parameters": [
+          {
+            "description": "The story's id (a ULID).",
+            "in": "path",
+            "name": "story_id",
+            "required": true,
+            "schema": {
+              "description": "The story's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C3"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Story Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opaque requesting principal (FR-AUTH-4): required on every mutation (400 `principal_required` when missing, blank, longer than 256 characters, holding a control character, or the reserved `system`), recorded for attribution and never interpreted. Surrounding spaces and tabs are trimmed.",
+            "in": "header",
+            "name": "X-Epistrel-Principal",
+            "required": true,
+            "schema": {
+              "pattern": "^[\\t ]*[^\\x00-\\x1f\\x7f-\\x9f]{1,256}[\\t ]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes the call idempotent (FR-CONC-6): a retry with the same key and request returns the stored response; generated when absent and echoed either way.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The story revision the call expects; a stale one is 409 `revision_conflict` with nothing written (FR-RESP-6).",
+            "in": "header",
+            "name": "X-Epistrel-Expected-Revision",
+            "required": false,
+            "schema": {
+              "pattern": "^\\s*[+-]?[0-9]+\\s*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceCreatedBody"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotency-Key": {
+                "description": "The request's key, echoed (generated if absent).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replay": {
+                "description": "`true` when this is a stored response replayed for a retry.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad request: `principal_required`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict; nothing was written: `erased_subject_referenced`, `idempotency_conflict`, `revision_conflict`, `story_archived`, `story_importing`, `story_paused`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "423": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The story is busy: `story_busy`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `original_in_flight_timeout`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a place to a story",
         "tags": [
           "stories"
         ]

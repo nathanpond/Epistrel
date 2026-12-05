@@ -17,16 +17,16 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | Area | Spec | ADRs |
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228 |
 | FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
-| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211 |
+| FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228 |
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173 |
 | FR-RET | §8 | 129, 167, 192, 193 |
-| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167 |
+| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
 | FR-REPAIR | §10 | 207, 210, 217, 223 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
@@ -37,9 +37,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
 | FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227 |
-| FR-API | §17 | 092, 138 |
+| FR-API | §17 | 092, 138, 228 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
-| FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186 |
+| FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
 | FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200 |
@@ -293,6 +293,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 225 | A passed deadline is 504 `turn_deadline_exceeded`, apart from a provider outage | Current | — |
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
+| 228 | Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position | Current | — |
 
 ---
 
@@ -2799,6 +2800,30 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - A foreign-beat retry carries the new correction sentence, so `MODEL_CALL_REVISION` moves (round 19's bump).
 - `GET /operations/{id}` does not yet expose `turn_report.failure`; surfacing it is an OpenAPI change for a later story.
 - Tests: `tests/test_foreign_beats.py`, `tests/integration/test_council_opener_structure.py` (the host answering for Flynn is dropped; a primary that never validates degrades, with a valid opener's complement; a single-primary render still fails and is recorded; a primary the budget cannot afford falls back with cause `call_budget`, and with one primary fails as `budget_exhausted`), and `tests/scenario/test_s_same_turn_belief.py`'s abandoned-turn variant, which now fails the turn with a model error instead of a malformed later render.
+
+
+### ADR-228 — Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position
+
+**Status:** Accepted.
+**Context:** #943, found by SocialGambit#115. Perception routing (`co_location`, `full`; FR-TURN-9) reads canon `located_at` facts through the `placement` projection, which keeps a row only when the fact's object is one of the story's entities. A blank story (`POST /stories` with a cast and no scenario) has no place entity until a scenario's genesis or a durable directive makes one, and the directive is an LLM rewrite session (59 s on a local 24B model). `POST /admin/stories/{id}/facts` writes a **position-less** author fact, and a position-less closer closes the previous placement at every position, so a history read re-routed earlier beats against the new place. SocialGambit worked around both with places as benched, silent cast members and a clock advance, a `/supersede` and a new fact per move.
+**Decision:** The owner's decision of 2026-12-04, all three shapes, layered (FR-ADMIN-1, FR-STORE-31, FR-TURN-9, FR-PROP-6):
+- **At genesis:** `StorySpec.places: [{name, descriptors?}]` (at most 200). Each becomes a `place` entity in the genesis commit, recorded on `story_created` as `places [{id, name}]`, and `POST /stories` answers `places [{id, name}]` in request order (absent for a story created from a scenario). A name repeated among the places, or a cast member's, is 422 `validation_error` with `reason: duplicate`, ignoring case, and nothing is created.
+- **Later:** `POST /stories/{id}/places {name, descriptors?}` creates one place entity in an inter-turn slot operation (`N⁺k` after the head turn) under the story lock, with a `place_defined` event, and answers 201 with its id. The duplicate rule is the same, against the story's places and characters, checked again under the lock. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured (codec `create_place`).
+- **Moves:** `PUT /stories/{id}/characters/{cid}/placement {place_id}` writes an author `located_at` fact (`objective`, unbounded valid-time) from an inter-turn slot operation **at the slot's position** (`slot_k` on the fact), with a `character_placed` event. Canon's functional key supersedes the previous placement, and the projection closes its row at `N⁺k`: a read through turn N keeps the old place, and turn N+1 starts at the new one. 404 for a character not in the cast; 422 `validation_error` `unknown_place` or `not_a_place`; 409 `module_off` on a Lite story, which keeps no canon.
+- **Names:** a place's canonical name is a `canonical` alias, and its name's words and the request's descriptors are the entity's descriptors, so "Reef Camp", "the reef camp" and "the camp" resolve to it and a turn's minting (`core.verify.introduce`) is never asked for them.
+- **No model call** on any of the three paths. Place names do not pass the input gate, which may call a model; they are short labels a consumer supplies, like an entity name a scenario's world carries.
+
+**Alternatives considered:**
+- A `places` table, or a placement table beside the projection: refused. The entity store and canon already hold both; a new table would be a schema change for no new information (the brief's Rule 4).
+- A position-less control operation for `POST /places`: an entity has no timeline membership either way, but the AC asks for the next inter-turn slot, and a slot keeps the event ordered with the moves that use the place.
+- An author memory per move, as `POST /admin/stories/{id}/facts` writes: left out. Routing and the scene read the projection, and a memory per move adds an embedding job and retrieval noise to a consumer that moves people often. A move still retires the author memories of the placements it supersedes.
+- A no-op when the character is already at the place: not done; the PUT writes a new version all the same, which keeps the route's answer (`fact_id`) uniform.
+
+**Consequences:**
+- New routes `POST /stories/{id}/places` (`create_place`) and `PUT /stories/{id}/characters/{cid}/placement` (`set_placement`), authenticated like every route (invariant 4), with their error codes in `OPERATION_ERRORS`; `docs/openapi.json` is regenerated. New event types `place_defined` and `character_placed` (control); `story_created` gains an optional `places`. No migration.
+- No model call changed: nothing a model call sends is different.
+- Consumers: SocialGambit can drop its places-as-cast workaround (cast slots, one GET and two POSTs per move); the Console can surface the three shapes.
+- Tests: `tests/integration/test_m12_943_places.py` (genesis places and their 422s; the places route, its replay, conflict, duplicates, 404 and 401; placement facts at the slot, the closed row at `N⁺k`, and the 404/422/409 refusals writing no fact; a move between two stub turns whose history read of the earlier turn still routes against the old place, and the routed memories agreeing; zero model calls on the three paths; place names resolving to the place entity, with a missing place still minted); C-03 and C-15 drive both routes on the structured fork (parity and keyed replay), and the FR-API-6 route table lists them.
 
 ---
 

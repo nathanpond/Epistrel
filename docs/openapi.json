@@ -8196,6 +8196,59 @@
         "title": "DegradationBody",
         "type": "object"
       },
+      "DeliveredPartBody": {
+        "description": "#1115 (ADR-236, ADR-242): one delivered part of a progressive turn (a\n``speaker_delivered`` event's data): the primary whose speaker stage committed it (null: the\nfollow-up narrator's part), its beats for the viewpoint (FR-RESP-13: a beat the viewpoint\ndid not perceive is absent, an envelope is itself), their deterministic assembly and the\nstory's timeline revision once the stage committed.",
+        "properties": {
+          "beats": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OmniscientHistoryItemModel"
+                },
+                {
+                  "$ref": "#/components/schemas/HistoryItemModel"
+                }
+              ]
+            },
+            "title": "Beats",
+            "type": "array"
+          },
+          "character_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character Id"
+          },
+          "message_part": {
+            "title": "Message Part",
+            "type": "string"
+          },
+          "timeline_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeline Revision"
+          }
+        },
+        "required": [
+          "character_id",
+          "beats",
+          "message_part",
+          "timeline_revision"
+        ],
+        "title": "DeliveredPartBody",
+        "type": "object"
+      },
       "Depicted": {
         "additionalProperties": false,
         "description": "A person the inputs or the output depict, with their true age (FR-GUARD-11).",
@@ -24756,6 +24809,21 @@
             ],
             "description": "#1114: a committed turn's final degradation steps (codes; a progressive turn's once its settlement ran, `settlement_incomplete` when it failed). Null until the turn's report is written, and for any other operation.",
             "title": "Degradation"
+          },
+          "delivered": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeliveredPartBody"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1115: a progressive turn's delivered parts for the read's viewpoint, and on a long poll (`wait`) any turn's (`[]` for a `whole` turn); absent otherwise.",
+            "title": "Delivered"
           },
           "elapsed_ms": {
             "anyOf": [
@@ -58226,6 +58294,28 @@
         "title": "TurnIncompleteBody",
         "type": "object"
       },
+      "TurnIncompleteEvent": {
+        "description": "#1115: a ``turn_incomplete`` event's data: why the turn ended without completing (a\ncode: ``deadline``, ``budget``, ``interrupted``, ``timeline_changed``, ``abandoned``, or the\nfailure's error code) and the primaries whose speaker stages committed, in order.",
+        "properties": {
+          "delivered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Delivered",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "delivered"
+        ],
+        "title": "TurnIncompleteEvent",
+        "type": "object"
+      },
       "TurnMessageModel": {
         "description": "A turn's reply: its transcript row id and text.",
         "properties": {
@@ -58262,6 +58352,69 @@
           "to_turn"
         ],
         "title": "TurnRange",
+        "type": "object"
+      },
+      "TurnSettledEvent": {
+        "description": "#1115: a ``turn_settled`` event's data: the turn's final counters, from its turn report\nonce its slot was given back (a counter the report lacks is ``[]`` or null).",
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "degradation": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Degradation",
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Ms"
+          },
+          "model_calls": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Model Calls",
+            "type": "array"
+          },
+          "time_to_first_delivery_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Delivery Ms"
+          }
+        },
+        "required": [
+          "degradation",
+          "model_calls",
+          "budget",
+          "elapsed_ms",
+          "time_to_first_delivery_ms"
+        ],
+        "title": "TurnSettledEvent",
         "type": "object"
       },
       "TurnSpan": {
@@ -85018,7 +85171,7 @@
     },
     "/operations/{operation_id}": {
       "get": {
-        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
+        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` (a speaker stage's beats for the read's viewpoint, or the turn's own output viewpoint when the read names none; the follow-up narrator's part, once the turn completed, has `character_id` null), the same parts `GET /operations/{id}/stream` sends. With `wait` (1 to 30 seconds) the read is a long poll: it answers as soon as the turn delivers a part after the `since_delivered`-th (default: as many as when the read began) or ends, or when the wait ends, with `delivered` set for any turn (`[]` for a `whole` turn). 422 `validation_error` for a `wait` outside the range; 503 `too_many_waiters` when this process already holds 200 long polls and streams.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
         "operationId": "get_operation",
         "parameters": [
           {
@@ -85034,6 +85187,43 @@
               "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
               "title": "Operation Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "#1115: seconds to wait, 1 to 30, for the turn's next delivered part or its end.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "#1115: seconds to wait, 1 to 30, for the turn's next delivered part or its end.",
+              "title": "Wait"
+            }
+          },
+          {
+            "description": "#1115: with `wait`, answer once a part after this many has been delivered (default: as many as when the read began).",
+            "in": "query",
+            "name": "since_delivered",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "#1115: with `wait`, answer once a part after this many has been delivered (default: as many as when the read began).",
+              "title": "Since Delivered"
             }
           },
           {
@@ -85116,7 +85306,7 @@
                 }
               }
             },
-            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`.",
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `too_many_waiters`.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -85133,6 +85323,160 @@
           }
         ],
         "summary": "Read one operation (the reference of an idempotent retry)",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
+    "/operations/{operation_id}/stream": {
+      "get": {
+        "description": "#1115 (ADR-236, ADR-242): a turn's delivery as server-sent events (`text/event-stream`). A progressive turn (`delivery: progressive`) commits each primary as a speaker stage, and each one is sent as it commits: `event: speaker_delivered`, its data a `DeliveredPartBody` (`{character_id, beats, message_part, timeline_revision}`: the stage's beats filtered for the viewpoint, FR-RESP-13, forward-only, so a later beat never re-filters an earlier part). Once the turn completed, the follow-up narrator's beats, if any, are one more part with `character_id` null. Then one ending, after which the stream closes: `event: turn_settled` (a `TurnSettledEvent`: the final `degradation`, `model_calls`, `budget`, `elapsed_ms` and `time_to_first_delivery_ms`, once the turn's slot was given back) or `event: turn_incomplete` (a `TurnIncompleteEvent`: `{reason, delivered}`, for a turn that ended without completing, or an operation that failed). A `whole` turn sends only its ending.\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. A part the viewpoint perceived nothing of is not sent.\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every event is read from committed storage, so reconnecting with `Last-Event-ID` sends the events after that id and then continues live, and a stream opened after the turn ended sends every event and closes. A comment line (`: keep-alive`) is sent after 15 quiet seconds; a stream closes after 600 seconds (reconnect with `Last-Event-ID`). It needs the service credential (invariant 4). 404 for an unknown operation; 503 `too_many_waiters` when this process already holds 200 streams and long polls.",
+        "operationId": "stream_operation",
+        "parameters": [
+          {
+            "description": "The operation's id (a ULID).",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "The operation's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C4"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Operation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the last event the client holds: the events after it are sent.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the last event the client holds: the events after it are sent.",
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "description": "The output viewpoint: `character:<id>` of the cast or `omniscient` (FR-RESP-12).",
+            "in": "query",
+            "name": "viewpoint",
+            "required": false,
+            "schema": {
+              "examples": [
+                "omniscient"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "One server-sent event: its `id` (an ordinal), its `event` name and its `data`, a JSON document: a `DeliveredPartBody` for `speaker_delivered`, a `TurnSettledEvent` for `turn_settled`, a `TurnIncompleteEvent` for `turn_incomplete`.",
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "type": "string"
+                    },
+                    "event": {
+                      "enum": [
+                        "speaker_delivered",
+                        "turn_settled",
+                        "turn_incomplete"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "event",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The event stream."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`, `viewpoint_unresolved`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `too_many_waiters`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream a turn's delivered speakers (server-sent events)",
         "tags": [
           "operations"
         ]

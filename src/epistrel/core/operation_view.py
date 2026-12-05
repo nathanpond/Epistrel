@@ -200,6 +200,10 @@ class OperationView:
     """#698: the deferred genesis content the operation materialized (a backfill's, or a
     configuration change's control operation): the full report (its entries) to a read naming
     the ``omniscient`` viewpoint, its ``card`` (the counts) to any other."""
+    delivered: list[Any] | None = None
+    """#1115: a progressive turn's delivered parts for the read's viewpoint
+    (``core.delivery.Part``), and on a long poll (``?wait=``) any turn's (``[]`` for a
+    ``whole`` turn); ``None`` otherwise."""
 
 
 INGESTED = "ingested"

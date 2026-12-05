@@ -730,6 +730,7 @@ async def close_incomplete(db: AsyncEngine, story_id: str, operation_id: str, re
         )
         await turn_gate.release(conn, story_id, operation_id)
     turn_gate.wakeups.wake(story_id)
+    turn_gate.progress.wake(operation_id)
     if moved is not None:
         log.info("progressive turn %s ended incomplete: %s", operation_id, reason)
     return moved is not None

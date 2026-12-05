@@ -81,6 +81,22 @@ def test_route_guard_head_inherits_only_get_exemption(app: FastAPI) -> None:
     assert unguarded_routes(app) == ["POST /health"]
 
 
+def test_the_delivery_stream_needs_the_credential(app: FastAPI) -> None:
+    """#1115 (ADR-236, invariant 4): ``GET /operations/{operation_id}/stream`` is served,
+    guarded (the guard looked at it and found nothing unguarded), neither exempt nor signed,
+    and answers 401 before anything runs without the credential."""
+    assert unguarded_routes(app) == []
+    paths = {route.path for route in iter_route_contexts(app.routes)}
+    stream = "/operations/{operation_id}/stream"
+    assert stream in paths
+    assert ("GET", stream) not in EXEMPT_ROUTES
+    assert ("GET", stream) not in SIGNED_ROUTES
+    bare = TestClient(app, raise_server_exceptions=False).get(
+        "/operations/01J9Z8Q4N5V6W7X8Y9Z0A1B2C3/stream"
+    )
+    assert (bare.status_code, bare.json()["error"]["code"]) == (401, "unauthenticated")
+
+
 def test_the_signed_guard_counts_only_on_the_signed_route(app: FastAPI) -> None:
     """``require_credential_or_signed_url`` stands in for the credential on ``SIGNED_ROUTES``
     only: on any other path, or another method of that path, the guard reports the route."""

@@ -1829,6 +1829,8 @@ class Operation:
         self._wake()
 
     def _wake(self) -> None:
-        """Wake this process's waiters and drainer for the story (#63)."""
+        """Wake this process's waiters and drainer for the story (#63), and (#1115) the
+        delivery streams and long polls of this operation."""
         if self.story_id is not None and (self.holds_turn_slot or self.queued):
             turn_gate.wakeups.wake(self.story_id)
+        turn_gate.progress.wake(self.operation_id)

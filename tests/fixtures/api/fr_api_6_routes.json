@@ -845,6 +845,11 @@
       "why": "#681: the operations read's list, filterable by label (staged_turn, genesis, …)"
     },
     {
+      "method": "GET",
+      "path": "/operations/{operation_id}/stream",
+      "why": "#1115: the operations read as server-sent events, a progressive turn's speakers as they commit"
+    },
+    {
       "method": "POST",
       "path": "/catalog/characters/{character_id}/unarchive",
       "why": "FR-CAT-3: archiving's undo"

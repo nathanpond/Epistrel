@@ -97,7 +97,10 @@ def _unit(scope: context.Scope, *, root: bool, line: str) -> Iterator[_Run]:
     started = time.perf_counter()
     with context.scoped(scope):
         try:
-            with tracing.span(scope.kind, _span_attributes(scope), root=root) as span:
+            with (
+                tracing.span(scope.kind, _span_attributes(scope), root=root) as span,
+                tracing.unit(span),
+            ):
                 try:
                     yield run
                 except BaseException as exc:

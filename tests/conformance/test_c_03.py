@@ -128,7 +128,7 @@ from epistrel.api.routes.media import (
     PartStoredBody,
     UploadOpenedBody,
 )
-from epistrel.api.routes.operations import OperationBody, OperationsBody
+from epistrel.api.routes.operations import OperationBody, OperationsBody, sse_text
 from epistrel.api.routes.ownership import (
     OwnerBody,
     RelationBody,
@@ -1236,6 +1236,16 @@ def _steps() -> list[Step]:
                 params={"viewpoint": f"character:{ids['wren']}"},
             ),
             lambda e, ids: _operation(e, ids),
+        ),
+        # #1115: the turn's delivery stream (a whole turn's: its ending only), as events.
+        Step(
+            "stream_operation",
+            lambda ids: Rest(
+                "GET",
+                "/operations/{turn_operation}/stream",
+                params={"viewpoint": f"character:{ids['wren']}"},
+            ),
+            lambda e, ids: _operation_stream(e, ids),
         ),
         # -- message ratings (#112): the first turn's reply rated, the rating read, retracted
         Step(
@@ -3683,6 +3693,22 @@ async def _operation(engine: Engine, ids: Ids) -> dict[str, Any]:
     return dump(OperationBody.of(view))
 
 
+async def _operation_stream(engine: Engine, ids: Ids) -> dict[str, Any]:
+    viewpoint = f"character:{ids['wren']}"
+    found = await engine.stream_operation(CTX, ids["turn_operation"], viewpoint=viewpoint)
+    return _events("".join([sse_text(e) async for e in found]))
+
+
+def _events(text: str) -> dict[str, Any]:
+    """#1115: a ``text/event-stream`` body as its events (``id``, ``event``, ``data``)."""
+    found: list[dict[str, Any]] = []
+    for block in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line and line[0] != ":")
+        if fields:
+            found.append({**fields, "data": json.loads(fields["data"])})
+    return {"events": found}
+
+
 async def _message_rated(engine: Engine, ids: Ids) -> dict[str, Any]:
     request = FeedbackRequest.model_validate(MESSAGE_RATING)
     write = await engine.rate_message(CTX, ids["story"], ids["reply"], request)
@@ -4986,7 +5012,9 @@ async def run_rest(settings: Settings, steps: list[Step]) -> list[Rendered]:
                     headers=headers,
                 )
                 kind = response.headers.get("content-type", "application/json")
-                if response.content and not kind.startswith("application/json"):
+                if kind.startswith("text/event-stream"):
+                    body = _events(response.text)  # #1115
+                elif response.content and not kind.startswith("application/json"):
                     body = _bytes(response.content, kind)
                 else:
                     body = response.json() if response.content else {}

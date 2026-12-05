@@ -19,6 +19,8 @@ The registry holds:
   behind the running one, per story with any; #76);
 - ``epistrel_turn_stage_seconds{stage}`` (``observability.stages``, #76, #153): turn latency by
   stage;
+- ``epistrel_turn_first_delivery_seconds`` (``observability.stages``, #1115, NFR-PERF-9): each
+  structured turn's time to first delivery, no labels;
 - ``epistrel_quarantines_total{reason}`` (``author`` or ``repeated_implication``) and
   ``epistrel_sanitizes_total``: #145's mutation primitives (``core.mutation``);
 - ``epistrel_thunks_total{event}`` (``introduced``, ``resolved``, ``expired``),

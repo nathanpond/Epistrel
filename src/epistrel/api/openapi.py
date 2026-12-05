@@ -55,6 +55,7 @@ from epistrel.api.deps import (
     RESPOND_ASYNC,
 )
 from epistrel.api.responses import STORY_PATH_PARAMETER
+from epistrel.api.routes.operations import TurnIncompleteEvent, TurnSettledEvent
 from epistrel.api.routes.ownership import OWNERSHIP_TAG, ownership_operation_ids
 from epistrel.api.routes.stories import StorySettingsPatch
 from epistrel.core.bundles.import_job import ImportMetadata
@@ -1046,6 +1047,14 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "viewpoint_unresolved",
         "erasure_pending",
         "ledger_unavailable",
+        "too_many_waiters",
+    ),
+    # #1115: a turn's delivery stream (server-sent events).
+    "stream_operation": (
+        "viewpoint_unresolved",
+        "erasure_pending",
+        "ledger_unavailable",
+        "too_many_waiters",
     ),
     "create_content_rating": (*_ADMIN_CONFIG, "inheritance_cycle", "rating_retired"),
     "update_content_rating": (*_ADMIN_CONFIG, "inheritance_cycle", "rating_retired"),
@@ -1370,6 +1379,7 @@ VIEWPOINT_OPERATIONS = frozenset(
         "history",
         "get_story",
         "get_operation",
+        "stream_operation",
         # #682: the State and scheduled-event reads take it too (FR-STATE-9, FR-CLOCK-9).
         "get_states",
         "get_state",
@@ -1646,6 +1656,8 @@ def _extra_components() -> dict[str, Any]:
             (StoryImageRequest, "validation"),
             (ImportMetadata, "validation"),
             (CertificationRecord, "validation"),
+            (TurnSettledEvent, "serialization"),
+            (TurnIncompleteEvent, "serialization"),
         ],
         ref_template=REF,
     )

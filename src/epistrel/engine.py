@@ -19,7 +19,7 @@ import os
 import time
 import types
 import typing
-from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Any, Literal, Protocol, overload
 
@@ -32,6 +32,7 @@ from epistrel.core import backfill as core_backfill
 from epistrel.core import (
     bundles,
     config_vocabulary,
+    delivery,
     deployment,
     feedback,
     feedback_export,
@@ -112,6 +113,7 @@ from epistrel.core.errors import (
     SubjectsNotAllowed,
     SubjectsRequired,
     ViewpointProtectedContent,
+    ViewpointUnresolved,
     refuse_nul,
 )
 from epistrel.core.genesis import create as genesis
@@ -176,6 +178,7 @@ from epistrel.core.states import external as external_states
 from epistrel.core.states import proposals as state_proposals
 from epistrel.core.tables import characters as characters_table
 from epistrel.core.tables import events
+from epistrel.core.tables import operations as operations_table
 from epistrel.core.tables import stories as stories_table
 from epistrel.core.tables.images import ImageJobKind
 from epistrel.core.tables.media import MediaKind, MediaSource, MediaState
@@ -1891,7 +1894,13 @@ class Engine:
 
     @refuses_nul()
     async def get_operation(
-        self, ctx: RequestContext, operation_id: str, *, viewpoint: str | None = None
+        self,
+        ctx: RequestContext,
+        operation_id: str,
+        *,
+        viewpoint: str | None = None,
+        wait: int | None = None,
+        since_delivered: int | None = None,
     ) -> operation_view.OperationView:
         """One operation through the history API (FR-CONC-6): kind, status, position, the
         story's revision once it committed, attempts, origin and, within the result window,
@@ -1903,15 +1912,109 @@ class Engine:
         that story (#333): its stored result may carry what the pending erasure removes. So is
         one whose
         deployment-scoped stored result, or creation report, a pending catalog-scope erasure
-        reaches (#346)."""
+        reaches (#346).
+
+        #1115 (ADR-242): a progressive turn's view carries ``delivered``, its delivered parts
+        for the read's viewpoint (``viewpoint``, else the turn's own output viewpoint). With
+        ``wait`` (1 to 30 seconds) the read is a long poll: it answers once the turn delivered
+        a part after the ``since_delivered``-th (default: as many as when the read began) or
+        ended, or when the wait ends, with ``delivered`` set for any turn; 503
+        ``too_many_waiters`` when this process already holds ``delivery.MAX_WAITERS``."""
         ctx = with_requested(ctx, viewpoint, field="query.viewpoint")
+        delivery.check_wait(wait)
+        delivered: delivery.Delivery | None = None
+        if wait is not None:
+            story_id = await self._delivery_gate(operation_id)
+            seen = await self._delivery_viewpoint(story_id, ctx.viewpoint) if story_id else None
+            delivered = await delivery.long_poll(
+                self.db, operation_id, seen, wait=wait, since=since_delivered
+            )
         view = await operation_view.read_operation(self.db, operation_id, viewpoint=ctx.viewpoint)
         if view.story_id is not None:
             await self._erasure_gate(view.story_id)
         if (block := await self._catalog_block()) is not None:
             async with self.db.connect() as conn:
                 block.check_records(await catalog_block.operation_records(conn, operation_id))
+        if delivered is None and view.story_id is not None and view.staged:
+            # A staged turn may be progressive (its ``delivered``); a read whose viewpoint is
+            # not the story's reads the operation as before, without it.
+            with contextlib.suppress(ViewpointUnresolved):
+                seen = await self._delivery_viewpoint(view.story_id, ctx.viewpoint)
+                delivered = await delivery.read(self.db, operation_id, seen)
+        if delivered is not None and (wait is not None or delivered.progressive):
+            view = dataclasses.replace(view, delivered=list(delivered.parts))
         return view
+
+    @refuses_nul()
+    async def stream_operation(
+        self,
+        ctx: RequestContext,
+        operation_id: str,
+        *,
+        viewpoint: str | None = None,
+        last_event_id: str | None = None,
+    ) -> AsyncIterator[delivery.Event]:
+        """#1115 (ADR-236, ADR-242): the operation's delivery as server-sent events
+        (``core.delivery.stream``): a progressive turn's ``speaker_delivered`` parts for the
+        viewpoint (``viewpoint``, else the turn's own output viewpoint; FR-RESP-12,13), then
+        ``turn_settled`` or ``turn_incomplete``; a reconnect's ``last_event_id`` skips what the
+        client holds. Every check runs before the stream starts: 404 for an unknown operation,
+        422 for a viewpoint outside the story's cast or a malformed ``Last-Event-ID``, 503
+        ``erasure_pending`` like every read of a blocked story, 503 ``too_many_waiters``."""
+        ctx = with_requested(ctx, viewpoint, field="query.viewpoint")
+        after = delivery.parse_last_event_id(last_event_id)
+        story_id = await self._delivery_gate(operation_id)
+        seen = await self._delivery_viewpoint(story_id, ctx.viewpoint) if story_id else None
+        if delivery.waiters.count >= delivery.MAX_WAITERS:
+            raise delivery.TooManyWaiters(
+                "too many delivery streams and long polls are waiting",
+                {"limit": delivery.MAX_WAITERS},
+            )
+        return delivery.stream(self.db, operation_id, seen, after=after)
+
+    async def _delivery_gate(self, operation_id: str) -> str | None:
+        """#1115: the operation's story (404 for an unknown operation), past the erasure and
+        catalog gates every operation read passes (#333, #346)."""
+        async with self.db.connect() as conn:
+            found = (
+                await conn.execute(
+                    select(operations_table.c.story_id).where(
+                        operations_table.c.operation_id == operation_id
+                    )
+                )
+            ).one_or_none()
+        if found is None:
+            raise operation_view.OperationNotFound(
+                f"operation {operation_id} does not exist", {"operation_id": operation_id}
+            )
+        story_id = None if found.story_id is None else str(found.story_id)
+        if story_id is not None:
+            await self._erasure_gate(story_id)
+        if (block := await self._catalog_block()) is not None:
+            async with self.db.connect() as conn:
+                block.check_records(await catalog_block.operation_records(conn, operation_id))
+        return story_id
+
+    async def _delivery_viewpoint(self, story_id: str, requested: str | None) -> str | None:
+        """#1115: the viewpoint a delivery read names, resolved against the story's cast
+        (``omniscient`` or ``character:<id>``; 422 ``viewpoint_unresolved`` otherwise); ``None``
+        when it names none (the turn's own output viewpoint)."""
+        if requested is None:
+            return None
+        async with self.db.connect() as conn:
+            cast_ids = {
+                str(i)
+                for i in await conn.scalars(
+                    select(characters_table.c.id).where(characters_table.c.story_id == story_id)
+                )
+            }
+        return resolve_viewpoint(
+            requested,
+            actor_character_id=None,
+            story_default=None,
+            cast_ids=cast_ids,
+            field="query.viewpoint",
+        )
 
     @refuses_nul()
     async def list_operations(
@@ -2209,6 +2312,7 @@ class Engine:
                     queue_turn=queue_turn,
                     lexical=lexical_backend(self.settings.lexical_backend),
                     providers=self.in_process_providers,
+                    respond_async=respond_async,
                 )
             return await lite.respond(
                 self.db,

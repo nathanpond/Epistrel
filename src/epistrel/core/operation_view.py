@@ -38,9 +38,10 @@ reached it (null while pending); an erasure's summary regeneration can also be `
   last recorded one is ``running`` while the turn is unfinished; the rest are ``pending``. A
   turn a discard abandoned (``turn_stage = abandoned``) shows its unrecorded stages
   ``skipped``. #1113 (ADR-236): a progressive turn (a ``speaker`` entry logged) shows one
-  ``speaker`` stage per committed primary, then ``completion`` and ``response`` the same way
-  (``skipped`` once it ended ``incomplete`` or a discard abandoned it, but a response stored
-  for an incomplete one, which is ``done``).
+  ``speaker`` stage per committed primary, then ``completion``, ``settlement`` (#1114,
+  ADR-241: its deferred settlement, ``failed`` when it ended ``settlement_incomplete``) and
+  ``response`` the same way (``skipped`` once it ended ``incomplete`` or a discard abandoned it,
+  but a response stored for an incomplete one, which is ``done``).
 
 Any other operation has no label and ``stages: []``.
 
@@ -67,6 +68,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from epistrel.core.enums import (
+    PROGRESSIVE_SETTLEMENT_STAGE,
     PROGRESSIVE_SPEAKER_STAGE,
     OperationKind,
     OperationStatus,
@@ -121,8 +123,9 @@ ERASURE_STAGES = ("redacted", "ledger_written", "regenerated", "rebuilt")
 STORY_ONLY_ERASURE_STAGES = frozenset({"regenerated", "rebuilt"})
 TURN_STAGES = ("intent", "claim", "outcome", "completion", "response")
 """#212: a staged turn's stages, in order (``stage_log`` names)."""
-PROGRESSIVE_TAIL = ("completion", "response")
-"""#1113: a progressive turn's stages after its speaker stages."""
+PROGRESSIVE_TAIL = ("completion", PROGRESSIVE_SETTLEMENT_STAGE, "response")
+"""#1113: a progressive turn's stages after its speaker stages (#1114: its settlement after its
+completion)."""
 
 
 class OperationNotFound(EpistrelError):
@@ -182,10 +185,25 @@ class OperationView:
     """#607: a structured turn's ``turn_report.perception`` (its level, the beats routed, the
     qualifiers repaired and each beat's ``trace``), returned only to a read naming the
     ``omniscient`` viewpoint."""
+    degradation: list[str] | None = None
+    """#1114 (ADR-241): a committed turn's final degradation steps (``turn_report.degradation``;
+    a progressive turn's after its settlement, ``settlement_incomplete`` when it failed);
+    ``None`` until its report is written, and for any other operation."""
+    model_calls: list[dict[str, Any]] | None = None
+    """#1114: a committed turn's model calls (``turn_report.model_calls``), as its response
+    reports them."""
+    budget: dict[str, Any] | None = None
+    """#1114: a committed turn's budget report (``turn_report.budget``)."""
+    elapsed_ms: int | None = None
+    """#1114: a committed turn's elapsed time (``turn_report.elapsed_ms``)."""
     materialization: dict[str, Any] | None = None
     """#698: the deferred genesis content the operation materialized (a backfill's, or a
     configuration change's control operation): the full report (its entries) to a read naming
     the ``omniscient`` viewpoint, its ``card`` (the counts) to any other."""
+    delivered: list[Any] | None = None
+    """#1115: a progressive turn's delivered parts for the read's viewpoint
+    (``core.delivery.Part``), and on a long poll (``?wait=``) any turn's (``[]`` for a
+    ``whole`` turn); ``None`` otherwise."""
 
 
 INGESTED = "ingested"
@@ -256,7 +274,30 @@ async def read_operation(
         staged=row.turn_stage is not None,
         perception=_perception(row.turn_report) if _omniscient(viewpoint) else None,
         materialization=_materialization(row.turn_report, viewpoint),
+        **_settled(row),
     )
+
+
+def _settled(row: Any) -> dict[str, Any]:
+    """#1114 (ADR-241): a committed turn's final ``degradation``, ``model_calls``, ``budget`` and
+    ``elapsed_ms`` from its turn report (none for another operation, or before the report);
+    codes, ids and counts only."""
+    report = row.turn_report
+    if str(row.kind) != OperationKind.TURN.value or not isinstance(report, dict):
+        return {}
+    if "model_calls" not in report:
+        return {}
+    degradation = report.get("degradation")
+    calls = report.get("model_calls")
+    budget = report.get("budget")
+    return {
+        "degradation": [str(d) for d in degradation] if isinstance(degradation, list) else None,
+        "model_calls": [dict(c) for c in calls if isinstance(c, dict)]
+        if isinstance(calls, list)
+        else None,
+        "budget": dict(budget) if isinstance(budget, dict) else None,
+        "elapsed_ms": _report_ms(report, "elapsed_ms"),
+    }
 
 
 def _materialization(report: Any, viewpoint: str | None) -> dict[str, Any] | None:
@@ -540,7 +581,11 @@ def _erasure_stages(row: Any, logged: list[dict[str, Any]]) -> list[Stage]:
 def _turn_stages(row: Any) -> list[Stage]:
     """A staged turn's recorded stages in their order (#212; see the module docstring)."""
     logged = [s for s in (row.stage_log or []) if isinstance(s, dict)]
-    recorded = {str(s.get("stage")): s for s in logged if s.get("stage") in TURN_STAGES}
+    recorded = {
+        str(s.get("stage")): s
+        for s in logged
+        if s.get("stage") in (*TURN_STAGES, PROGRESSIVE_SETTLEMENT_STAGE)
+    }
     abandoned = str(row.turn_stage) == StagedTurnStage.ABANDONED.value
     stages: list[Stage] = []
     running = False
@@ -562,6 +607,12 @@ def _turn_stages(row: Any) -> list[Stage]:
         names = PROGRESSIVE_TAIL
     for name in names:
         entry = recorded.get(name)
+        if (
+            entry is None
+            and name == PROGRESSIVE_SETTLEMENT_STAGE
+            and str(row.turn_stage) == StagedTurnStage.COMPLETED.value
+        ):
+            continue  # a progressive turn completed before #1114 settled in its completion
         if entry is not None:
             revision = entry.get("revision")
             stages.append(

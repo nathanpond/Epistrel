@@ -457,6 +457,7 @@
   "const:epistrel.orchestrator.structured.pipeline.COMPOSITION_CAUSE": "ee4da04c2f4755a40f1816b91b93640b25cf7a5de198b7c626ae828b7119a378",
   "const:epistrel.orchestrator.structured.pipeline.CONTRADICTED_LATENT": "c09bbecac59e006cae67a11f88bf3c06c13db13d137c23eb580c93baef63f579",
   "const:epistrel.orchestrator.structured.pipeline.DECLARED_LEVEL": "d06b2c4246d897af28edd998dfde85522393c2275256910c66d4d94e0702a6f7",
+  "const:epistrel.orchestrator.structured.pipeline.FIRST_DELIVERY": "efa0884369202264eb07d625c5f57a752fd7c3c7a003d92d8057b03636499252",
   "const:epistrel.orchestrator.structured.pipeline.FOLLOW_UP_FAILED": "215f5c991d5c1f60ea9c4e421efe5e1cbdb66c88102248e9472a6431e5459dc7",
   "const:epistrel.orchestrator.structured.pipeline.FOLLOW_UP_RENDER": "011f9d4739e9989ae219d3db4dcfe7c34dd1ee89413dfb81d2f999fa808259ea",
   "const:epistrel.orchestrator.structured.pipeline.FOLLOW_UP_SKIPPED_BUDGET": "622a572e84127031013f0ccbf574446b737f9d8f27c42a5e3aca199f66b8d7df",

@@ -62,13 +62,19 @@ is a staged turn whose stages are its primaries (``orchestrator.structured.pipel
 first speaker stage is the turn's ordinary commit with ``turn_stage = intent_committed`` (the
 slot stays held), each later one a continuation (``Operation.reopen``), each logged as a
 ``speaker`` entry (``core.enums.PROGRESSIVE_SPEAKER_STAGE``: ``character_id``, ``part``); the
-follow-up narrator, the message and the turn's commit hooks are its ``completion``, and its
-response is stored as stage 5. It has no claim or outcome. A failure after a speaker stage
+follow-up narrator and the message are its ``completion`` (the slot still held), the turn's
+commit hooks its ``settlement`` (#1114, ADR-241: the epistemic work no delivered text depends
+on, after the last delivery; its commit gives the slot back), and its response is stored as
+stage 5. It has no claim or outcome. A settlement that fails leaves the delivered stages
+committed and closes the turn ``completed`` with a ``failed`` settlement entry
+(``close_unsettled``: degradation ``settlement_incomplete``). A failure after a speaker stage
 ends it ``incomplete`` (``close_incomplete``: ``turn_stage = abandoned``, an ``incomplete``
 entry with the reason, the slot given back); a progressive turn found unfinished by a resume
 (its process died) is closed the same way (``interrupted``), never continued, since its later
-primaries' render context lived only in that process. A same-key retry of an incomplete one
-answers what its stages committed and the turn's state (``recompose``: ``incomplete``).
+primaries' render context lived only in that process (#1114: one found after its completion
+is closed ``settlement_incomplete`` instead, its message delivered). A same-key retry of an
+incomplete one answers what its stages committed and the turn's state (``recompose``:
+``incomplete``).
 
 Log lines carry ids, statuses and counts only (invariant 3).
 """
@@ -96,6 +102,7 @@ from epistrel.core import providers as core_providers
 from epistrel.core import states, turn_gate
 from epistrel.core.enums import (
     PROGRESSIVE_INCOMPLETE_STAGE,
+    PROGRESSIVE_SETTLEMENT_STAGE,
     PROGRESSIVE_SPEAKER_STAGE,
     UNFINISHED_TURN_STAGES,
     OperationStatus,
@@ -666,6 +673,7 @@ def completed(op: Operation) -> bool:
 
 SPEAKER = PROGRESSIVE_SPEAKER_STAGE
 INCOMPLETE = PROGRESSIVE_INCOMPLETE_STAGE
+SETTLEMENT = PROGRESSIVE_SETTLEMENT_STAGE
 INTERRUPTED = "interrupted"
 """The reason a progressive turn a resume found unfinished (its process gone) ends with."""
 
@@ -722,9 +730,71 @@ async def close_incomplete(db: AsyncEngine, story_id: str, operation_id: str, re
         )
         await turn_gate.release(conn, story_id, operation_id)
     turn_gate.wakeups.wake(story_id)
+    turn_gate.progress.wake(operation_id)
     if moved is not None:
         log.info("progressive turn %s ended incomplete: %s", operation_id, reason)
     return moved is not None
+
+
+def delivered_completion(stage_log: Any) -> bool:
+    """#1114: whether a progressive turn's completion (its last delivery) committed."""
+    return any(e.get("stage") == COMPLETION for e in _logged(stage_log))
+
+
+async def close_unsettled(
+    db: AsyncEngine,
+    story_id: str,
+    operation_id: str,
+    reason: str,
+    report: Mapping[str, Any] | None = None,
+) -> bool:
+    """#1114 (ADR-241): end the progressive turn ``operation_id``, whose completion committed,
+    ``settlement_incomplete``: in one transaction ``turn_stage = completed``, a ``settlement``
+    entry (``status: failed``, ``reason``: a code) logged at the turn's revision, its turn report
+    (``report``, when given: the counters and degradation the failed settlement leaves) and the
+    story's slot given back. Nothing committed is removed and no revision moves. Answers whether
+    it closed the turn (``False``: it was not unfinished, e.g. a discard abandoned it)."""
+    async with db.begin() as conn:
+        revision = await conn.scalar(
+            select(operations.c.timeline_revision).where(operations.c.operation_id == operation_id)
+        )
+        entry = {
+            **stage_entry(SETTLEMENT, "failed", None if revision is None else int(revision)),
+            "reason": reason,
+        }
+        moved = await conn.scalar(
+            update(operations)
+            .where(
+                operations.c.operation_id == operation_id,
+                operations.c.status == OperationStatus.COMMITTED.value,
+                operations.c.turn_stage.in_(sorted(s.value for s in UNFINISHED_TURN_STAGES)),
+            )
+            .values(
+                turn_stage=StagedTurnStage.COMPLETED.value,
+                stage_log=func.coalesce(operations.c.stage_log, text("'[]'::jsonb"))
+                + literal([entry], JSONB),
+                **({} if report is None else {"turn_report": dict(report)}),
+            )
+            .returning(operations.c.operation_id)
+        )
+        await turn_gate.release(conn, story_id, operation_id)
+    turn_gate.wakeups.wake(story_id)
+    if moved is not None:
+        log.info("progressive turn %s ended settlement_incomplete: %s", operation_id, reason)
+    return moved is not None
+
+
+def unsettled_of(stage_log: Any) -> Mapping[str, Any] | None:
+    """#1114: the ``failed`` settlement entry of a progressive turn that ended
+    ``settlement_incomplete``, else ``None``."""
+    return next(
+        (
+            e
+            for e in _logged(stage_log)
+            if e.get("stage") == SETTLEMENT and e.get("status") == "failed"
+        ),
+        None,
+    )
 
 
 # -- resume (#213) -------------------------------------------------------------------------------
@@ -1017,6 +1087,11 @@ async def resume(
     lease_s = (await turn_gate.read_concurrency(db, story_id)).lease_s
     if not await turn_gate.take_over_staged(db, story_id, operation_id, lease_s):
         return Resumed(operation_id, stage)
+    if is_progressive_log(row.stage_log) and delivered_completion(row.stage_log):
+        # #1114 (ADR-241): its settlement's context died with the process that ran it; its
+        # message was delivered, so it ends completed, ``settlement_incomplete``.
+        await close_unsettled(db, story_id, operation_id, INTERRUPTED)
+        return Resumed(operation_id, StagedTurnStage.COMPLETED, (SETTLEMENT,), True)
     if is_progressive_log(row.stage_log):
         # #1113 (ADR-236, NFR-REL-1): its later primaries' render context died with the process
         # that ran it, so it ends incomplete at its last committed stage, never continued.
@@ -1325,6 +1400,7 @@ __all__ = [
     "POLL_S",
     "RECORDED",
     "RESPONSE",
+    "SETTLEMENT",
     "SETTLEMENT_CONFLICT",
     "SPEAKER",
     "STAGES",
@@ -1340,8 +1416,10 @@ __all__ = [
     "await_outcomes",
     "claim_all",
     "close_incomplete",
+    "close_unsettled",
     "complete_deterministically",
     "completed",
+    "delivered_completion",
     "delivered_of",
     "deterministic_outcome",
     "deterministic_texts",
@@ -1368,6 +1446,7 @@ __all__ = [
     "synchronous_of",
     "synchronous_rows",
     "unfinished",
+    "unsettled_of",
     "wait_of",
     "write_report",
 ]

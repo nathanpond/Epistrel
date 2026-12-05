@@ -36,7 +36,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232 |
 | FR-API | §17 | 092, 138 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186 |
@@ -50,7 +50,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225 |
-| NFR-DETERM | §20 | 045, 080 |
+| NFR-DETERM | §20 | 045, 080, 232 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225 |
@@ -294,6 +294,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
 | 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Current | — |
+| 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 
 ---
@@ -2822,6 +2823,29 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - `DatabaseUnavailable`'s docstring, `api/errors.py`'s module docs and its handler name the new reason. The OpenAPI tables already list `database_unavailable` on every route, so `docs/openapi.json` is unchanged.
 - Tests: `tests/integration/test_touch_deadlock.py` (the control: opposite-order waiting locks deadlock on real Postgres; the touch under the same interleaving returns at once and the writer commits; the complement: free rows are touched and counted; a failed flush is logged content-free and never raised; an inline touch's serialization failure is dropped at its savepoint; `lock_in_id_order` holds the lower id while it waits on the higher) and `tests/test_db.py` (40P01/40001 are `reason: conflict` with the pool kept; a lost connection and a statement timeout stay `connection`).
 
+### ADR-232 — Addressed primary selection and `max_primaries`
+
+**Status:** Accepted.
+**Context:** #1110, part of the Interactive latency epic (#1101). Each primary is a full render (about 8 s today, about 2.5 s at the target). ADR-031 names reactive roles as "the main latency lever". Most chat input addresses one or two characters, but a consumer that names the whole scene in `render_character_ids` pays for every render. The director's ordering call (`director_order`, FR-MULTI-6) could choose who speaks, but it is a model call of its own (about 1.5 s).
+**Decision:**
+- **Two story settings** (FR-MULTI-6,9,10), flat like the other multi-character settings: `primary_selection` (`requested` | `addressed`, default `requested`) and `max_primaries` (1 to 6, default `null`, unbounded). Both are prospective, are wired through `StorySettingsDefaults` with capability `multi_character` (kept `inactive` at genesis until the story runs per-character renders, #181), and are validated: an unknown value or an out-of-range cap is 422. The issue named them `multi.primaries` and `multi.max_primaries`. The flat names follow `interaction_mode`, `sequence_order` and `reactive_interjections`, and no story setting is nested by module.
+- **Selection is deterministic and makes no model call** (`orchestrator.structured.multi.select_primaries`). It runs in `resolve_structured_cast`, before the planner, so a demoted character is never budgeted. Under `addressed`, the primaries are the requested characters the player's input names or addresses, plus the turn actor, in request order. When the input addresses none of them, the first requested character is the primary. `max_primaries` then keeps the earliest selected primaries, under either value.
+- **Name matching reuses the epistemic model's resolution** (`core.epistemic.modeling.addressed`, over #1091's `_name_at`, its vocatives and its interaction verbs). The forms are a vocative in any sentence of the `say`, an interaction verb's party in the `do`, `@name` in any case, and the name in the text. A word two characters' names share names neither (#1091), so the whole cast is the matching universe. A vocative or a plain name counts only when written with its capital, and a capital that opens a sentence counts only as a vocative, so a name that is also an ordinary word ("Will you…", "I hope…") is not taken for one. One documented limit follows: a name that opens a sentence without being a vocative ("Ethan nods.") is not counted.
+- **Some characters are never demoted or cut by the cap:** a character whose stored role is a fixed `primary` (a fixed role is a bound, ADR-126), a request's `primary` role override, and a character an `own_character` input asks something of (#180, whose render resolves the request).
+- **Demoted characters react.** They leave the rendering list and take their ordinary present role, so their reactions are narrated by a primary's render with attribution (FR-MULTI-9). Escalation is unchanged (FR-MULTI-10). No new role source is added, so the `roles` response schema is unchanged.
+- **`turn_report.multi` adds `selected` and `demoted`** (character ids) only when the story selects (`addressed`, or a cap set). Under the defaults the report and every stored row are as before.
+
+**Alternatives considered:**
+- Selecting through the director's ordering call: it costs a model call of about 1.5 s, which defeats the purpose.
+- A second matcher over the player's text: it would drift from the resolution #1091 fixed.
+- Counting any capitalised word as a name: a common-word name opening a sentence would be taken for an address.
+- A new role source `demoted`: it would change the `roles` response contract for no gain over `default`.
+
+**Consequences:**
+- Under `requested` with no cap, a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1). No prompt template, steering constant or schema changed. Under `addressed`, fewer character renders run, and the primaries that render list the demoted characters in `## Others present` as data.
+- `docs/openapi.json` is regenerated for the story settings and the PATCH description.
+- Tests: `tests/test_m12_1110_selection.py` (the issue's plan, the common-word names Will and Hope, the forms of address, #1091 first and shared names, the actor and the never-demoted characters, the `requested` complement, the settings and their inactive values) and `tests/integration/test_m12_1110_addressed.py` (one render with no director call, the demoted characters reactive with a narrated reaction, the cap, the 422s, and the determinism-comparator complement with `addressed` as its contrast).
+
 ### ADR-233 — Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop
 
 **Status:** Accepted.
@@ -2845,7 +2869,6 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
 - No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
 - Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
-
 
 ---
 

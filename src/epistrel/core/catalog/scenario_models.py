@@ -82,11 +82,13 @@ from epistrel.core.settings_schema import (
     CAST_LIMIT_MIN,
     DEFAULT_MAX_CHARACTERS_AT_START,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
+    MAX_PRIMARIES_LIMIT,
     TIE_BREAK_PATTERN,
     DeploymentSettings,
     DirectiveSupport,
     IllustrationMode,
     PlayerView,
+    PrimarySelection,
     SequenceOrder,
     TurnConcurrency,
 )
@@ -760,6 +762,17 @@ class StorySettingsDefaults(ScenarioModel):
     """Whether reactive narration may give a reactive character a brief interjection
     (FR-MULTI-9; #176). ``null`` leaves the story's default (off). Needs per-character renders
     (#181)."""
+    primary_selection: Annotated[
+        PrimarySelection | None, FieldClass.configuration, Use.story_setting
+    ] = None
+    """Which of a turn's requested characters render as primaries (#1110, ADR-232):
+    ``requested`` or ``addressed``. ``null`` leaves the story's default (``requested``). Needs
+    per-character renders (#181: kept ``inactive`` until the story runs them)."""
+    max_primaries: Annotated[StrictInt | None, FieldClass.configuration, Use.story_setting] = Field(
+        default=None, ge=1, le=MAX_PRIMARIES_LIMIT
+    )
+    """The most primaries a turn renders (#1110, ADR-232), 1 to 6. ``null`` leaves the story's
+    default (unbounded). Needs per-character renders (#181)."""
     turn_concurrency: Annotated[
         TurnConcurrency | None, FieldClass.configuration, Use.story_setting
     ] = None

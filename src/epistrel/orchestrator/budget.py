@@ -49,14 +49,38 @@ entailment call cannot starve them, and
 unaffordable (``can_start``). Once an optional kind is refused, no less important kind runs
 after it in the turn (``denied``), so the degradation follows NFR-PERF-7's order. A Lite
 budget has no named slots and behaves as #69 planned it.
+
+**Overlapping calls** (#1116, ADR-238). Model calls may run at the same time inside one turn
+(#1117's speculation, checks run side by side), so nothing a call's accounting depends on is
+a single shared "current" value:
+
+- ``stage`` is read from a context variable: ``charging(kind)`` sets it for the block in the
+  current task only (a task started inside the block inherits it), so two tasks charge their
+  own kinds at once.
+- ``debit`` answers a ``Claim`` naming what it spent and the task that spent it, and
+  ``refund(claim)`` gives back exactly that claim. ``refund()`` with no claim (or with a
+  purpose) gives back the current task's latest claim, never another task's.
+- ``branch()`` opens a hold frame of the current task's own: inside it ``held``, ``hold`` and
+  ``release_to`` act on the frame, so a release (the snapshot-and-release pattern of the output
+  gate, the director, the repair ladder) never frees another task's held slots. A first attempt
+  spends its own frame's held slot, else the nearest enclosing one's; ``reserved_unspent``
+  counts the pool and every open frame; a frame's unspent slots are released when it closes.
+- ``run_branches`` runs coroutines concurrently, each in its own ``branch()`` and its own
+  ``recording()``, and merges their call logs into the turn's in branch order
+  (``orchestrator.ratings.suggest``'s pattern), whatever order they finish in.
+
+With no branch open and one task, every value and every call log is what it was before.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 from epistrel.core.errors import BudgetBelowSafetyMinimum, InvalidRequest
@@ -175,6 +199,48 @@ def lite_default_calls(guardrail_calls: int, primaries: int = 1, outcome: int = 
     )
 
 
+@dataclass(eq=False)
+class _Holds:
+    """Held slots of one scope: the turn's pool, or one ``branch()``'s frame (#1116)."""
+
+    held: int = 0
+    parent: _Holds | None = None
+    open: bool = True
+
+
+_STAGES: ContextVar[Mapping[object, str]] = ContextVar(
+    "turn_budget_stages", default=MappingProxyType({})
+)
+"""Each budget's ``charging`` kind in the current context (#1116), by the budget's key. Never
+mutated: ``charging`` sets a new mapping and resets it after."""
+_FRAMES: ContextVar[Mapping[object, _Holds]] = ContextVar(
+    "turn_budget_frames", default=MappingProxyType({})
+)
+"""Each budget's open ``branch()`` frame in the current context (#1116), by the budget's key."""
+
+
+def _task() -> object | None:
+    """The running task (``None`` outside an event loop): a claim's owner."""
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
+@dataclass(eq=False, frozen=True)
+class Claim:
+    """What one ``debit`` spent (#1116): ``refund(claim)`` gives back exactly this."""
+
+    kind: str | None
+    """The kind the call was charged to (``used_by_kind``)."""
+    spent: str | None
+    """``named:<kind>``, ``pending:<kind>``, ``held`` or ``None`` (the unreserved remainder)."""
+    holds: _Holds | None = field(default=None, repr=False)
+    """The scope a ``held`` slot came from (it goes back there, or to its nearest open one)."""
+    owner: object | None = field(default=None, repr=False)
+    """The task that made the call."""
+
+
 @dataclass
 class TurnBudget:
     """Calls remaining, the reserved guardrail calls, and the deadline for one turn (or one
@@ -186,8 +252,6 @@ class TurnBudget:
     used: int = 0
     reserved: dict[str, int] = field(default_factory=dict)
     """The guardrail calls G reserved at planning: ``guardrail_input``, ``guardrail_output``."""
-    held: int = 0
-    """Reserved slots not yet spent: only a first attempt may spend one."""
     embedding_calls: int = 0
     """The embedding calls the turn's retrievals made (a query, a rehydration batch; #141).
     Counted apart from ``used``: an embedding call is no model call of the cap (NFR-PERF-6
@@ -203,8 +267,6 @@ class TurnBudget:
     estimates: dict[str, float] = field(default_factory=dict)
     """#602: the estimate per kind (``KIND_PURPOSES``' purpose on the model it resolves to, at
     ``purpose_latency_estimates``); a kind missing here uses ``latency_estimate_s``."""
-    stage: str | None = None
-    """The kind the current calls are charged to (``charging``), over ``PURPOSE_KINDS``."""
     used_by_kind: dict[str, int] = field(default_factory=dict)
     released: int = 0
     """Named slots released unspent (#156)."""
@@ -217,13 +279,39 @@ class TurnBudget:
     its external outcome is excluded from ``turn_deadline``)."""
     paused_at: float | None = None
     """When the current pause began (``None``: the clock runs)."""
-    _claims: list[str | None] = field(default_factory=list, repr=False)
+    _claims: list[Claim] = field(default_factory=list, repr=False)
+    _pool: _Holds = field(default_factory=_Holds, init=False, repr=False)
+    """The turn's held slots outside every ``branch()`` (#1116)."""
+    _frames: list[_Holds] = field(default_factory=list, init=False, repr=False)
+    """The open ``branch()`` frames (#1116)."""
+    _key: object = field(default_factory=object, init=False, repr=False, compare=False)
+    """This budget's key in the context variables (#1116)."""
 
     def __post_init__(self) -> None:
         if self.max_calls is not None and self.max_calls < 0:
             raise ValueError("max_calls must be >= 0")
         if self.deadline_s is not None and self.deadline_s <= 0:
             raise ValueError("deadline_s must be > 0")
+
+    def _scope(self) -> _Holds:
+        """The current task's hold scope: its ``branch()`` frame, else the pool."""
+        return _FRAMES.get().get(self._key, self._pool)
+
+    @property
+    def held(self) -> int:
+        """Reserved slots not yet spent: only a first attempt may spend one. Inside a
+        ``branch()``, the branch's own (#1116)."""
+        return self._scope().held
+
+    @held.setter
+    def held(self, calls: int) -> None:
+        self._scope().held = calls
+
+    @property
+    def stage(self) -> str | None:
+        """The kind the current task's calls are charged to (``charging``), over
+        ``PURPOSE_KINDS``; a context variable, so concurrent tasks charge their own (#1116)."""
+        return _STAGES.get().get(self._key)
 
     @property
     def remaining_calls(self) -> int | None:
@@ -245,8 +333,9 @@ class TurnBudget:
 
     @property
     def reserved_unspent(self) -> int:
-        """Every reserved slot not yet spent: the held pool and the named slots."""
-        return self.held + self.named_unspent
+        """Every reserved slot not yet spent: the held pool, every open ``branch()``'s held
+        slots and the named slots."""
+        return self._pool.held + sum(f.held for f in self._frames) + self.named_unspent
 
     def can_afford(self, calls: int = 1) -> bool:
         """Whether ``calls`` more calls fit, held slots included (a first attempt); a named
@@ -321,47 +410,104 @@ class TurnBudget:
         return self._deny(kind)
 
     def hold(self, calls: int) -> None:
-        """Reserve ``calls`` more slots (unplanned work whose affordability was checked)."""
-        self.held += max(0, calls)
+        """Reserve ``calls`` more slots (unplanned work whose affordability was checked); inside
+        a ``branch()``, the branch's own (#1116)."""
+        scope = self._scope()
+        scope.held += max(0, calls)
 
     def release_to(self, calls: int) -> None:
-        """Release held slots down to ``calls`` (a phase finished without spending them)."""
-        self.held = min(self.held, max(0, calls))
+        """Release held slots down to ``calls`` (a phase finished without spending them); inside
+        a ``branch()``, only the branch's own (#1116)."""
+        scope = self._scope()
+        scope.held = min(scope.held, max(0, calls))
 
-    def debit(self, *, claim: bool = True, purpose: str | None = None) -> None:
+    @contextmanager
+    def branch(self) -> Iterator[None]:
+        """#1116: the block's holds are its own. ``held``, ``hold`` and ``release_to`` act on a
+        new frame (nested in the current one), so no release inside frees another task's held
+        slots, and none outside frees the block's. A first attempt inside spends the frame's
+        held slot, else the nearest enclosing scope's. Slots the block leaves unspent are
+        released when it ends. Run each concurrent task's work in one (``run_branches``)."""
+        frame = _Holds(parent=self._scope())
+        self._frames.append(frame)
+        token = _FRAMES.set({**_FRAMES.get(), self._key: frame})
+        try:
+            yield
+        finally:
+            _FRAMES.reset(token)
+            frame.open = False
+            frame.held = 0
+            self._frames = [f for f in self._frames if f is not frame]
+
+    def _holder(self) -> _Holds | None:
+        """The scope a first attempt's held slot comes from: the current task's frame, else the
+        nearest enclosing scope holding one (#1116); ``None`` when none does."""
+        scope: _Holds | None = self._scope()
+        while scope is not None and scope.held <= 0:
+            scope = scope.parent
+        return scope
+
+    def debit(self, *, claim: bool = True, purpose: str | None = None) -> Claim:
         """Count one call; ``claim``: a first attempt, which spends its kind's named slot, else
-        its kind's pre-allocation, else a held slot if any."""
+        its kind's pre-allocation, else a held slot if any. Answers the ``Claim`` that
+        ``refund`` gives back (#1116)."""
         self.used += 1
         kind = self.kind_of(purpose)
         if kind is not None:
             self.used_by_kind[kind] = self.used_by_kind.get(kind, 0) + 1
         spent: str | None = None
+        holds: _Holds | None = None
         if claim and kind is not None and self.named.get(kind, 0) > 0:
             self.named[kind] -= 1
             spent = f"named:{kind}"
         elif claim and kind is not None and self.pending.get(kind, 0) > 0:
             self.pending[kind] -= 1
             spent = f"pending:{kind}"
-        elif claim and self.held > 0:
-            self.held -= 1
+        elif claim and (holds := self._holder()) is not None:
+            holds.held -= 1
             spent = "held"
-        self._claims.append(spent)
+        made = Claim(kind, spent, holds, _task())
+        self._claims.append(made)
+        return made
 
-    def refund(self, purpose: str | None = None) -> None:
-        """Undo the latest debit: for a call the adapter refused before sending anything, or
-        for a ``response_format`` probe the endpoint rejected (#759). The probe was sent and
-        is recorded, but it decided nothing, so its slot goes to the fallback."""
+    def refund(self, claim: Claim | str | None = None) -> None:
+        """Undo a debit: for a call the adapter refused before sending anything, or for a
+        ``response_format`` probe the endpoint rejected (#759). The probe was sent and is
+        recorded, but it decided nothing, so its slot goes to the fallback.
+
+        ``claim`` (#1116): the ``Claim`` that ``debit`` answered, given back exactly (a claim
+        already given back is not given back twice). Without one (or with the call's purpose,
+        as before #1116), the current task's latest claim, never another task's."""
+        made: Claim | None
+        if isinstance(claim, Claim):
+            if not any(c is claim for c in self._claims):
+                return
+            self._claims = [c for c in self._claims if c is not claim]
+            made, kind = claim, claim.kind
+        else:
+            made, kind = self._latest_claim(), self.kind_of(claim)
         self.used = max(0, self.used - 1)
-        kind = self.kind_of(purpose)
         if kind is not None and self.used_by_kind.get(kind, 0) > 0:
             self.used_by_kind[kind] -= 1
-        spent = self._claims.pop() if self._claims else None
-        if spent == "held":
-            self.held += 1
+        spent = None if made is None else made.spent
+        if made is not None and spent == "held":
+            holds = made.holds
+            while holds is not None and not holds.open:
+                holds = holds.parent
+            (holds or self._pool).held += 1
         elif spent is not None:
             pool, name = spent.split(":", 1)
             target = self.named if pool == "named" else self.pending
             target[name] = target.get(name, 0) + 1
+
+    def _latest_claim(self) -> Claim | None:
+        """Take the current task's latest claim off the claim list (``None`` when it has
+        none)."""
+        owner = _task()
+        for i in range(len(self._claims) - 1, -1, -1):
+            if self._claims[i].owner is owner:
+                return self._claims.pop(i)
+        return None
 
     def reserve(self, kind: str, calls: int) -> None:
         """Add ``calls`` owner-only slots of ``kind`` (#156)."""
@@ -403,13 +549,13 @@ class TurnBudget:
 
     @contextmanager
     def charging(self, kind: str) -> Iterator[None]:
-        """Charge the calls made inside to ``kind`` (a stage the purpose does not name)."""
-        before = self.stage
-        self.stage = kind
+        """Charge the calls made inside to ``kind`` (a stage the purpose does not name): in the
+        current task (and the tasks it starts inside the block) only (#1116)."""
+        token = _STAGES.set({**_STAGES.get(), self._key: kind})
         try:
             yield
         finally:
-            self.stage = before
+            _STAGES.reset(token)
 
     def remaining_s(self) -> float | None:
         """Seconds until the deadline (negative once passed); ``None`` when unbounded. The time
@@ -465,6 +611,41 @@ class TurnBudget:
             },
             "used": self.used,
         }
+
+
+async def run_branches[T](
+    budget: TurnBudget, branches: Sequence[Callable[[], Awaitable[T]]]
+) -> list[T]:
+    """#1116: run ``branches`` concurrently, each in a task of its own inside its own
+    ``budget.branch()`` and its own ``recording()``, and answer their results in branch order.
+    Their call logs join the operation's (``metrics.merge``) in branch order, not completion
+    order, once every branch has ended, whether it succeeded, failed or was cancelled. When one
+    fails, the others are cancelled and the first failure in branch order is raised."""
+    # Imported here: ``orchestrator.models`` imports this module (through ``access``).
+    from epistrel.orchestrator.models import metrics
+
+    logs: list[metrics.CallLog | None] = [None] * len(branches)
+    errors: dict[int, Exception] = {}
+
+    async def run(index: int, branch: Callable[[], Awaitable[T]]) -> T:
+        with budget.branch(), metrics.recording() as log:
+            logs[index] = log
+            try:
+                return await branch()
+            except Exception as exc:
+                errors[index] = exc
+                raise
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(run(i, b)) for i, b in enumerate(branches)]
+    except BaseExceptionGroup:
+        if errors:
+            raise errors[min(errors)] from None
+        raise
+    finally:
+        metrics.merge(log for log in logs if log is not None)
+    return [task.result() for task in tasks]
 
 
 def counted_embedder[**P, R](
@@ -564,9 +745,11 @@ __all__ = [
     "REPAIR",
     "SALIENCE",
     "TIME_ESTIMATION",
+    "Claim",
     "TurnBudget",
     "counted_embedder",
     "effective_max_calls",
     "lite_default_calls",
     "plan_lite_budget",
+    "run_branches",
 ]

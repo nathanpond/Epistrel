@@ -444,7 +444,14 @@ from epistrel.orchestrator.repair.ladder import (
     drop_plan,
 )
 from epistrel.orchestrator.repair.ladder import SAFE_FALLBACK as REPAIR_FALLBACK
-from epistrel.orchestrator.structured import clocking, multi, planner, stopping, turn_edges
+from epistrel.orchestrator.structured import (
+    clocking,
+    multi,
+    planner,
+    progressive,
+    stopping,
+    turn_edges,
+)
 from epistrel.orchestrator.structured import copies as copy_check
 from epistrel.orchestrator.structured import effects as state_effects
 from epistrel.orchestrator.structured import player_authority as authority_rules
@@ -3111,6 +3118,7 @@ async def repair_turn(
     copies: copy_check.Scope | None = None,
     copy_before: Checked | None = None,
     candidate_findings: Callable[[TurnBeat], list[CheckedClaim]] | None = None,
+    fixed: frozenset[int] = frozenset(),
 ) -> Checked:
     """FR-REPAIR-1..4 and FR-VERIFY-12 over the turn's verified beats (#151): every rendered
     beat with a claim that ``needs_repair`` goes to ``orchestrator.repair.ladder``, in beat
@@ -3135,7 +3143,8 @@ async def repair_turn(
     to the ladder with its other violations (a deceptive or joking ``say`` too), or, with the
     repair module off, is dropped (``ladder.copy_dropped``). #1035: ``candidate_findings`` (a
     staged turn's outcome step: its sentences asserting an unsettled change) is checked again
-    over every repair candidate, so a regeneration repeating the claim is rejected."""
+    over every repair candidate, so a regeneration repeating the claim is rejected. ``fixed``
+    (#1112): a progressive turn's settled beats, which the drop rule never drops."""
     if rendered.finish_reason == "fallback":
         return checked
     repairing = repair_on(configuration)
@@ -3290,13 +3299,13 @@ async def repair_turn(
         _merge_repair(checked, result)
         checked.degradation += result.degradation
     if ladder is None:
-        drop_fallbacks(checked, stage, before)
+        drop_fallbacks(checked, stage, before, fixed)
         return checked
     regenerated = set(ladder.regenerated)
     for render in ladder.renders:
         checked.repair_renders.append(render in regenerated)
         count_repair_render(render in regenerated)
-    drop_fallbacks(checked, stage, before)
+    drop_fallbacks(checked, stage, before, fixed)
     return checked
 
 
@@ -3318,19 +3327,26 @@ def render_key(beat: TurnBeat, follow_up: frozenset[int] = frozenset()) -> str:
 
 
 def drop_fallbacks(
-    checked: Checked, stage: TurnStage | None = None, before: Checked | None = None
+    checked: Checked,
+    stage: TurnStage | None = None,
+    before: Checked | None = None,
+    fixed: frozenset[int] = frozenset(),
 ) -> None:
     """#1014 (FR-REPAIR-5): the drop rule over ``checked`` (``ladder.drop_plan``; ``before``'s
     beats and repairs counted, never dropped): each fallback line whose speaker has a real line
     in the turn, or already keeps one fallback line, leaves the turn (and the turn's stage, when
     it was staged), reported ``repair_dropped``. The flat ``degradation`` keeps
-    ``safe_fallback`` only while a repair still reports it."""
-    plan = drop_plan(
-        checked.beats,
-        checked.repairs,
-        earlier=() if before is None else before.beats,
-        earlier_results=() if before is None else before.repairs,
-    )
+    ``safe_fallback`` only while a repair still reports it. ``fixed`` (#1112, ADR-236): a
+    progressive turn's settled beats in ``checked``, counted like ``before``'s, never dropped."""
+    earlier = [] if before is None else [*before.beats]
+    earlier_results = [] if before is None else [*before.repairs]
+    beats, results = list(checked.beats), list(checked.repairs)
+    if fixed:
+        earlier += [b for b in beats if b.beat in fixed]
+        earlier_results += [r for r in results if r.original.beat in fixed]
+        beats = [b for b in beats if b.beat not in fixed]
+        results = [r for r in results if r.original.beat not in fixed]
+    plan = drop_plan(beats, results, earlier=earlier, earlier_results=earlier_results)
     if not plan:
         return
     for result, cause in plan:
@@ -3519,6 +3535,9 @@ async def validate_perception(
     read: TurnRead,
     checked: Checked,
     settings: ProfileSettings,
+    *,
+    earlier: Sequence[TurnBeat] = (),
+    fixed: frozenset[int] = frozenset(),
 ) -> Checked:
     """The rendered beats' perception qualifiers validated before staging (FR-TURN-13; #161):
     at perception ``full``, each beat's qualifiers against the scene at the turn's start
@@ -3526,18 +3545,22 @@ async def validate_perception(
     place's name is resolved to its id). A qualifier that cannot be honored is dropped (#151's
     rung 1: the beat stands with ``repaired_from`` ``(1, cosmetic)``, its text unchanged, and
     the beat as rendered is staged as ``render_rejected``); below ``full`` the qualifiers are
-    ignored and kept as declared."""
+    ignored and kept as declared. #1112 (ADR-236): a progressive turn validates each primary's
+    beats at its settle, after the topology ``earlier`` (the settled beats before them)
+    declares, and leaves its settled beats (``fixed``) as they settled."""
     if scene_loader.level_of(settings) != perception.FULL:
         return checked
-    if all(b.qualifiers.empty for b in checked.beats):
+    if all(b.qualifiers.empty or b.beat in fixed for b in checked.beats):
         return checked
     async with db.connect() as conn:
         state = await scene_loader.load_scene_state(conn, story_id, read.turn)
         places = await _place_ids(conn, story_id)
+    for beat in sorted(earlier, key=lambda b: b.beat):
+        state = _declared_topology(state, beat)
     beats: list[TurnBeat] = []
     for beat in sorted(checked.beats, key=lambda b: b.beat):
         q = beat.qualifiers
-        if q.empty:
+        if q.empty or beat.beat in fixed:
             beats.append(beat)
         else:
             if q.location is not None and q.location not in state.places:
@@ -4211,12 +4234,15 @@ COMPOSITION_CAUSE = "composition"
 POLISH_BUDGET_CAUSE = "budget"
 
 
-def composition_detection_calls(configuration: StoryProfile, config: DetectionConfig) -> int:
+def composition_detection_calls(
+    configuration: StoryProfile, config: DetectionConfig, *, polish: bool = True
+) -> int:
     """C: the composed message's detection calls, one when the polish pass is on and the
     story's verification runs the model layer (a deterministic assembly adds no new text, so
-    the call is only ever spent on a polished message)."""
-    polish = configuration.settings.repair.polish.enabled
-    return 1 if polish and config.extraction_on else 0
+    the call is only ever spent on a polished message). ``polish=False`` (#1112: a progressive
+    turn, never polished): none."""
+    polishing = polish and configuration.settings.repair.polish.enabled
+    return 1 if polishing and config.extraction_on else 0
 
 
 def _composition_speaker(viewpoint: str, player_id: str | None) -> str:
@@ -4245,11 +4271,14 @@ async def compose_turn(
     reserved: bool,
     heard: Heard | None = None,
     outcome_check: Callable[[str], Sequence[tuple[int, int]]] | None = None,
+    polish: bool = True,
 ) -> composing.Composition:
     """The turn's message for ``viewpoint`` (``orchestrator.compose.compose``) from its
     post-repair beats: the polish under #68's output gate and the final check, or the
     deterministic assembly (see the module docstring). ``heard`` (#177): the beats the
-    viewpoint receives and those the audience filter withheld (``audience_of``)."""
+    viewpoint receives and those the audience filter withheld (``audience_of``). ``polish``
+    (#1112, ADR-236): ``False`` for a progressive turn, whose message is the deterministic
+    assembly of its delivered parts."""
     settings = configuration.settings
     routes = routes_of(settings)
     policies = output_policies(context, render_ids)
@@ -4329,9 +4358,9 @@ async def compose_turn(
         output_ok=output_ok,
         deterministic_ok=deterministic_ok,
         fallback_text=safe,
-        polish_on=settings.repair.polish.enabled,
+        polish_on=polish and settings.repair.polish.enabled,
         assisted_checks=assisted,
-        detection_calls=composition_detection_calls(configuration, base_config),
+        detection_calls=composition_detection_calls(configuration, base_config, polish=polish),
         hidden=hidden,
         max_chars=length_chars(read.resolved.max_tokens),
         withheld=[] if heard is None else heard.withheld,
@@ -4463,14 +4492,24 @@ async def reconcile_checked(
     order: Sequence[str],
     firsts: Sequence[int],
     settled: Sequence[tuple[int, int]] = (),
+    earlier: Checked | None = None,
+    fixed: frozenset[int] = frozenset(),
 ) -> reconcile_rules.Reconciliation:
     """The turn's concurrent commitments reconciled (``orchestrator.structured.reconcile``)
     and the losers rewritten in ``checked``: a losing ``do`` as an attempt (#151's rung 2, its
     claims, canon requests and mentions gone, a ``render_rejected`` record), a losing
-    ``latent``'s canon write dropped, any other loser's canon request dropped."""
-    renders = _render_index(checked.beats, firsts)
+    ``latent``'s canon write dropped, any other loser's canon request dropped. #1112
+    (ADR-236): a progressive turn's settled beats are a fixed overlay, never a loser: those of
+    ``fixed`` in ``checked``, and every beat of ``earlier`` (the primaries settled before
+    ``checked``'s, at its settle)."""
+    prior = [] if earlier is None else list(earlier.beats)
+    beats = [*prior, *checked.beats]
+    renders = _render_index(beats, firsts)
     commitments = reconcile_rules.commitments_of(
-        checked.requests, checked.latent, checked.beats, render_of=renders
+        [*(() if earlier is None else earlier.requests), *checked.requests],
+        [*(() if earlier is None else earlier.latent), *checked.latent],
+        beats,
+        render_of=renders,
     )
     if len(commitments) < 2:
         return reconcile_rules.Reconciliation()
@@ -4482,7 +4521,13 @@ async def reconcile_checked(
         else set()
     )
     found = reconcile_rules.reconcile_turn(
-        commitments, mode=mode, registry=registry, order=order, saw=saw, settled=settled
+        commitments,
+        mode=mode,
+        registry=registry,
+        order=order,
+        saw=saw,
+        settled=settled,
+        fixed=fixed | {b.beat for b in prior},
     )
     if not found.pairs:
         return found
@@ -4510,6 +4555,20 @@ async def reconcile_checked(
         checked.requests = [r for r in checked.requests if (r.beat, r.claim_id) not in dropped]
     log.debug("reconciled turn: %d pairs", len(found.pairs))
     return found
+
+
+def _joined_reconciliations(
+    found: Sequence[reconcile_rules.Reconciliation],
+) -> reconcile_rules.Reconciliation:
+    """#1112: a progressive turn's reconciliations (each primary's at its settle, then the
+    follow-up's) as the turn's one."""
+    return reconcile_rules.Reconciliation(
+        pairs=tuple(p for r in found for p in r.pairs),
+        attempts=tuple(sorted({n for r in found for n in r.attempts})),
+        dropped_latents=frozenset(x for r in found for x in r.dropped_latents),
+        dropped_requests=frozenset(x for r in found for x in r.dropped_requests),
+        contested={n: o for r in found for n, o in r.contested.items()},
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -4667,10 +4726,14 @@ async def audience_of(
     do: str | None,
     input_qualifiers: perception.Qualifiers,
     mode: str = perception.SEQUENTIAL,
+    bounds: Sequence[int] = (),
 ) -> Heard:
     """The turn's beats as ``viewpoint`` receives them, before the commit (FR-RESP-13;
     ``core.epistemic.audience.filter_for_viewpoint``): routed over the scene at the turn's
-    start, the channels and barriers its beats declare and the moves its canon writes stage."""
+    start, the channels and barriers its beats declare and the moves its canon writes stage.
+    ``bounds`` (#1112, ADR-236): a progressive turn's settled parts (each one's last beat), each
+    filtered forward-only (``progressive.forward_filter``): a later beat's channel or barrier
+    never re-filters an earlier part."""
     level = scene_loader.level_of(settings)
     beats = [b for b in checked.beats if b.beat > 1]
     stated = audience_rules.audience_filter_of(viewpoint, level, player_view)
@@ -4680,6 +4743,7 @@ async def audience_of(
         state, _ = await scene_loader.load_scene(conn, story_id, read.turn)
         moves = await _staged_moves(conn, story_id, checked)
         names, places = await records.places_and_names(conn, story_id)
+    start = state
     state = perception.with_declared(
         state,
         [c.proposition for b in checked.beats for c in b.declared if c.verdict != "contradicted"],
@@ -4711,16 +4775,33 @@ async def audience_of(
         last = index == len(heard) - 1 or heard[index + 1].beat != item.beat
         if last and moves.get(item.beat):
             heard[index] = replace(item, moves=moves[item.beat])
-    filtered = audience_rules.filter_for_viewpoint(
-        heard,
-        viewpoint,
-        scene=state,
-        level=level,
-        names=names,
-        places=places,
-        player_view=player_view,
-        mode=mode,
-    )
+    if bounds:
+        filtered = progressive.forward_filter(
+            heard,
+            viewpoint,
+            scene=start,
+            declared={
+                b.beat: [c.proposition for c in b.declared if c.verdict != "contradicted"]
+                for b in checked.beats
+            },
+            bounds=bounds,
+            level=level,
+            names=names,
+            places=places,
+            player_view=player_view,
+            mode=mode,
+        )
+    else:
+        filtered = audience_rules.filter_for_viewpoint(
+            heard,
+            viewpoint,
+            scene=state,
+            level=level,
+            names=names,
+            places=places,
+            player_view=player_view,
+            mode=mode,
+        )
     shown: list[TurnBeat] = []
     for seen in filtered.seen:
         source = seen.beat.source
@@ -4973,12 +5054,15 @@ async def play(
     staged_ctx: list[SimpleNamespace] = []
     """#212: what the completion stage needs of the attempt whose intent committed."""
 
-    def check_states(target: Checked, stage_: TurnStage | None) -> None:
+    def check_states(
+        target: Checked, stage_: TurnStage | None, only: frozenset[int] | None = None
+    ) -> None:
         """#187: ``target``'s State findings, recomputed (the dry-run over the snapshot and
         the turn's earlier effects, and the narrated changes), as claims of their beats; #188:
-        an effect above a cap is first rewritten down to it."""
+        an effect above a cap is first rewritten down to it. ``only`` (#1112): the beats whose
+        findings are recomputed (a progressive turn's settled beats are final)."""
         target.beats, capped = state_effects.cap(
-            books[0], target.beats, stage_, simultaneous=simultaneous_turn[0]
+            books[0], target.beats, stage_, simultaneous=simultaneous_turn[0], only=only
         )
         for f in capped:
             state_capped[(f.beat, f.effect or 0)] = f
@@ -4987,6 +5071,7 @@ async def play(
             books[0],
             target.beats,
             stage_,
+            only=only,
             simultaneous=simultaneous_turn[0],
             claims=target.checked,
         )
@@ -5002,16 +5087,22 @@ async def play(
                 conn, read_set, books[0], target.beats, stage_, turn=turn
             )
 
-    def settle_states(target: Checked, stage_: TurnStage | None) -> None:
+    def settle_states(
+        target: Checked, stage_: TurnStage | None, only: frozenset[int] | None = None
+    ) -> None:
         """#187: what the ladder left (an attempt's effects, a beat it could not run for) is
         settled deterministically, as the deterministic rung's repair (``ladder.settled``): an
         attempt carries no effect, a refused effect is narrated as refused, an unresolved or
-        undeclared change is removed; whatever still does not fit loses its effects."""
+        undeclared change is removed; whatever still does not fit loses its effects. ``only``
+        (#1112): the beats settled (a progressive turn's earlier ones settled already)."""
         target.beats = [
-            replace(b, effects=()) if b.attempt and b.effects else b for b in target.beats
+            replace(b, effects=())
+            if b.attempt and b.effects and (only is None or b.beat in only)
+            else b
+            for b in target.beats
         ]
         for _ in range(3):
-            check_states(target, stage_)
+            check_states(target, stage_, only)
             open_: dict[int, list[CheckedClaim]] = {}
             for c in target.checked:
                 if state_effects.is_state_claim(c):
@@ -5025,7 +5116,7 @@ async def play(
                 )
                 _merge_repair(target, result)
         # Never commit an effect that still does not fit.
-        check_states(target, stage_)
+        check_states(target, stage_, only)
         stuck = {c.claim.beat for c in target.checked if state_effects.is_state_claim(c)}
         target.beats = [replace(b, effects=()) if b.beat in stuck else b for b in target.beats]
         target.checked = [c for c in target.checked if not state_effects.is_state_claim(c)]
@@ -5049,16 +5140,20 @@ async def play(
         steps: Mapping[int, Sequence[int]],
         player_last: int,
         stage_: TurnStage | None,
+        only: frozenset[int] | None = None,
     ) -> set[int]:
         """#196 (FR-CLOCK-9,16,17): the turn's cut over the beats so far (``before``, then
         ``target``'s). A stop inside a skip of one of ``target``'s renders marks its first beat
         past the cutoff for the ladder (``time_stop``) and drops its later ones; a pacing clamp
-        surfaces the event to the later renders. Answers the beats to repair."""
+        surfaces the event to the later renders. Answers the beats to repair. ``only`` (#1112):
+        the beats of ``target`` it may mark or drop (a progressive turn's settled beats are
+        final)."""
         schedule, read_clock = schedules[0], books[0].clock
         if schedule is None or read_clock is None:
             return set()
-        mine = {b.beat for b in target.beats}
-        beats = [*(b for b in before if b.beat not in mine), *target.beats]
+        numbers = {b.beat for b in target.beats}
+        mine = numbers if only is None else numbers & only
+        beats = [*(b for b in before if b.beat not in numbers), *target.beats]
         created = (
             stopping.created_events(
                 target.requests, schedule.minute_zero, [c.id for c in story.cast], schedule.grace
@@ -5105,19 +5200,26 @@ async def play(
         )
         return {m.beat for m in marks}
 
-    def reach_stops(target: Checked) -> None:
+    def reach_stops(target: Checked, only: frozenset[int] | None = None) -> None:
         """#196: each beat repaired under a cutoff reaches it exactly (``stopping.reach``); one
         the ladder could not run for (its repair module off) is settled: dropped, its text past
-        the cutoff never committed."""
+        the cutoff never committed. ``only`` (#1112): the beats it may change."""
         stuck: dict[int, list[CheckedClaim]] = {}
         for c in target.checked:
             finding = None if c.result is None else c.result.state_finding
-            if finding is not None and finding.tag == TIME_STOP and c.claim.beat is not None:
+            if (
+                finding is not None
+                and finding.tag == TIME_STOP
+                and c.claim.beat is not None
+                and (only is None or c.claim.beat in only)
+            ):
                 stuck.setdefault(c.claim.beat, []).append(c)
         for b in [b for b in target.beats if b.beat in stuck]:
             _merge_repair(target, repair_ladder.settled(b, stuck[b.beat]))
         target.beats = [
-            stopping.reach(b, stop_marks[b.beat]) if b.beat in stop_marks else b
+            stopping.reach(b, stop_marks[b.beat])
+            if b.beat in stop_marks and (only is None or b.beat in only)
+            else b
             for b in target.beats
         ]
 
@@ -5253,19 +5355,28 @@ async def play(
             _merge_repair(target, repair_ladder.settled(beat, claims))
         skip_text.update({b.beat: b.text for b in target.beats if b.beat in scanned})
 
-    def settle_skips(target: Checked) -> None:
+    def settle_skips(target: Checked, only: frozenset[int] | None = None) -> None:
         """#199: each beat whose skip was refused stays in the present: one the ladder could
         not run for (its repair module off) is settled by the deterministic rung (its skip's
-        sentence removed), and every such beat keeps no skip of its own."""
+        sentence removed), and every such beat keeps no skip of its own. ``only`` (#1112): the
+        beats it may change."""
         stuck: dict[int, list[CheckedClaim]] = {}
         for c in target.checked:
             finding = None if c.result is None else c.result.state_finding
-            if finding is not None and finding.tag == UNPROMPTED_SKIP and c.claim.beat is not None:
+            if (
+                finding is not None
+                and finding.tag == UNPROMPTED_SKIP
+                and c.claim.beat is not None
+                and (only is None or c.claim.beat in only)
+            ):
                 stuck.setdefault(c.claim.beat, []).append(c)
         for b in [b for b in target.beats if b.beat in stuck]:
             _merge_repair(target, repair_ladder.settled(b, stuck[b.beat]))
         target.beats = [
-            skipping.stripped(b) if b.beat in refused_skips else b for b in target.beats
+            skipping.stripped(b)
+            if b.beat in refused_skips and (only is None or b.beat in only)
+            else b
+            for b in target.beats
         ]
 
     async def stage_render(
@@ -5846,6 +5957,47 @@ async def play(
             mode=multi.SIMULTANEOUS if simultaneous else multi.SEQUENTIAL,
         )
         staging[:] = [turn_stage]
+        # #1112 (ADR-236): under ``delivery = progressive`` each primary's beats are final when
+        # it settles (``orchestrator.structured.progressive``); never in a simultaneous turn.
+        progressive_turn = progressive.is_progressive(story.settings, simultaneous=simultaneous)
+        parts: list[progressive.Part] = []
+        """#1112: each primary's beats as it settled, in settle order."""
+        reconciliations: list[reconcile_rules.Reconciliation] = []
+        """#1112: each primary's reconciliation against the beats settled before it."""
+        if progressive_turn:
+            state_settled.clear()
+
+        async def settle_primary(k: int, checked_k: Checked, earlier: Checked | None) -> Checked:
+            """#1112 (ADR-236): the steps that run over the whole turn under ``whole`` delivery,
+            run over primary ``k``'s beats at its settle: its reconciliation against the beats
+            settled before it (a fixed overlay: its own beat is the one rewritten), its State
+            settlement and its perception validation."""
+            firsts_k = [
+                f for f in (turn_stage.render_of(p.id) for p in order[: k + 1]) if f is not None
+            ]
+            reconciliations.append(
+                await reconcile_checked(
+                    db,
+                    story_id,
+                    read,
+                    checked_k,
+                    mode=multi.SEQUENTIAL,
+                    order=[p.id for p in order],
+                    firsts=firsts_k or [2],
+                    earlier=earlier,
+                )
+            )
+            if book.on:
+                settle_states(checked_k, turn_stage)
+            return await validate_perception(
+                db,
+                story_id,
+                read,
+                checked_k,
+                settings,
+                earlier=() if earlier is None else earlier.beats,
+            )
+
         turn_narration: list[TurnBeat] = []
         """#175: the narrator's narration, part of the starting state every primary sees."""
         report_multi = multi.MultiReport(
@@ -6340,10 +6492,13 @@ async def play(
                             do=do,
                             read_set=read_set,
                         )
-                    if not last:
+                    # #1112 (ADR-236): under progressive delivery the last primary settles here
+                    # too, before the follow-up renders.
+                    settling = not last or progressive_turn
+                    if settling:
                         # #199: the render's skips decided before the due events see them.
                         await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
-                    if not last and not simultaneous:
+                    if settling and not simultaneous:
                         # #196 (FR-CLOCK-17): the render's advances checked against the due events
                         # before it is staged, so a later primary renders after the cutoff.
                         time_stops(
@@ -6357,7 +6512,7 @@ async def play(
                             player_last=1 + len(split.narrated),
                             stage_=None,
                         )
-                    if not last:
+                    if settling:
                         # FR-MULTI-11: the beat that fails verification is repaired alone, before
                         # the next primary renders and sees it.
                         checked_k = await repair_turn(
@@ -6385,22 +6540,38 @@ async def play(
                             # against the earlier renders' (and its own render's earlier) beats.
                             copies=copy_scope if len(order) > 1 else None,
                             copy_before=merged,
+                            # #1112: the earlier primaries' beats are settled: never dropped.
+                            before=merged if progressive_turn else None,
                         )
                         # #638: a beat the ladder rewrote is decided again for any skip it brings.
                         await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
                         settle_skips(checked_k)
                         reach_stops(checked_k)
+                        if progressive_turn:
+                            checked_k = await settle_primary(k, checked_k, merged)
                         checked_k.staged = _restaged(
                             () if merged is None else merged.staged, checked_k
                         )
                         if simultaneous and k == 0:
                             starting[:] = _starting_overlay(rendered_k, checked_k)
-                        # #175: a simultaneous primary's beats are staged for adjudication only; no
-                        # later primary perceives them or forms a belief from them.
-                        await stage_render(
-                            turn_stage, read_k, checked_k, () if simultaneous else order[k + 1 :]
-                        )
+                        if not last:
+                            # #175: a simultaneous primary's beats are staged for adjudication
+                            # only; no later primary perceives them or forms a belief from them.
+                            await stage_render(
+                                turn_stage,
+                                read_k,
+                                checked_k,
+                                () if simultaneous else order[k + 1 :],
+                            )
                     merged = checked_k if merged is None else _merge_checked(merged, checked_k)
+                    if progressive_turn:
+                        if merged is not checked_k:
+                            # #1112: its perception validation's repairs, made at its settle.
+                            merged.perception_repairs += checked_k.perception_repairs
+                            merged.qualifier_rejected += checked_k.qualifier_rejected
+                        part = progressive.Part(k, primary.id, tuple(checked_k.beats))
+                        parts.append(part)
+                        progressive.settled(op.operation_id, part)
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)
                     next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
@@ -6410,6 +6581,10 @@ async def play(
         assert merged is not None  # noqa: S101 - every turn renders a primary
         checked = merged
         sequential = len(order) > 1  # #176: an escalation renders another primary
+        settled_beats: frozenset[int] = (
+            frozenset(b.beat for b in checked.beats) if progressive_turn else frozenset()
+        )
+        """#1112: a progressive turn's settled beats (every primary's), final from here on."""
         # #541: the follow-up, repair and composition checks see the whole turn's audience.
         context = await turn_guard(db, story_id, read, [p.id for p in order], checked)
         if turn_roles is not None:
@@ -6426,7 +6601,10 @@ async def play(
                 settings, await read_section(conn, VerifySettings)
             )
         reserved = composing.reserve_detection(
-            budget, composition_detection_calls(configuration, detection_config)
+            budget,
+            composition_detection_calls(
+                configuration, detection_config, polish=not progressive_turn
+            ),
         )
         following = time.perf_counter()
         clock.begin("render")
@@ -6448,9 +6626,16 @@ async def play(
             clock=clock,
             book=book,
         )
+        unsettled: frozenset[int] | None = (
+            frozenset(b.beat for b in checked.beats if b.beat not in settled_beats)
+            if progressive_turn
+            else None
+        )
+        """#1112: under progressive delivery the turn-wide steps from here change only the
+        follow-up's beats (``None``: every beat, ``whole``)."""
         # #187: the whole turn's effects, the follow-up's included, dry-run again.
         await read_states(checked, turn_stage, read_k.turn)
-        check_states(checked, turn_stage)
+        check_states(checked, turn_stage, unsettled)
         # #199: the last render's and the follow-up's skips, decided before the due events.
         await time_skips(read_k, checked, [])
         if not simultaneous:
@@ -6462,6 +6647,7 @@ async def play(
                 steps=_declared_steps(checked),
                 player_last=1 + len(split.narrated),
                 stage_=turn_stage,
+                only=unsettled,
             )
         # The follow-up render's own time; its check's is in its stages already.
         checked_s = clock.total(("normalize", "detection", "verify", "entailment")) - checked_s
@@ -6487,7 +6673,9 @@ async def play(
             narrator_inputs=prompts.narrator_inputs(
                 narrator_sections, read.actor, say=say, do=do, budget=budget_tokens
             ),
-            only=None
+            only=unsettled
+            if progressive_turn
+            else None
             if not sequential
             else frozenset(
                 {
@@ -6503,11 +6691,12 @@ async def play(
             follow_up_render=sequential,
             # #1013: the last primary's beats, then the follow-up's, checked for copied lines.
             copies=copy_scope if sequential else None,
+            fixed=settled_beats,
         )
         # #638: a beat the ladder rewrote is decided again for any skip it brings.
         await time_skips(read_k, checked, [])
-        settle_skips(checked)
-        reach_stops(checked)
+        settle_skips(checked, unsettled)
+        reach_stops(checked, unsettled)
         clock.add("repair", time.perf_counter() - repairing)
         if simultaneous:
             # #175 (FR-MULTI-8): detect → tie-break → repair the losers as attempts.
@@ -6535,10 +6724,16 @@ async def play(
             order=[p.id for p in order],
             firsts=firsts or [2],
             settled=settled_pairs,
+            fixed=settled_beats,
         )
+        rewritten_beats = reconciliation.attempts
+        if progressive_turn:
+            # #1112: the turn's reconciliation is each primary's at its settle, then the
+            # follow-up's against them all.
+            reconciliation = _joined_reconciliations([*reconciliations, reconciliation])
         reconciled[:] = [reconciliation]
         reconcile_s = time.perf_counter() - reconciling
-        for number in reconciliation.attempts:
+        for number in rewritten_beats:
             staged = turn_stage.get(number)
             rewritten = next((b for b in checked.beats if b.beat == number), None)
             if staged is not None and rewritten is not None:
@@ -6592,9 +6787,10 @@ async def play(
                 elif staged is not None:
                     turn_stage.drop(number)
         # #187: what the ladder left is settled; only effects that fit are committed.
-        state_settled.clear()
+        if not progressive_turn:
+            state_settled.clear()  # #1112: a progressive turn's primaries settled theirs
         if book.on:
-            settle_states(checked, turn_stage)
+            settle_states(checked, turn_stage, unsettled)
         # #180: whether each requested character complied, from its verified beats.
         authority_rules.outcomes(split, checked.beats, list(read.names.values()))
         # #163: who the turn models (after verify/repair, before routing), their ages found.
@@ -6615,7 +6811,9 @@ async def play(
         scene_loader.remember_level(
             read_set, scene_loader.level_of(settings), cascade=len(order) > 1 and not simultaneous
         )
-        checked = await validate_perception(db, story_id, read, checked, settings)
+        checked = await validate_perception(
+            db, story_id, read, checked, settings, fixed=settled_beats
+        )
         # #177: the player's whisper's repairs, validated before the renders (#572).
         checked.perception_repairs[:0] = list(input_repairs)
         # #162: salient witnesses' testimony, adjudicated as optional work before the polish.
@@ -6670,8 +6868,18 @@ async def play(
             do=do,
             input_qualifiers=input_qualifiers[0],
             mode=perception.SIMULTANEOUS if simultaneous else perception.SEQUENTIAL,
+            # #1112: a progressive turn's parts are filtered forward-only.
+            bounds=progressive.boundaries(parts) if progressive_turn else (),
         )
         heard_state[:] = [heard]
+        if progressive_turn:
+            # #1112: ``turn_report.multi``'s parts: each primary's beats as it settled, then
+            # the follow-up's.
+            follow = sorted(b.beat for b in checked.beats if b.beat not in settled_beats)
+            report_multi.parts = [
+                {"character_id": p.character_id, "beats": sorted(b.beat for b in p.beats)}
+                for p in parts
+            ] + ([{"character_id": None, "beats": follow}] if follow else [])
         # #541: the follow-up's beats may have brought someone in.
         context = await turn_guard(db, story_id, read, [p.id for p in order], checked)
         composition: composing.Composition | None = None
@@ -6694,6 +6902,8 @@ async def play(
                 # #209 (FR-EXT-15): a composed sentence asserting a requested change's outcome
                 # fails.
                 outcome_check=state_effects.outcome_check(books[0], checked.beats),
+                # #1112 (ADR-236): a progressive turn is never polished.
+                polish=not progressive_turn,
             )
         clock.add("composition", time.perf_counter() - composing_at)
         # #182: reconcile + audience filter + compose, the polish's model time left out
@@ -6769,6 +6979,9 @@ async def play(
                 reserved=reserved,
                 order=list(order),
                 simultaneous=simultaneous,
+                # #1112: a progressive staged turn's parts and its unpolished message.
+                progressive=progressive_turn,
+                bounds=progressive.boundaries(parts) if progressive_turn else (),
             )
         ]
 
@@ -8033,6 +8246,7 @@ async def play(
             do=do,
             input_qualifiers=input_qualifiers[0],
             mode=perception.SIMULTANEOUS if ctx.simultaneous else perception.SEQUENTIAL,
+            bounds=ctx.bounds,
         )
         heard_state[:] = [heard]
         context = await turn_guard(db, story_id, read_, [p.id for p in ctx.order], merged)
@@ -8057,6 +8271,7 @@ async def play(
             outcome_check=state_effects.pending_check(
                 pending, exchange_settled=staged_turns.all_confirmed(answers)
             ),
+            polish=not ctx.progressive,
         )
         clock.add("composition", time.perf_counter() - composing_at)
         composed[:] = [composition]

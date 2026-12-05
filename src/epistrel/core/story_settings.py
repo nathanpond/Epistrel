@@ -9,7 +9,9 @@ replaced it (``replacement``; a story overrides it with ``PATCH
 (``validate_default_viewpoint``: never ``omniscient``, 422 ``viewpoint_unresolved`` for anyone
 outside the cast) and stored as ``character:<id>``. A ``simultaneous_tie_break`` of
 ``state:<name>`` must name a numeric State of the story (#188; 422 ``validation_error``,
-``reason: tie_break_state_invalid``).
+``reason: tie_break_state_invalid``). ``delivery = progressive`` with a ``simultaneous``
+interaction mode is 422 ``validation_error`` with ``reason: delivery_mode_conflict`` (#1112,
+ADR-236).
 
 A write that changes anything moves the story's ``config_revision`` by one and records one
 ``config_changes`` row per changed leaf setting (scope ``story``, the setting's own class,
@@ -37,6 +39,7 @@ from epistrel.core.enums import StoryStatus
 from epistrel.core.errors import InvalidRequest, StoryArchived, StoryNotFound
 from epistrel.core.settings_schema import (
     COLUMN_SETTINGS,
+    DELIVERY_MODE_CONFLICT,
     SUPERSEDED_STORY_SETTINGS,
     StorySettings,
     flatten,
@@ -52,6 +55,7 @@ from epistrel.core.viewpoint import validate_default_viewpoint
 
 VIEWPOINT = "default_output_viewpoint"
 TIE_BREAK = "simultaneous_tie_break"
+DELIVERY = "delivery"
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +87,14 @@ def _validated(document: Mapping[str, Any]) -> StorySettings:
     try:
         return StorySettings.model_validate(document)
     except ValidationError as exc:
-        raise InvalidRequest.from_errors(exc.errors(), prefix=("body",)) from None
+        found = InvalidRequest.from_errors(exc.errors(), prefix=("body",))
+        if any(e.get("type") == DELIVERY_MODE_CONFLICT for e in exc.errors()):
+            # #1112 (ADR-236): progressive delivery with a simultaneous interaction mode.
+            raise InvalidRequest(
+                found.message,
+                {**found.details, "field": f"body.{DELIVERY}", "reason": DELIVERY_MODE_CONFLICT},
+            ) from None
+        raise found from None
 
 
 def _dump(settings: StorySettings) -> dict[str, Any]:

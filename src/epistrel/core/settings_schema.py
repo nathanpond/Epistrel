@@ -50,6 +50,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 from epistrel.core import latency
 from epistrel.core.context import CONTROL_CHARACTERS as _CONTROLS
@@ -264,6 +265,15 @@ PrimarySelection = Literal["requested", "addressed"]
 ``requested``: every one (the behaviour before #1110); ``addressed``: those the player's input
 names or addresses, plus the turn actor, the rest reacting through reactive narration."""
 DEFAULT_PRIMARY_SELECTION: PrimarySelection = "requested"
+Delivery = Literal["whole", "progressive"]
+"""#1112 (ADR-236): how a structured turn is delivered. ``whole``: one finished message (the
+behaviour before ADR-236); ``progressive``: each primary's beats are final when it settles, so
+they can be delivered then (no polish; the message is the deterministic assembly of the parts)."""
+DEFAULT_DELIVERY: Delivery = "whole"
+PROGRESSIVE_DELIVERY: Delivery = "progressive"
+DELIVERY_MODE_CONFLICT = "delivery_mode_conflict"
+"""#1112 (ADR-236): the 422 reason for ``delivery = progressive`` with ``interaction_mode =
+simultaneous``, whose tie-break can rewrite any primary after all of them rendered."""
 MAX_PRIMARIES_LIMIT = 6
 """The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
 the highest ``max_primaries``."""
@@ -482,6 +492,17 @@ class StorySettings(BaseModel):
     request order; the rest react. A fixed ``primary`` or a request's ``primary`` role
     override is never cut. No effect under ``combined`` renders or Lite. Prospective."""
 
+    delivery: Annotated[Delivery, PROSPECTIVE] = DEFAULT_DELIVERY
+    """How a structured turn is delivered (#1112, ADR-236; FR-RESP-1, FR-MULTI-11): ``whole``
+    (the default) answers one finished message, as before; under ``progressive`` each
+    primary's beats are final when it settles (its repair, State settlement, perception
+    validation and due-event cut run over its own beats then, and a later beat that conflicts
+    with a settled one is the one repaired), the audience filter is forward-only, there is no
+    polish, and the message is the deterministic assembly of the settled parts. Valid only with
+    ``interaction_mode = sequential``: with ``simultaneous`` (the story's, a scenario value kept
+    ``inactive``, or a request's) it is 422 ``validation_error`` (``reason:
+    delivery_mode_conflict``). No effect under Lite. Prospective."""
+
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the
     owner's round-two decision): ``character`` (the default) applies the audience filter, so a
@@ -560,6 +581,17 @@ class StorySettings(BaseModel):
     setting, not an accounting limit (the image limits are the deployment's and the catalog
     entries', #262); 0 turns automatic illustration off. Prospective."""
 
+    @model_validator(mode="after")
+    def _progressive_is_sequential(self) -> StorySettings:
+        """#1112 (ADR-236): ``progressive`` delivery refuses a ``simultaneous`` interaction
+        mode, the story's own or the scenario's kept ``inactive``."""
+        if self.delivery == PROGRESSIVE_DELIVERY and simultaneous_mode(self):
+            raise PydanticCustomError(
+                DELIVERY_MODE_CONFLICT,
+                "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        return self
+
     @field_validator("default_output_viewpoint")
     @classmethod
     def _never_omniscient(cls, value: str | None) -> str | None:
@@ -575,6 +607,16 @@ class StorySettings(BaseModel):
         document = dict(value or {})
         document.update({k: v for k, v in columns.items() if k in COLUMN_SETTINGS})
         return cls.model_validate(document)
+
+
+def simultaneous_mode(story: StorySettings) -> bool:
+    """#1112: whether ``story``'s interaction mode is ``simultaneous``: its own setting, else
+    the scenario's genesis kept ``inactive`` (#122, read by a per-character turn, #181)."""
+    if story.interaction_mode is not None:
+        return story.interaction_mode == "simultaneous"
+    kept = (story.model_extra or {}).get("inactive")
+    entry = kept.get("interaction_mode") if isinstance(kept, Mapping) else None
+    return isinstance(entry, Mapping) and entry.get("value") == "simultaneous"
 
 
 class CharacterParticipation(BaseModel):

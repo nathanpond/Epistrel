@@ -32,7 +32,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
@@ -49,8 +49,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236 |
-| NFR-DETERM | §20 | 045, 080, 232, 236 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238 |
+| NFR-DETERM | §20 | 045, 080, 232, 236, 238 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236 |
@@ -301,6 +301,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 234 | A character's own `do` at a fixture of the place it stands in is not a move | Current | — |
 | 235 | The Interactive preset: Full with gated extraction and declared salience | Current | — |
 | 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Current | — |
+| 238 | The turn budget accounts for overlapping model calls per task | Current | — |
 
 ---
 
@@ -3009,6 +3010,27 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - The project invariants hold: no story content in operational telemetry (3; `time_to_first_delivery_ms` is a number), the stream route is authenticated (4), and what is delivered is committed (6).
 - Next-speaker speculation (#1117) changes FR-MULTI-11 only in wording, under its own ADR.
 - Tests: P-12 (NFR-PERF-9) and the tests of #1112–#1115.
+
+### ADR-238 — The turn budget accounts for overlapping model calls per task
+
+**Status:** Accepted.
+**Context:** #1116, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29), groundwork for next-speaker speculation (#1117), which runs model calls at the same time inside one turn. `TurnBudget` (NFR-PERF-6, NFR-PERF-7) assumed one call at a time: `stage` was one attribute that `charging()` set and every call read; `refund()` popped the latest claim, whoever made it; held slots were one pool that the snapshot-and-release pattern (`output_gate`, the director in `multi` and `simultaneous`, the repair ladder, adjudication) cut back with `release_to`; and the call log took calls in completion order.
+**Decision:** applied by #1116 (NFR-PERF-6, NFR-PERF-7, FR-MODEL-12; no requirement change).
+- **The stage is a context variable.** `charging(kind)` sets the budget's stage in the current context and resets it on exit, so a task charges its own kind, and a task started inside the block inherits it.
+- **Claims are tokens.** `debit` answers a `Claim` (the kind charged, the slot spent, the scope it came from, the task that made it); `refund(claim)` gives back exactly that claim, once. `ModelAccessLayer.send` refunds by token. The token-less `refund()` (still used by `structured_call`'s probe refund) gives back the current task's latest claim, never another task's.
+- **Holds are per branch.** `budget.branch()` opens a frame of the current task's own: inside it `held`, `hold` and `release_to` act on the frame, so no release frees another branch's held slots, and the main line's release does not free a branch's. A first attempt spends its own frame's held slot, else the nearest enclosing scope's (as a sequential call would spend the pool's). `reserved_unspent` counts the pool and every open frame. A frame's unspent slots are released when it closes; a refund to a closed frame goes to its nearest open ancestor. The existing call sites are unchanged: inside a branch their snapshot release is the branch's own.
+- **Call logs merge in branch order.** `run_branches(budget, branches)` runs coroutines concurrently, each in its own task, `branch()` and `recording()`, and `metrics.merge` appends their logs to the operation's in branch order after all have ended (succeeded, failed or cancelled), the `orchestrator/ratings/suggest.py` pattern. On a failure the others are cancelled and the first failure in branch order is raised.
+- **Sequential behaviour is unchanged.** With one task and no branch, every count, slot and call-log entry is what it was before (NFR-DETERM-1).
+
+**Alternatives considered:**
+- Per-task holds keyed by `asyncio.current_task()` with no explicit scope: existing code that hands work to a sub-task would silently stop sharing the pool it planned, and a task's frame would have no defined end at which to release its slots.
+- Folding a closed branch's unspent holds back into the enclosing scope: a cancelled speculation would leave slots held for work that will never run.
+- One lock around each call: it would serialise the calls the epic exists to overlap.
+
+**Consequences:**
+- No prompt, template, schema or model parameter changes; no model call sends anything different.
+- Concurrent work inside a turn must run each task in a `branch()` (`run_branches` does), or its holds are shared as before.
+- Tests: `tests/test_turn_budget_concurrency.py` (two tasks charging different kinds at once, also through the access layer; a refund crossing a newer claim of another task, by token and token-less; a release in one branch while another holds, and the main line's release; branch-order merging and a failing branch; the sequential complement), with `tests/test_turn_budget.py` unchanged.
 
 ---
 

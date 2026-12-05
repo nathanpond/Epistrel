@@ -16,7 +16,9 @@ state (``orchestrator.structured.simultaneous``); its tie-break (``tie_break_of`
 ``simultaneous_tie_break``, else the story's, else ``request_order``. A ``state:<name>``
 tie-break (#188) needs ``<name>`` to be a numeric State of the story when the turn runs; one
 that names a since-removed or non-numeric State falls back to request order with
-``tie_break_state_invalid``.
+``tie_break_state_invalid``. A request overriding ``interaction_mode`` to ``simultaneous`` on
+a story whose ``delivery`` is ``progressive`` is 422 ``validation_error`` (``reason:
+delivery_mode_conflict``; #1112, ADR-236).
 
 **Order** (FR-MULTI-6, ``order_of``): request order, or under ``sequence_order = director`` the
 narrator's one ordering call (``director_order``: ``generation`` with ``director_order.j2``, its
@@ -56,7 +58,8 @@ reacts through attributed reactive narration (FR-MULTI-9) and escalates as befor
 
 ``turn_report.multi`` = ``{mode, order, order_source, staged, accepted, regenerated_beats,
 copied, deferred, not_present}`` (#175: a simultaneous turn adds ``tie_break`` and
-``adjudications``; #1110: a story that selects adds ``selected`` and ``demoted``);
+``adjudications``; #1110: a story that selects adds ``selected`` and ``demoted``; #1112: a
+progressive turn adds ``delivery`` and ``parts``);
 ``epistrel_multi_turns_total{mode}`` and ``epistrel_director_order_total{outcome}`` count them.
 Log lines carry ids and counts only (invariant 3).
 """
@@ -78,7 +81,9 @@ from epistrel.core.profiles.schema import ProfileSettings
 from epistrel.core.settings_schema import (
     DEFAULT_INTERACTION_MODE,
     DEFAULT_PRIMARY_SELECTION,
+    DELIVERY_MODE_CONFLICT,
     MAX_PRIMARIES_LIMIT,
+    PROGRESSIVE_DELIVERY,
     REQUEST_ORDER_TIE_BREAK,
     TIE_BREAK_STATE_INVALID,
     StorySettings,
@@ -315,6 +320,26 @@ def check(
         if len(named) > 1:
             raise _invalid("a structured turn renders one character", "one_render_character")
         return
+    if (
+        getattr(request, "interaction_mode", None) == SIMULTANEOUS
+        and story.delivery == PROGRESSIVE_DELIVERY
+    ):
+        # #1112 (ADR-236): a progressive story's turns are sequential.
+        message = "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'"
+        raise InvalidRequest(
+            message,
+            {
+                "field": "body.interaction_mode",
+                "reason": DELIVERY_MODE_CONFLICT,
+                "errors": [
+                    {
+                        "field": "body.interaction_mode",
+                        "message": message,
+                        "type": DELIVERY_MODE_CONFLICT,
+                    }
+                ],
+            },
+        )
     if len(named) <= 1:
         return
     if len(named) > MAX_PRIMARIES:
@@ -459,6 +484,10 @@ class MultiReport:
     selects nothing, and the report carries neither key, as before #1110)."""
     demoted: list[str] = field(default_factory=list)
     """#1110: the requested characters that selection left to react."""
+    parts: list[dict[str, Any]] | None = None
+    """#1112 (ADR-236): a progressive turn's settled parts, ``{character_id, beats}`` (beat
+    numbers) per primary in settle order (``None``: a ``whole`` turn, whose report carries
+    neither ``delivery`` nor ``parts``, as before #1112)."""
 
     def report(self) -> dict[str, Any]:
         if self.mode == SIMULTANEOUS:
@@ -486,6 +515,7 @@ class MultiReport:
             "deferred": list(self.deferred),
             "not_present": list(self.not_present),
             **selection,
+            **({} if self.parts is None else {"delivery": "progressive", "parts": self.parts}),
         }
 
 

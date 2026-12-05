@@ -1,0 +1,18 @@
+{#- The standing epistemic steer (FR-TURN-8, FR-REPAIR-1, NFR-PRIV-4; #1106, ADR-230): a fixed
+section (category ``constraint``) in every character render (``structured_generation.j2``) and
+a character beat's regeneration (``regeneration.j2``, #1107), never the narrator's (a narrator's
+inputs voice no character). Generation steering, not a check: verification and the repair
+ladder are unchanged. Worded from the codes that rewrote most character lines in production
+(round 19's SocialGambit season: ``uncertain``, ``unpermitted:other_character_secret``,
+``player_character``) and the ladder's ``_constraint`` classes (``think_leak``,
+``confabulation``, ``hidden_conflict``, ``unpermitted``). Every token is sent on every render,
+so it stays short. -#}
+{% if voiced_characters %}
+## What you may state
+State as fact only your own thoughts, feelings and actions, and what this prompt shows you.
+- Other characters' thoughts, feelings, memories, plans and past are theirs to tell: say only what you see, hear or were told.
+- The same holds for {{ player_input.name }}: answer what their input shows, never what they think, did before or will do.
+- Keep amounts, times, places and who holds what as exact as this prompt has them; leave what it does not settle open.
+- Recall only what your memories here hold.
+
+{% endif %}

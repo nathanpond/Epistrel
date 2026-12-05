@@ -1312,16 +1312,18 @@ def cap(
     stage: TurnStage | None = None,
     *,
     simultaneous: bool = False,
+    only: frozenset[int] | None = None,
 ) -> tuple[list[TurnBeat], list[Finding]]:
     """``beats`` with every effect above its State's caps rewritten down to them
     (``capped_beat``), and the ``state_capped`` findings it settled; one at a time in beat
     order, so a per-turn cap holds across the turn's effects (a later one capped to what the
-    earlier leave)."""
+    earlier leave). ``only`` (#1112): the beats that may be rewritten (a progressive turn's
+    settled beats are final)."""
     if not book.on:
         return list(beats), []
     out = list(beats)
     settled: list[Finding] = []
-    numbers = {b.beat for b in beats}
+    numbers = {b.beat for b in beats if only is None or b.beat in only}
     for _ in range(MAX_CAP_PASSES):
         capped = [
             f

@@ -29,6 +29,17 @@ makes that true by construction:
 ``interaction_mode`` to ``simultaneous``, ``multi.check``); a turn that renders simultaneously
 all the same runs ``whole``.
 
+**Stage commits** (#1113, FR-EXT-16,19): a progressive turn is a staged turn whose stages
+are its primaries (``orchestrator.structured.staged``). Each primary, once settled, commits as
+a speaker stage (its beats, introductions, State effects and clock advances, one revision);
+the story's slot stays held until the completion (the follow-up, the message and the turn's
+commit hooks). A failure after a stage ends the turn ``incomplete`` there (``reason_of``; a
+deadline or a budget refusal between stages is ``Stopped``, and the request then answers what
+the stages committed); a rebase while a later stage runs regenerates from that stage only.
+``progressive`` is refused (422 ``validation_error``, ``reason: delivery_effects_conflict``;
+ADR-239) on a story with a ``synchronous`` write-capable provider's State, whose effects stage
+a turn of their own (``effects_conflict``).
+
 ``observe_settles`` is a test hook: it collects each primary's beats at its settle, for the
 invariant that they equal its beats in the committed turn. Pure apart from it; logs nothing.
 """
@@ -37,17 +48,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from epistrel.core.epistemic import audience as audience_rules
 from epistrel.core.epistemic import perception
+from epistrel.core.errors import InvalidRequest
 from epistrel.core.settings_schema import (
     DEFAULT_DELIVERY,
+    DELIVERY_EFFECTS_CONFLICT,
     PROGRESSIVE_DELIVERY,
     StorySettings,
 )
 from epistrel.core.turns.assembly import SEPARATOR, Beat, deterministic_assembly
+from epistrel.core.world_clock.timing import TurnTiming
 
 WHOLE = DEFAULT_DELIVERY
 PROGRESSIVE = PROGRESSIVE_DELIVERY
@@ -200,17 +214,87 @@ def assembled(parts: Sequence[str]) -> str:
     return SEPARATOR.join(parts)
 
 
+# -- stage commits (#1113) -----------------------------------------------------------------------
+
+DEADLINE = "deadline"
+BUDGET = "budget"
+
+
+class Stopped(Exception):
+    """#1113 (ADR-236): the turn stops after a committed speaker stage, its later primaries not
+    rendered: the deadline passed (``deadline``) or a render could not be afforded
+    (``budget``). The turn ends ``incomplete`` and the request answers what was committed."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def reason_of(error: BaseException) -> str:
+    """Why a progressive turn ended incomplete, as a code (never content): a ``Stopped``
+    reason, else the error's code (``model_unavailable``, ``timeline_changed``,
+    ``revision_conflict``, ...), else ``failed``."""
+    if isinstance(error, Stopped):
+        return error.reason
+    return str(getattr(error, "code", None) or "failed")
+
+
+def advances_between(timing: TurnTiming, low: int, high: int) -> TurnTiming:
+    """``timing`` with only the advances written at beats ``low < beat <= high`` (a speaker
+    stage's: ``low`` the last beat an earlier stage committed, 0 for the first)."""
+    return replace(
+        timing, advances=tuple(a for a in timing.advances if low < a.beat_position <= high)
+    )
+
+
+def advances_after(timing: TurnTiming, low: int) -> TurnTiming:
+    """``timing`` with only the advances after beat ``low`` (the completion's, after the
+    speaker stages'; ``low`` 0: every one, as a ``whole`` turn records them)."""
+    if low <= 0:
+        return timing
+    return replace(timing, advances=tuple(a for a in timing.advances if a.beat_position > low))
+
+
+def effects_conflict(states: Sequence[str]) -> InvalidRequest:
+    """#1113 (ADR-239): 422 ``validation_error`` (``reason: delivery_effects_conflict``) for a
+    progressive turn on a story whose States include a ``synchronous`` write-capable
+    provider's (``states``: their names): such an effect makes the turn a staged turn of its
+    own (FR-EXT-16), whose outcome narration and message come after every primary."""
+    message = (
+        "delivery 'progressive' cannot run a turn on a story with a synchronous provider's "
+        "State; set delivery 'whole'"
+    )
+    return InvalidRequest(
+        message,
+        {
+            "field": "body.delivery",
+            "reason": DELIVERY_EFFECTS_CONFLICT,
+            "states": list(states),
+            "errors": [
+                {"field": "body.delivery", "message": message, "type": DELIVERY_EFFECTS_CONFLICT}
+            ],
+        },
+    )
+
+
 __all__ = [
+    "BUDGET",
+    "DEADLINE",
     "PROGRESSIVE",
     "WHOLE",
     "Part",
+    "Stopped",
+    "advances_after",
+    "advances_between",
     "assembled",
     "boundaries",
     "delivery_of",
+    "effects_conflict",
     "forward_filter",
     "is_progressive",
     "message_parts",
     "observe_settles",
+    "reason_of",
     "refuses_simultaneous",
     "settled",
 ]

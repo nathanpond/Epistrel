@@ -37,7 +37,10 @@ reached it (null while pending); an erasure's summary regeneration can also be `
   change no story truth, so they carry the revision they left unchanged). The stage after the
   last recorded one is ``running`` while the turn is unfinished; the rest are ``pending``. A
   turn a discard abandoned (``turn_stage = abandoned``) shows its unrecorded stages
-  ``skipped``.
+  ``skipped``. #1113 (ADR-236): a progressive turn (a ``speaker`` entry logged) shows one
+  ``speaker`` stage per committed primary, then ``completion`` and ``response`` the same way
+  (``skipped`` once it ended ``incomplete`` or a discard abandoned it, but a response stored
+  for an incomplete one, which is ``done``).
 
 Any other operation has no label and ``stages: []``.
 
@@ -63,7 +66,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from epistrel.core.enums import OperationKind, OperationStatus, StagedTurnStage
+from epistrel.core.enums import (
+    PROGRESSIVE_SPEAKER_STAGE,
+    OperationKind,
+    OperationStatus,
+    StagedTurnStage,
+)
 from epistrel.core.errors import EpistrelError, IdempotencyConflict
 from epistrel.core.idempotency import StoredResult, stored_result
 from epistrel.core.readset import read_set_counts, stored_keys
@@ -113,6 +121,8 @@ ERASURE_STAGES = ("redacted", "ledger_written", "regenerated", "rebuilt")
 STORY_ONLY_ERASURE_STAGES = frozenset({"regenerated", "rebuilt"})
 TURN_STAGES = ("intent", "claim", "outcome", "completion", "response")
 """#212: a staged turn's stages, in order (``stage_log`` names)."""
+PROGRESSIVE_TAIL = ("completion", "response")
+"""#1113: a progressive turn's stages after its speaker stages."""
 
 
 class OperationNotFound(EpistrelError):
@@ -534,7 +544,23 @@ def _turn_stages(row: Any) -> list[Stage]:
     abandoned = str(row.turn_stage) == StagedTurnStage.ABANDONED.value
     stages: list[Stage] = []
     running = False
-    for name in TURN_STAGES:
+    names: tuple[str, ...] = TURN_STAGES
+    if any(s.get("stage") == PROGRESSIVE_SPEAKER_STAGE for s in logged):
+        # #1113: a progressive turn's speaker stages, then its completion and response.
+        for spoke in logged:
+            if spoke.get("stage") != PROGRESSIVE_SPEAKER_STAGE:
+                continue
+            at_revision = spoke.get("revision")
+            stages.append(
+                Stage(
+                    PROGRESSIVE_SPEAKER_STAGE,
+                    _recorded(spoke.get("status")),
+                    _at(spoke, row),
+                    at_revision if isinstance(at_revision, int) else None,
+                )
+            )
+        names = PROGRESSIVE_TAIL
+    for name in names:
         entry = recorded.get(name)
         if entry is not None:
             revision = entry.get("revision")

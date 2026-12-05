@@ -558,6 +558,14 @@ UNFINISHED_TURN_STAGES: frozenset[StagedTurnStage] = frozenset(
 slot, history reads it ``incomplete``, and the lapsed-lease reclaim and the orphan sweep leave
 it alone (#213 resumes it)."""
 
+PROGRESSIVE_SPEAKER_STAGE = "speaker"
+"""#1113 (ADR-236): the ``stage_log`` entry of a progressive turn's speaker stage (one per
+primary, with its ``character_id`` and ``part``); a staged turn that logs one is progressive."""
+PROGRESSIVE_INCOMPLETE_STAGE = "incomplete"
+"""#1113 (ADR-236): the ``stage_log`` entry (``status``: the reason) of a progressive turn that
+ended after a speaker stage without completing. Its ``turn_stage`` is ``abandoned``, its slot is
+given back, and history reads it ``incomplete`` with the beats its stages committed."""
+
 
 PG_ENUM_TYPES: dict[str, type[StrEnum]] = {
     "event_category": EventCategory,

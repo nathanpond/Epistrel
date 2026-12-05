@@ -37713,6 +37713,16 @@
             ],
             "title": "Idempotency Key"
           },
+          "incomplete": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnIncompleteBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "interaction_mode": {
             "anyOf": [
               {
@@ -38910,6 +38920,16 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "incomplete": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnIncompleteBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "interaction_mode": {
             "anyOf": [
@@ -58084,6 +58104,28 @@
           "after"
         ],
         "title": "TurnClockBody",
+        "type": "object"
+      },
+      "TurnIncompleteBody": {
+        "description": "#1113 (ADR-236): why a progressive turn ended ``incomplete`` (a code, never content)\nand the primaries whose speaker stages committed, in order.",
+        "properties": {
+          "delivered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Delivered",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "delivered"
+        ],
+        "title": "TurnIncompleteBody",
         "type": "object"
       },
       "TurnMessageModel": {

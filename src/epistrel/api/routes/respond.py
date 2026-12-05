@@ -230,6 +230,14 @@ class RequiredEffectBody(BaseModel):
         )
 
 
+class TurnIncompleteBody(BaseModel):
+    """#1113 (ADR-236): why a progressive turn ended ``incomplete`` (a code, never content)
+    and the primaries whose speaker stages committed, in order."""
+
+    reason: str
+    delivered: list[str]
+
+
 class RespondResponse(MutationResponse):
     """One finished turn: the reply, the turn's beats for the resolved viewpoint, its position,
     the story's new revision, the model calls it made, where its time went, and the
@@ -342,6 +350,12 @@ class RespondResponse(MutationResponse):
     ``{job_id, position: {turn, beat}}`` in beat order. Follow each at ``GET
     /image-jobs/{job_id}``; once promoted it appears in history at its position. Empty unless
     the turn queued one. Image jobs never count against the turn's budget or deadline."""
+    incomplete: TurnIncompleteBody | None = Field(default=None, exclude_if=lambda i: i is None)
+    """#1113 (ADR-236, FR-EXT-16): a progressive turn (``delivery = progressive``) that ended
+    after a speaker stage without completing: ``reason`` (``deadline``, ``budget``, or the
+    failure's error code) and the primaries whose stages committed (``delivered``). The result
+    then holds what those stages committed, its ``message`` their deterministic assembly; a
+    same-key retry answers it. Absent for every other turn."""
 
     @classmethod
     def of(cls, result: RespondResult) -> RespondResponse:
@@ -397,6 +411,11 @@ class RespondResponse(MutationResponse):
             ],
             notices=[NoticeBody(**n) for n in result.notices],
             pending_images=list(result.pending_images),
+            incomplete=None
+            if result.incomplete is None
+            else TurnIncompleteBody(
+                reason=result.incomplete.reason, delivered=list(result.incomplete.delivered)
+            ),
             coverage_gaps=[CoverageGap(**g) for g in result.coverage_gaps],
             budget=(
                 None

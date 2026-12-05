@@ -173,6 +173,7 @@ Logs carry ids and counts only (invariant 3).
 
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
@@ -194,7 +195,15 @@ from epistrel.core.commit import boundary, hidden, lifecycle, matching
 from epistrel.core.commit import epistemic as knowledge_flags
 from epistrel.core.commit import salience_shadow as salience_samples
 from epistrel.core.commit.sketch import ThunkSketch, fills, open_sketch
-from epistrel.core.concurrency import check_expected_revision, run_with_revalidation
+from epistrel.core.concurrency import (
+    ConfigRecheck,
+    KeyedReadSetSource,
+    Regenerate,
+    RevalidationRequired,
+    check_expected_revision,
+    run_with_revalidation,
+)
+from epistrel.core.concurrency import decide as revalidation_decide
 from epistrel.core.config_changes import read_section
 from epistrel.core.context import RequestContext
 from epistrel.core.enums import (
@@ -4856,6 +4865,20 @@ def _copy_checked(found: Checked) -> Checked:
     )
 
 
+def _kept_checked(found: Checked) -> Checked:
+    """#1113: ``found`` with its own lists, the in-place merges' too (``perception_repairs``,
+    ``qualifier_rejected``), so a progressive turn's kept state survives the attempt."""
+    return replace(
+        _copy_checked(found),
+        perception_repairs=list(found.perception_repairs),
+        qualifier_rejected=list(found.qualifier_rejected),
+        input_acts=list(found.input_acts),
+        steps=list(found.steps),
+        step_verdicts=dict(found.step_verdicts),
+        staged=list(found.staged),
+    )
+
+
 def _merge_checked(into: Checked, extra: Checked) -> Checked:
     """Lay a later primary's check over the turn's so far (its beats after the earlier ones)."""
     into.beats += extra.beats
@@ -5053,6 +5076,14 @@ async def play(
     (one is on a ``synchronous`` write-capable provider), decided before the commit."""
     staged_ctx: list[SimpleNamespace] = []
     """#212: what the completion stage needs of the attempt whose intent committed."""
+    kept: list[SimpleNamespace] = []
+    """#1113 (ADR-236): a progressive turn's committed speaker stages, each with the render
+    loop's state after it (``snapshot``): a regeneration while a later stage runs starts from
+    the next primary and never re-renders these."""
+    committed_beats: set[int] = set()
+    """#1113: the beats a progressive turn's speaker stages committed."""
+    committed_intros: set[str] = set()
+    """#1113: the characters a progressive turn's speaker stages introduced."""
 
     def check_states(
         target: Checked, stage_: TurnStage | None, only: frozenset[int] | None = None
@@ -5606,7 +5637,11 @@ async def play(
             configuration=configuration,
             read_set=read_set,
             story=story,
-            regenerating=None if regenerating is None else regenerating.turn,
+            # #1113: a progressive turn regenerating after a committed stage reads the story as
+            # of its own turn (its stages advanced the turn index), never its own beats.
+            regenerating=regenerating.turn
+            if regenerating is not None
+            else (op.narrative_turn if kept else None),
         )
         timing.assemble_s += time.perf_counter() - reading
         clock.add("plan", time.perf_counter() - reading)
@@ -5791,6 +5826,9 @@ async def play(
         if len(rounds) > 1:
             # A rebase re-renders: the renders and their extractions again (#156).
             renders = len(primaries) + (1 if narrate else 0)
+            if kept:
+                # #1113: a progressive turn regenerates from its first uncommitted primary.
+                renders = max(1, len(kept[-1].order) - len(kept))
             extractions = renders if plan is not None and plan.reservation.extraction else 0
             cost = (
                 regeneration_cost(policies)
@@ -5828,6 +5866,14 @@ async def play(
             pending_lines = await state_effects.pending_outcomes(
                 conn, story_id, read.turn, books[0].names or dict(read.names)
             )
+        if books[0].synchronous and progressive.is_progressive(
+            story.settings,
+            simultaneous=len(primaries) > 1
+            and multi.mode_of(story.settings, request) == multi.SIMULTANEOUS,
+        ):
+            # #1113 (ADR-239): a progressive turn does not take a synchronous provider's staged
+            # effects (FR-EXT-16), before anything renders.
+            raise progressive.effects_conflict(sorted(books[0].synchronous))
         # #636: a due-event stop's regeneration is planned work: one is reserved (inside the
         # cap, from the remainder) while stops apply and an open event could be crossed.
         budget.release_named(STOP)
@@ -5925,7 +5971,10 @@ async def play(
             planned.append((STEERS_CUT, "steering"))
         # #174 (FR-MULTI-6): the primaries' order, the request's or the director's.
         ordered = multi.Ordered(tuple(p.id for p in primaries), multi.REQUEST)
-        if len(primaries) > 1 and multi.order_of(story.settings, request) == multi.DIRECTOR:
+        if kept:
+            # #1113: a progressive regeneration keeps the order its committed stages followed.
+            ordered = kept[-1].ordered
+        elif len(primaries) > 1 and multi.order_of(story.settings, request) == multi.DIRECTOR:
             ordered = await multi.director_order(
                 models,
                 primaries,
@@ -6266,6 +6315,9 @@ async def play(
                 unafforded = exc.reason == RENDER_UNAFFORDED
                 if not (unafforded or exc.reason == INVALID_STRUCTURE) or len(order) < 2:
                     raise
+                if unafforded and progressive_turn and kept:
+                    # #1113 (ADR-236): after a committed stage, the turn ends incomplete.
+                    raise progressive.Stopped(progressive.BUDGET) from exc
                 # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
                 # whose render never validated releases its safe fallback line (never its
                 # answer) instead of failing the turn and every other primary's render. A
@@ -6352,8 +6404,94 @@ async def play(
         # #180: the co_author player's narrated beats are beats 2..k, before every render's.
         next_beat = 2 + len(split.narrated)
         read_k = read
+
+        def snapshot() -> SimpleNamespace:
+            """#1113: the render loop's state after a committed speaker stage (``kept``)."""
+            assert merged is not None  # noqa: S101 - a stage commits a settled primary
+            return SimpleNamespace(
+                order=list(order),
+                report_order=list(report_multi.order),
+                not_present=list(report_multi.not_present),
+                ordered=ordered,
+                turn_stage=copy.deepcopy(turn_stage),
+                turn_roles=copy.deepcopy(turn_roles),
+                book=book,
+                schedule=schedules[0],
+                merged=_kept_checked(merged),
+                renders_done=list(renders_done),
+                outcomes=list(outcomes),
+                next_beat=next_beat,
+                parts=list(parts),
+                reconciliations=list(reconciliations),
+                released=list(released),
+                copy_scope=copy.deepcopy(copy_scope),
+                state_settled=list(state_settled),
+                state_capped=dict(state_capped),
+                planned=list(planned),
+                structure_failures=list(structure_failures),
+                skip_seen=set(skip_seen),
+                skip_text=dict(skip_text),
+                skip_keys=set(skip_keys),
+                skip_decisions=list(skip_decisions),
+                refused_skips=set(refused_skips),
+                stop_marks=dict(stop_marks),
+                surfacing=list(surfacing),
+                paused=paused_mid_turn[0],
+            )
+
+        if kept and progressive_turn:
+            # #1113 (ADR-236): a rebase while a later stage ran regenerates from that stage: the
+            # committed primaries are restored as they settled, never rendered again, and the
+            # turn runs on from its first uncommitted primary over the fresh read.
+            was = kept[-1]
+            order[:] = was.order
+            report_multi.order[:] = was.report_order
+            report_multi.not_present[:] = was.not_present
+            turn_stage = copy.deepcopy(was.turn_stage)
+            staging[:] = [turn_stage]
+            turn_roles = copy.deepcopy(was.turn_roles)
+            roles_state[:] = [] if turn_roles is None else [turn_roles]
+            book = was.book
+            books[:] = [book]
+            schedules[:] = [was.schedule]
+            merged = _kept_checked(was.merged)
+            renders_done = list(was.renders_done)
+            outcomes = list(was.outcomes)
+            next_beat = was.next_beat
+            parts[:] = was.parts
+            reconciliations[:] = was.reconciliations
+            released[:] = was.released
+            copy_scope = copy.deepcopy(was.copy_scope)
+            state_settled[:] = was.state_settled
+            state_capped.clear()
+            state_capped.update(was.state_capped)
+            planned[:] = was.planned
+            structure_failures[:] = was.structure_failures
+            skip_seen.clear()
+            skip_seen.update(was.skip_seen)
+            skip_text.clear()
+            skip_text.update(was.skip_text)
+            skip_keys.clear()
+            skip_keys.update(was.skip_keys)
+            skip_decisions[:] = was.skip_decisions
+            refused_skips.clear()
+            refused_skips.update(was.refused_skips)
+            stop_marks.clear()
+            stop_marks.update(was.stop_marks)
+            surfacing[:] = was.surfacing
+            paused_mid_turn[0] = was.paused
+            last_kept = order[len(kept) - 1]
+            read_k = (
+                read if last_kept.id == read.character.id else replace(read, character=last_kept)
+            )
         try:
             for k, primary in enumerate(order):
+                if k < len(kept) and progressive_turn:
+                    continue  # #1113: committed as a stage (restored above)
+                if kept and progressive_turn and budget.expired():
+                    # #1113 (ADR-236): the deadline after a committed stage ends the turn
+                    # incomplete there; the later primaries are not rendered.
+                    raise progressive.Stopped(progressive.DEADLINE)
                 # #1102: the primary's render, check and repair nest under its span.
                 with tracing.span(
                     tracing.TURN_PRIMARY,
@@ -6575,6 +6713,10 @@ async def play(
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)
                     next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
+                    if progressive_turn:
+                        # #1113 (ADR-236, FR-EXT-16): the settled primary commits as a stage.
+                        await commit_part(op, read, k, primary.id, rendered_k, checked_k, merged)
+                        kept.append(snapshot())
         except BaseException:
             turn_stage.discard()
             raise
@@ -6993,16 +7135,26 @@ async def play(
         outcome: Gated,
         composition: composing.Composition | None,
     ) -> None:
+        progressive_end = bool(kept)
+        """#1113: a progressive turn's completion: its speaker stages committed the input and
+        their own beats, introductions, State effects and clock already."""
         if staged_turn[0]:
             # #212 (FR-EXT-16): the intent stage; the turn slot stays held until completion.
             op.turn_stage = StagedTurnStage.INTENT_COMMITTED
             op.stage_turn(staged_turns.INTENT)
             # #213: planned staged, the intent not committed.
             crash.hit("staged.before_intent_commit")
+        elif progressive_end:
+            # #1113 (ADR-236): the follow-up, the message and the turn's commit hooks; the slot
+            # is given back.
+            op.turn_stage = StagedTurnStage.COMPLETED
+            op.stage_turn(staged_turns.COMPLETION)
         else:
             op.turn_stage = None
             op.drop_turn_stages()
-        if regenerating is not None:
+        if progressive_end:
+            pass
+        elif regenerating is not None:
             from epistrel.orchestrator.commit.directed import HELD
 
             held = HELD.get()
@@ -7010,32 +7162,8 @@ async def play(
                 # #712: a directed resolution's amendment commits in this attempt's
                 # transaction, before the turn's own steps (a restart stages it again).
                 held(op)
-        input_labels = (
-            BeatLabels(
-                objective_relation=_relation(checked.input_claims, SAY),
-                intent="unspecified",
-            )
-            if say
-            else None
-        )
-        op.append(
-            "player_input",
-            PlayerInput(
-                text=joined_input(say, do),
-                say=say,
-                do=do,
-                labels=input_labels,
-                propositions=tuple(c.payload() for c in checked.input_claims if c.proposition),
-                mentions=tuple(checked.input_mentions),
-                perception=input_qualifiers[0].payload() or None,
-                requests=authority[0].payloads() if authority else (),
-                notices=authority[0].notices(read.turn) if authority else (),
-                corrected_from=corrected_from,
-            ),
-            provenance=Provenance.PLAYER,
-            character_id=read.actor.id,
-            beat=1,
-        )
+        if not progressive_end:
+            append_input(op, read, checked)
         last = max((b.beat for b in checked.beats), default=1)
         for record in [rejected_event(r) for r in outcome.rejected]:
             op.append(
@@ -7084,16 +7212,20 @@ async def play(
         beats = [
             replace(b, mentions=tuple(m.as_payload() for m in checked.mentions.get(b.beat, ())))
             for b in checked.beats
+            # #1113: a progressive turn's speaker stages committed theirs.
+            if b.beat not in committed_beats
         ]
         stage_beats(op, beats)
-        stage_introductions(op, rendered.introductions)
+        stage_introductions(
+            op, [i for i in rendered.introductions if i.character_id not in committed_intros]
+        )
         if composition is not None:
             # #212: a staged turn's message is composed and committed at completion.
             append_message(op, read, rendered, outcome, composition, last + 1)
         requested: list[state_effects.Requested] = []
         if books[0].on:
             # #209 (FR-EXT-9): the effects on read-only external values, requested.
-            requested += state_effects.requested_of(books[0], checked.beats)
+            requested += state_effects.requested_of(books[0], beats)
         if timings[0] is not None:
             if books[0].clock is not None and books[0].clock.external:
                 # #209 (FR-CLOCK-5): an external clock's advances are requested, not written;
@@ -7104,15 +7236,26 @@ async def play(
                     provider=books[0].clock.provider,
                 )
             else:
-                # #194: the turn's clock advances, the commit's first step.
-                op.add_commit_step(partial(record_clock, timing=timings[0]))
+                # #194: the turn's clock advances, the commit's first step (#1113: those a
+                # progressive turn's speaker stages did not record).
+                op.add_commit_step(
+                    partial(
+                        record_clock,
+                        timing=progressive.advances_after(
+                            timings[0], max(committed_beats, default=0)
+                        ),
+                    )
+                )
         if requested:
             owners = render_steps.beat_steps([b for b in checked.beats if not b.narrator])
             with beat_steps(op.operation_id, owners):
-                fixed["requested"] = state_effects.stage_requested(op, requested)
-            if any(r.dispatch for r in fixed["requested"]):
+                made = state_effects.stage_requested(op, requested)
+            fixed["requested"] = [*fixed.get("committed_requested", ()), *made]
+            if any(r.dispatch for r in made):
                 # #210 (FR-EXT-10): the outbox rows commit with the turn, in its transaction.
-                op.add_commit_step(partial(write_outbox, requested=list(fixed["requested"])))
+                op.add_commit_step(partial(write_outbox, requested=list(made)))
+        elif fixed.get("committed_requested"):
+            fixed["requested"] = list(fixed["committed_requested"])
         else:
             fixed.pop("requested", None)
         if books[0].on:
@@ -7120,8 +7263,8 @@ async def play(
             state_effects.remember(read_set, books[0], checked.beats)
             # #214: how its effects on external States are routed, for the rebase re-check.
             structured_rebase.remember(read_set, books[0], checked.beats)
-            if any(b.effects for b in checked.beats):
-                op.add_commit_step(partial(apply_effects, beats=list(checked.beats)))
+            if any(b.effects for b in beats):
+                op.add_commit_step(partial(apply_effects, beats=list(beats)))
         op.add_commit_step(partial(write_turn, read=read, rendered=rendered, checked=checked))
         # #265 (FR-IMG-6): the turn's illustration points (never the safe fallback's), queued in
         # its own commit; a staged turn stores them with the intent (``write_report``) and
@@ -7148,8 +7291,148 @@ async def play(
                     operation_id=op.operation_id,
                 )
             )
-        if regenerating is not None:
+        if regenerating is not None and not progressive_end:
             op.add_commit_step(fail_queue)
+
+    def append_input(op: Operation, read: TurnRead, checked: Checked) -> None:
+        """The turn's ``player_input`` event (beat 1)."""
+        input_labels = (
+            BeatLabels(
+                objective_relation=_relation(checked.input_claims, SAY),
+                intent="unspecified",
+            )
+            if say
+            else None
+        )
+        op.append(
+            "player_input",
+            PlayerInput(
+                text=joined_input(say, do),
+                say=say,
+                do=do,
+                labels=input_labels,
+                propositions=tuple(c.payload() for c in checked.input_claims if c.proposition),
+                mentions=tuple(checked.input_mentions),
+                perception=input_qualifiers[0].payload() or None,
+                requests=authority[0].payloads() if authority else (),
+                notices=authority[0].notices(read.turn) if authority else (),
+                corrected_from=corrected_from,
+            ),
+            provenance=Provenance.PLAYER,
+            character_id=read.actor.id,
+            beat=1,
+        )
+
+    async def commit_part(
+        op: Operation,
+        read: TurnRead,
+        k: int,
+        character_id: str,
+        rendered_k: Rendered,
+        checked_k: Checked,
+        merged: Checked,
+    ) -> None:
+        """#1113 (ADR-236, FR-EXT-16,19): primary ``k``'s settled beats commit as a speaker
+        stage of the progressive turn: with its introductions, its State effects (and the
+        requests for read-only external values) and the clock advances up to its last beat; the
+        first stage also commits the player's input and is the turn's ordinary commit (its
+        position, its key), with ``turn_stage = intent_committed``, so the story's slot stays
+        held; a later one is a continuation. Each increments the timeline revision once and
+        logs a ``speaker`` entry. Then the turn is reopened for its next stage."""
+        first = not kept
+        if first:
+            call_ = idempotency.current_call()
+            if call_ is not None:
+                # The finished response is stored once the turn completes (stage 5).
+                call_.result_in_commit = None
+            if regenerating is not None:
+                from epistrel.orchestrator.commit.directed import HELD
+
+                held = HELD.get()
+                if held is not None:
+                    held(op)  # #712: a directed amendment commits with the first stage
+            append_input(op, read, merged)
+            if regenerating is not None:
+                op.add_commit_step(fail_queue)
+        beats = [
+            replace(b, mentions=tuple(m.as_payload() for m in merged.mentions.get(b.beat, ())))
+            for b in checked_k.beats
+        ]
+        numbers = {b.beat for b in beats}
+        stage_beats(op, beats)
+        intros = [i for i in rendered_k.introductions if i.character_id not in committed_intros]
+        stage_introductions(op, intros)
+        clock_ = books[0].clock
+        if clock_ is not None and not clock_.external:
+            # #194: the clock advances up to the stage's last beat (sequential timing: the
+            # completion records the rest).
+            timed = clocking.timed_turn(
+                clock_,
+                merged.beats,
+                say=say or "",
+                do=do or "",
+                player_last=1 + (len(authority[0].narrated) if authority else 0),
+                steps=_declared_steps(merged),
+                mode=SEQUENTIAL_MODE,
+            )
+            op.turn_times = timed
+            op.add_commit_step(
+                partial(
+                    record_clock,
+                    timing=progressive.advances_between(
+                        timed, max(committed_beats, default=0), max(numbers, default=0)
+                    ),
+                )
+            )
+        if books[0].on:
+            requested = state_effects.requested_of(books[0], beats)
+            if requested:
+                owners = render_steps.beat_steps([b for b in beats if not b.narrator])
+                with beat_steps(op.operation_id, owners):
+                    made = state_effects.stage_requested(op, requested)
+                fixed["requested"] = [*fixed.get("committed_requested", ()), *made]
+                if any(r.dispatch for r in made):
+                    op.add_commit_step(partial(write_outbox, requested=list(made)))
+            state_effects.remember(read_set, books[0], merged.beats)
+            structured_rebase.remember(read_set, books[0], merged.beats)
+            if any(b.effects for b in beats):
+                op.add_commit_step(partial(apply_effects, beats=list(beats)))
+        op.turn_stage = StagedTurnStage.INTENT_COMMITTED
+        op.stage_turn(staged_turns.SPEAKER, character_id=character_id, part=k)
+        await commit_stage(op)
+        committed_beats.update(numbers)
+        committed_intros.update(i.character_id for i in intros)
+        fixed["committed_effects"] = list(fixed.get("state_effects", ()))
+        fixed["committed_requested"] = list(fixed.get("requested", ()))
+        # The next stage revalidates against the story as this one left it.
+        op.base_revision = op.timeline_revision
+        op.reopen()
+
+    async def commit_stage(op: Operation) -> None:
+        """#1113: one speaker stage's commit under FR-CONC-4/16. A ``ConfigRecheck`` re-checks
+        the stage's output under the configuration as it now is (as ``run_with_revalidation``
+        does) and commits it again when it passes; one that fails, and every other refusal,
+        is raised for ``run_with_revalidation`` to decide (a ``Regenerate`` restarts the turn
+        from this stage, an ``Abandon`` ends it)."""
+        rechecks = 0
+        while True:
+            try:
+                await op.commit(decide=revalidation_decide)
+                return
+            except RevalidationRequired as signal:
+                if not isinstance(signal.outcome, ConfigRecheck):
+                    raise
+                rechecks += 1
+                await op.recapture_config()
+                passed = await output_recheck(db, models, budget)(op, signal.outcome.changed)
+                if passed and isinstance(op.read_set_source, KeyedReadSetSource):
+                    passed = await op.rebase_recheck()
+                op.attempts[-1]["recheck"] = "passed" if passed else "failed"
+                if passed and rechecks <= op.story_settings.regenerate_retry_budget:
+                    continue
+                raise RevalidationRequired(
+                    Regenerate(reason="rebase_failed"), signal.state
+                ) from None
 
     def append_message(
         target: Operation,
@@ -7223,9 +7506,13 @@ async def play(
         roles = {cid: r.role for cid, r in roles_state[0].roles.items()} if roles_state else {}
         with beat_steps(op.operation_id, owners):
             # #216: classified against the turn's external effects (their ids).
-            fixed["state_effects"] = await state_effects.apply_declared(
-                conn, op, beats, books[0], roles=roles, requested=fixed.get("requested", ())
-            )
+            fixed["state_effects"] = [
+                # #1113: a progressive turn's earlier stages' effects, then this commit's.
+                *fixed.get("committed_effects", ()),
+                *await state_effects.apply_declared(
+                    conn, op, beats, books[0], roles=roles, requested=fixed.get("requested", ())
+                ),
+            ]
 
     async def write_turn(
         conn: AsyncConnection,
@@ -8496,21 +8783,43 @@ async def play(
         registry_turn_cache(),
         turn_memo.scope(),
     ):
+        stopped = False
         try:
-            await run_with_revalidation(
-                op,
-                begin=begin,
-                generate=generate,
-                read_set=read_set,
-                config_recheck=output_recheck(db, models, budget),
-            )
-        except ModelUnavailable as exc:
-            if exc.reason in (INVALID_STRUCTURE, AGE_UNREPAIRED):
-                await _record_structure_failure(
-                    db, op.operation_id, failure_record(exc, rendering[0] if rendering else None)
+            try:
+                await run_with_revalidation(
+                    op,
+                    begin=begin,
+                    generate=generate,
+                    read_set=read_set,
+                    config_recheck=output_recheck(db, models, budget),
                 )
-            raise
-        if op.is_staged_turn and op.status is OperationStatus.COMMITTED:
+            except ModelUnavailable as exc:
+                if exc.reason in (INVALID_STRUCTURE, AGE_UNREPAIRED):
+                    await _record_structure_failure(
+                        db,
+                        op.operation_id,
+                        failure_record(exc, rendering[0] if rendering else None),
+                    )
+                raise
+        except Exception as exc:
+            if not kept:
+                raise
+            # #1113 (ADR-236): a failure after a committed speaker stage ends the turn
+            # incomplete there: its stages stay committed, its slot is given back.
+            await staged_turns.close_incomplete(
+                db, story_id, op.operation_id, progressive.reason_of(exc)
+            )
+            if not isinstance(exc, progressive.Stopped):
+                raise
+            stopped = True
+        if stopped:
+            # A deadline or a budget refusal: what the stages committed, and the turn's state.
+            partial_result = await staged_turns.recompose(db, op.operation_id)
+            await staged_turns.store_response(db, op, call, partial_result)
+            return partial_result
+        if kept:
+            pass  # #1113: a progressive turn has no claim or outcome
+        elif op.is_staged_turn and op.status is OperationStatus.COMMITTED:
             # #212: the intent committed; the turn waits on the game, then completes.
             try:
                 await run_stages()

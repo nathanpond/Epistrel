@@ -22,7 +22,8 @@ later upgrade finds it, the player view, #177, always active: a no-op wherever p
 Lite, the co-author knowledge, #598, a no-op under Lite and without partitions, and the
 ambiguous-retcon timing, #240, read only by a structured rewrite, the backfill conflict
 policy, #230, read when a backfill starts, the automatic illustration mode and its per-turn
-cap, #265, which Lite stories use too, and the delivery, #1112, a no-op under Lite). A
+cap, #265, which Lite stories use too, the delivery, #1112, and next-speaker speculation,
+#1117, both no-ops under Lite). A
 capability no #106 module covers is named by the setting's own area (``providers``). The
 build-time check ``unmapped_settings`` keeps the dict complete.
 """
@@ -50,6 +51,7 @@ SETTING_CAPABILITIES: Final[Mapping[str, str | None]] = {
     "co_author_knowledge": None,
     "directive_support": None,
     "delivery": None,
+    "speculate": None,
     "default_output_viewpoint": None,
     "ambiguous_retcon_timing": None,
     "backfill_conflict_policy": None,

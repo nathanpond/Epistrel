@@ -33,12 +33,13 @@
   "const:epistrel.orchestrator.budget.GUARDRAIL_OUTPUT": "e69ab8d47fbb601b192a11291794ecf025c5bc79692a3ddca3a42c0e3faae763",
   "const:epistrel.orchestrator.budget.INPUT_ACTS": "8995ae9722f83a554751f46bedab718094475da36e7e00d752be2cc124811b04",
   "const:epistrel.orchestrator.budget.NARRATOR_RENDER": "87027b9257736a6c3f55d1b3d230c5b6fb72fddbc2dab58ceb095fc3c366f260",
-  "const:epistrel.orchestrator.budget.OPTIONAL_PRIORITY": "f49340306a89ed1616375b2e993f5b756a20b607a1239f7193ec96981abac329",
+  "const:epistrel.orchestrator.budget.OPTIONAL_PRIORITY": "38e3339d6ad136429d70f08a2c1b7708c38990d3be5e7758aa8ccdb2005981f4",
   "const:epistrel.orchestrator.budget.OUTCOME": "92a3f522c89ee24b0e2812a44bc2279a525bbf70c6dd745cd014d74c97e840c2",
   "const:epistrel.orchestrator.budget.PER_PRIMARY_CALLS": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
   "const:epistrel.orchestrator.budget.POLISH": "3139d41aed2727ef64302d9baa545dddde0ec37e214344388fe4e8c0f2e46b78",
   "const:epistrel.orchestrator.budget.REPAIR": "15b490ee176bfe3f1065942fd75feec8e02c2d9beeaca063b55a973f0da8c0e4",
   "const:epistrel.orchestrator.budget.SALIENCE": "b274e72fc131747d4ea36e885b614aee2828c8b7ff5f8688b5d7b275e73e3829",
+  "const:epistrel.orchestrator.budget.SPECULATION": "5704ef050655568cee4995a5eb3ca798a02a70c45be00bb2a474e83fc1cda42d",
   "const:epistrel.orchestrator.budget.STOP": "6f2be2fe58ca2ba48e809c9588269fb710ce2535ba22acafb1123cdbb7421a02",
   "const:epistrel.orchestrator.budget.TESTIMONY": "dc5bf53c3f91dedab83749dfd31979e7cfcee71cf158275193854ebdb888858e",
   "const:epistrel.orchestrator.budget.TIME_ESTIMATION": "0cd83ab833ecd50ce8fb67f973e35ad42ddeeae2c7bf93cf6785ca2964f40b42",
@@ -647,5 +648,5 @@
   "source:epistrel.orchestrator.structured.stopping.due_lines": "15f6bbcdc1ec4aa3e8525f6d38e8c3f9589fb10493cc7399ce33080b33db3fb8",
   "source:epistrel.orchestrator.structured.stopping.stop_line": "b4230ef648ba3dc75eef3b654e8809bb3b4b65f529f78a4fc4d389076569daad"
  },
- "revision": 12
+ "revision": 13
 }

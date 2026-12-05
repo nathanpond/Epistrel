@@ -101,8 +101,10 @@ class ModelCall(BaseModel):
         "`render` (a character's render), `narrator` (the narrator's render), `extraction`, "
         "`composed` (the composed message's claim detection), `guardrail`, `salience`, "
         "`entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, "
-        "`director_tiebreak`, `age_repair`, or the call's purpose for a call no stage "
-        "names. Absent for a call made outside a turn's budget.",
+        "`director_tiebreak`, `age_repair`, `speculation` (#1117: a discarded next-speaker "
+        "speculation's call, or an adopted one's context call; no part of the turn), or the "
+        "call's purpose for a call no stage names. Absent for a call made outside a turn's "
+        "budget.",
     )
     probe: bool = Field(
         default=False,

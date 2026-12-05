@@ -59,7 +59,8 @@ reacts through attributed reactive narration (FR-MULTI-9) and escalates as befor
 ``turn_report.multi`` = ``{mode, order, order_source, staged, accepted, regenerated_beats,
 copied, deferred, not_present}`` (#175: a simultaneous turn adds ``tie_break`` and
 ``adjudications``; #1110: a story that selects adds ``selected`` and ``demoted``; #1112: a
-progressive turn adds ``delivery`` and ``parts``);
+progressive turn adds ``delivery`` and ``parts``; #1117: a sequential turn under ``speculate =
+on`` adds ``speculation``);
 ``epistrel_multi_turns_total{mode}`` and ``epistrel_director_order_total{outcome}`` count them.
 Log lines carry ids and counts only (invariant 3).
 """
@@ -488,6 +489,10 @@ class MultiReport:
     """#1112 (ADR-236): a progressive turn's settled parts, ``{character_id, beats}`` (beat
     numbers) per primary in settle order (``None``: a ``whole`` turn, whose report carries
     neither ``delivery`` nor ``parts``, as before #1112)."""
+    speculation: dict[str, int] | None = None
+    """#1117 (ADR-240): ``{started, adopted, discarded, latency_ms}`` of a sequential turn
+    with several primaries under ``speculate = on`` (``None``: ``off``, whose report carries no
+    ``speculation`` key, as before #1117)."""
 
     def report(self) -> dict[str, Any]:
         if self.mode == SIMULTANEOUS:
@@ -516,6 +521,7 @@ class MultiReport:
             "not_present": list(self.not_present),
             **selection,
             **({} if self.parts is None else {"delivery": "progressive", "parts": self.parts}),
+            **({} if self.speculation is None else {"speculation": dict(self.speculation)}),
         }
 
 

@@ -88,8 +88,8 @@ class NestedSuite(Suite):
 async def test_c_16__m7_per_preset(
     stub_settings: Settings, engine: AsyncEngine, pg_url: str, tmp_path: Path
 ) -> None:
-    """``docs/guarantees.md`` has exactly the four preset sections, in the order Lite, Standard,
-    Full, Max (no ``Structured`` table), and each Standard/Full/Max table equals
+    """``docs/guarantees.md`` has the four preset sections first, in the order Lite, Standard,
+    Full, Max (no ``Structured`` table; a later preset follows), and each later table equals
     ``evaluate_guarantees`` of the preset over the seeded defaults, as
     ``GET /engine-profiles/{id}/guarantees`` serves it. ``evals run --preset standard`` writes a
     report that names ``standard`` and Standard's fingerprint (the INDEX row too), where E-01
@@ -100,8 +100,9 @@ async def test_c_16__m7_per_preset(
     assert rendered == guarantee_tool.TABLE_PATH.read_text(encoding="utf-8")
     per_profile = rendered.split("## Per profile\n", 1)[1]
     sections = [line[4:] for line in per_profile.splitlines() if line.startswith("### ")]
-    assert sections == ORDER
-    assert [p.name for p in guarantee_tool.SEEDED] == ORDER
+    # The four M7 presets first, in order; a later preset (#1109) follows them.
+    assert sections[: len(ORDER)] == ORDER
+    assert sections == [p.name for p in guarantee_tool.SEEDED]
 
     async with respond_client(stub_settings, engine) as (client, _):
         for seeded in guarantee_tool.SEEDED[1:]:

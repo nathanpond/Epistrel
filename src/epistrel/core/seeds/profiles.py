@@ -9,7 +9,7 @@ the deployment's ``default_engine_profile_id``. It writes no ``config_changes`` 
 the ``config_revision`` at its value. A preset is an ordinary profile: an operator may edit it
 (a new version), copy it, or delete it once another profile is the default; ``preset`` only
 records where it came from. M7 (#227) adds the Standard and Max presets and converts
-``Structured`` in place into Full. Once a database
+``Structured`` in place into Full; #1109 adds the Interactive preset (``0156``). Once a database
 is seeded, editing this module changes nothing in it: change seeds through a new migration.
 
 Lite's settings name every setting M3 delivers:
@@ -367,6 +367,62 @@ def max_settings() -> dict[str, Any]:
     return copied
 
 
+# -- the Interactive preset (#1109, ADR-235) ------------------------------------------------------
+
+INTERACTIVE_PRESET_ID = "00000000000000000000PRF005"
+"""The Interactive preset's id, after Max's."""
+INTERACTIVE_NAME = "Interactive"
+
+INTERACTIVE_SETTINGS: MappingProxyType[str, Any] = MappingProxyType(
+    {
+        **FULL_SETTINGS,
+        "verification": {**FULL_SETTINGS["verification"], "extraction_mode": "gated"},
+        "commitment": {**FULL_SETTINGS["commitment"], "salience": "declared"},
+    }
+)
+"""Interactive's version 1 settings (#1109, ADR-235), as stored (JSON): Full's modules, repair
+and budgets, with the two per-primary detection calls made conditional. Claim extraction is
+``gated`` (FR-VERIFY-13, ADR-158: the backstop runs only on the beats a detector flagged, with a
+shadow sample) and salience is ``declared`` (ADR-233: the render declares its salient spans, and
+``salience_detection`` is a backstop for a beat with an open reference that declared nothing).
+``primary_selection`` is a story setting (ADR-232), not a profile dial, so a consumer chooses it
+per story. Progressive delivery and speculation are added as they land (#1101)."""
+
+INTERACTIVE_DESCRIPTION = (
+    "Full's modules and repair for chat consumers, with gated claim extraction and declared "
+    "salience, so a primary's detection stage makes a model call only when a detector or an "
+    "undeclared open reference asks for one. Choose `primary_selection = addressed` per story to "
+    "render only the characters the player addresses. Progressive delivery and speculation are "
+    "not in it yet; they are added as they land (#1101)."
+)
+"""What the guarantee table says Interactive is for (``docs/guarantees.md``). Profiles have no
+description column: this is its published description. #1109's paid gates mark it
+``experimental`` here if one fails."""
+
+INTERACTIVE_DIFFERENCES: tuple[tuple[str, Any, str], ...] = (
+    (
+        "verification.extraction_mode",
+        "gated",
+        "NFR-QUAL-10: E-10's `nfr_qual_10.recall_gated`, and in production the extraction "
+        "shadow sample (`GET /admin/evals/extraction-shadow`, FR-OBS-4)",
+    ),
+    (
+        "commitment.salience",
+        "declared",
+        "NFR-QUAL-4: E-05's declared variant (`e05_declared`), and in production the salience "
+        "shadow sample (`GET /admin/evals/salience-shadow`)",
+    ),
+)
+"""Each setting Interactive changes from Full: its path, Interactive's value and how the
+difference is measured (the guarantee table publishes them)."""
+
+
+def interactive_settings() -> dict[str, Any]:
+    """A fresh, mutable copy of ``INTERACTIVE_SETTINGS``."""
+    copied: dict[str, Any] = _thaw(INTERACTIVE_SETTINGS)
+    return copied
+
+
 # -- the deployment's profile defaults (#113, #129) -----------------------------------------------
 
 M4_PROFILE_DEFAULTS: MappingProxyType[str, Any] = MappingProxyType(
@@ -534,6 +590,11 @@ __all__ = [
     "FULL_VERSION",
     "HOT_SET_DEFAULTS",
     "IMPLICATION_DEFAULTS",
+    "INTERACTIVE_DESCRIPTION",
+    "INTERACTIVE_DIFFERENCES",
+    "INTERACTIVE_NAME",
+    "INTERACTIVE_PRESET_ID",
+    "INTERACTIVE_SETTINGS",
     "LITE_NAME",
     "LITE_PRESET_ID",
     "LITE_SETTINGS",
@@ -574,6 +635,7 @@ __all__ = [
     "STRUCTURED_VERSION",
     "VERIFY_DEPTH_DEFAULTS",
     "full_settings",
+    "interactive_settings",
     "lite_settings",
     "max_settings",
     "profile_defaults",

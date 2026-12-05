@@ -24,8 +24,9 @@ fixture profile of every M4 integration test: a story pinned to its version 1 (`
 the same row at its latest version: since #227 the Full preset (version 4, ``FULL_SETTINGS``;
 version 3, ``STRUCTURED_SETTINGS``, has the same modules; #181's version 2,
 ``STRUCTURED_M5_VERSION``, has the M5 modules without the clock and States). ``full()``,
-``standard()`` and ``max_()`` name the M7 presets. Migrations ``0047``, ``0080``, ``0104`` and
-``0110`` seed them in every database at head, the test databases included.
+``standard()`` and ``max_()`` name the M7 presets, and ``interactive()`` the Interactive preset
+(#1109). Migrations ``0047``, ``0080``, ``0104``, ``0110`` and ``0156`` seed them in every
+database at head, the test databases included.
 
 Nothing in ``Engine`` or ``create_app`` imports this module, and Core never does.
 """
@@ -39,6 +40,7 @@ from epistrel.core.profiles import schema
 from epistrel.core.profiles.schema import DependencyRule
 from epistrel.core.seeds.profiles import (
     FULL_PRESET_ID,
+    INTERACTIVE_PRESET_ID,
     MAX_PRESET_ID,
     STANDARD_PRESET_ID,
     STRUCTURED_M4_PROFILE_ID,
@@ -118,6 +120,11 @@ def standard() -> str:
 def max_() -> str:
     """The id of the Max preset (#227)."""
     return MAX_PRESET_ID
+
+
+def interactive() -> str:
+    """The id of the Interactive preset (#1109)."""
+    return INTERACTIVE_PRESET_ID
 
 
 __all__ = [

@@ -90,12 +90,12 @@ SCRIPTS = REPO_ROOT / "scripts"
 
 
 def test_presets_parse_in_canonical_order() -> None:
-    """``--presets`` runs Lite, Standard, Full, Max in that order whatever was typed; an
-    unknown or repeated name is a usage error naming the valid ones."""
+    """``--presets`` runs Lite, Standard, Full, Max, Interactive in that order whatever was
+    typed; an unknown or repeated name is a usage error naming the valid ones."""
     assert parse_presets("max,standard,full") == ["standard", "full", "max"]
     assert parse_presets("lite") == ["lite"]
     for bad in ("full,huge", "full,full", ""):
-        with pytest.raises(UsageError, match="lite, standard, full, max"):
+        with pytest.raises(UsageError, match="lite, standard, full, max, interactive"):
             parse_presets(bad)
 
 

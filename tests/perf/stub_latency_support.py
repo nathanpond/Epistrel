@@ -27,6 +27,10 @@ would not be the scenario's.
 purpose and the mean and p95 ms by stage per scenario. ``tests/perf/test_stub_latency.py``
 writes it to ``build/perf/stub_latency.{json,md}``.
 
+**The profile comparison** (``per_primary``, ``comparison_page``; #1109): the mean ms of one
+stage per primary, so the one- and three-primary scenarios compare across profiles.
+``tests/perf/test_interactive_latency.py`` compares Interactive's detection stage with Full's.
+
 **Known gap (#1102):** ``latency_ms_by_stage`` times the repair of the last primary only. Each
 earlier primary's repair runs inside the per-primary loop, outside ``StageClock``, so the stages
 can sum to less than the wall time.
@@ -34,7 +38,9 @@ can sum to less than the wall time.
 
 from __future__ import annotations
 
+import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from statistics import mean
 from typing import Any
@@ -62,10 +68,36 @@ DEFAULT_TURNS = 3
 (``EPISTREL_TEST_LATENCY_TURNS``)."""
 WARMUP = 1
 RENDER_SCHEMA = "CharacterRender"
+CHARACTER_RENDER_NEEDLE = "## What you may state"
+"""A heading only a character render's prompt carries (#1106's standing steer; never the
+narrator's or the composition's)."""
+PLACE = "the ballroom"
+COMPLETE_RENDER = {
+    "beats": [
+        {"kind": "think", "text": "[stub think complete]"},
+        {
+            "kind": "say",
+            "text": "[stub say complete]",
+            "intent": "sincere",
+            "propositions": [{"subject": "I", "relation": "located_at", "object": PLACE}],
+        },
+        {
+            "kind": "do",
+            "text": "[stub do complete]",
+            "propositions": [{"subject": "I", "relation": "located_at", "object": PLACE}],
+        },
+    ]
+}
+"""A character render whose ``say`` and ``do`` each declare a proposition canon holds (the
+speaker is in the room), with no detector risk and no named mention: what a render that follows
+the beat contract looks like to gated extraction (#1109). The stub's default render declares
+nothing, so its every ``say`` and ``do`` is an incomplete parse that ``gated`` extraction
+reads."""
 PROFILES = {
     "full": profiles.full,
     "standard": profiles.standard,
     "max": profiles.max_,
+    "interactive": profiles.interactive,
     "structured_m4": profiles.structured_m4,
 }
 """Profile names the benchmark knows; any other value is taken as a profile id."""
@@ -109,6 +141,15 @@ class Measured:
         return asdict(self)
 
 
+def complete_renders(stub: StubAdapter) -> None:
+    """Answer every character render with ``COMPLETE_RENDER`` (until the stub is reset)."""
+    stub.when(
+        CHARACTER_RENDER_NEEDLE,
+        json.dumps(COMPLETE_RENDER, sort_keys=True, separators=(",", ":")),
+        purpose="generation",
+    )
+
+
 def profile_id(name: str) -> str:
     """The profile id for ``name`` (a ``PROFILES`` key, or an id as it is)."""
     found = PROFILES.get(name.lower())
@@ -133,7 +174,7 @@ async def build(
     )
     assert response.status_code == 200, response.text
     await ms.per_character(engine, story)
-    room = await ps.place_entity(engine, story, "the ballroom")
+    room = await ps.place_entity(engine, story, PLACE)
     ids = [c["id"] for c in created["characters"]]
     for character_id in ids:
         await ps.put(engine, story, character_id, room)
@@ -198,8 +239,12 @@ async def measure(
     *,
     turns: int,
     warmup: int = WARMUP,
+    prepare: Callable[[StubAdapter], None] | None = None,
 ) -> Measured:
-    """The scenario's figures over ``turns`` measured turns after ``warmup``."""
+    """The scenario's figures over ``turns`` measured turns after ``warmup``. ``prepare``
+    scripts the stub before the warm-up and again after each reset (``complete_renders``)."""
+    if prepare is not None:
+        prepare(stub)
     for _ in range(warmup):
         await play(client, scenario)
     samples: list[float] = []
@@ -209,6 +254,8 @@ async def measure(
     sums: list[float] = []
     for _ in range(turns):
         stub.reset()
+        if prepare is not None:
+            prepare(stub)
         started = time.perf_counter()
         turn = await play(client, scenario)
         samples.append((time.perf_counter() - started) * 1000)
@@ -237,6 +284,16 @@ async def measure(
         samples_ms=[round(s, 1) for s in samples],
         calls_per_turn=calls,
     )
+
+
+def per_primary(measured: Measured, stage: str) -> float:
+    """``stage``'s mean ms per primary in ``measured``."""
+    return measured.latency_ms_by_stage[stage]["mean"] / measured.primaries
+
+
+def calls_per_primary(measured: Measured, purpose: str) -> float:
+    """``purpose``'s mean calls per turn, per primary, in ``measured``."""
+    return measured.model_calls_by_purpose.get(purpose, 0.0) / measured.primaries
 
 
 # -- the report --------------------------------------------------------------------------------
@@ -318,3 +375,36 @@ def page(found: dict[str, Any]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def comparison_page(
+    found: dict[str, list[Measured]],
+    *,
+    stage: str,
+    purposes: tuple[str, ...],
+    stub_latency_s: float,
+) -> str:
+    """The Markdown comparison of ``stage`` per primary across profiles (#1109)."""
+    names = list(found)
+    lines = [
+        f"# Stub-latency comparison: `{stage}` per primary",
+        "",
+        f"The stub at {stub_latency_s:g} s per call; {found[names[0]][0].turns} measured turns per "
+        "scenario after the warm-up. Mean ms of the stage divided by the primaries, and the "
+        "calls per turn per primary by purpose.",
+        "",
+        "| Profile | Primaries | Wall p50 (ms) | "
+        + f"`{stage}` per primary (ms) | "
+        + " | ".join(f"`{p}` per primary" for p in purposes)
+        + " |",
+        "|---|---|---|---|" + "---|" * len(purposes),
+    ]
+    for name in names:
+        for m in found[name]:
+            cells = [f"{calls_per_primary(m, p):g}" for p in purposes]
+            lines.append(
+                f"| {name} | {m.primaries} | {m.wall_ms['p50']:g} | {per_primary(m, stage):.1f} | "
+                + " | ".join(cells)
+                + " |"
+            )
+    return "\n".join([*lines, ""])

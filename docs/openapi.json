@@ -24695,6 +24695,19 @@
             ],
             "title": "Batch Operation Ids"
           },
+          "budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's budget report (`max_calls`, `reserved`, `used`, `used_by_kind`, ...). Null until the turn's report is written, and for any other operation.",
+            "title": "Budget"
+          },
           "committed_at": {
             "anyOf": [
               {
@@ -24728,6 +24741,33 @@
                 "type": "null"
               }
             ]
+          },
+          "degradation": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's final degradation steps (codes; a progressive turn's once its settlement ran, `settlement_incomplete` when it failed). Null until the turn's report is written, and for any other operation.",
+            "title": "Degradation"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's elapsed time, its settlement included. Null until the turn's report is written, and for any other operation.",
+            "title": "Elapsed Ms"
           },
           "eval_hooks": {
             "anyOf": [
@@ -24791,6 +24831,22 @@
             ],
             "description": "#698 (FR-PROF-18): the deferred genesis content the operation materialized (a backfill's operation, or a configuration change's control operation): to a read naming `omniscient`, the full report (`counts` by capability, `by_outcome`, `conflicts`, and `entries`: each item's `field_ref`, `location` and `outcomes`, a merge loser's `winner`, `loser` and `rule`); to any other read, its card (`counts`, `by_outcome`, `conflicts`). Absent for any other operation.",
             "title": "Materialization"
+          },
+          "model_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's model calls, as its response reports them (`purpose`, `model`, `attempt`, `outcome`, `latency_ms`, tokens, `stage`). Null until the turn's report is written, and for any other operation.",
+            "title": "Model Calls"
           },
           "narrative_turn": {
             "anyOf": [
@@ -84962,7 +85018,7 @@
     },
     "/operations/{operation_id}": {
       "get": {
-        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. Every other operation has a null `label` and no stages.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
+        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
         "operationId": "get_operation",
         "parameters": [
           {

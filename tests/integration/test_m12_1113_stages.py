@@ -2,7 +2,8 @@
 under ``delivery = progressive`` each primary, once settled, commits as a stage.
 
 - ``test_m12_1113_three_stages``: a three-primary progressive turn commits three speaker stages,
-  each with its own timeline revision (``stage_log``), then its completion and its response.
+  each with its own timeline revision (``stage_log``), then its completion, its settlement
+  (#1114) and its response.
   While the third primary renders, the story's slot is held (a second turn under ``reject`` is
   423 ``story_busy``) and history shows the turn ``incomplete`` with the first two primaries'
   beats only. Complement: the same turn under ``whole`` commits once, with no stage.
@@ -199,11 +200,19 @@ async def test_m12_1113_three_stages(
             (SPEAKER, ids["Jenni"]),
             (SPEAKER, ids["Dot"]),
             ("completion", None),
+            ("settlement", None),  # #1114 (ADR-241)
             ("response", None),
         ]
         revisions = [e["revision"] for e in op.stage_log]
-        assert revisions == [before + 1, before + 2, before + 3, before + 4, before + 4]
-        assert answer.json()["timeline_revision"] == before + 4
+        assert revisions == [
+            before + 1,
+            before + 2,
+            before + 3,
+            before + 4,
+            before + 5,
+            before + 5,
+        ]
+        assert answer.json()["timeline_revision"] == before + 5
         assert await _holder(engine, story) is None
         summary, texts = await _history(client, story, op.narrative_turn)
         assert "incomplete" not in summary
@@ -222,7 +231,8 @@ async def test_m12_1113_three_stages(
             (SPEAKER, "done", before + 2),
             (SPEAKER, "done", before + 3),
             ("completion", "done", before + 4),
-            ("response", "done", before + 4),
+            ("settlement", "done", before + 5),
+            ("response", "done", before + 5),
         ]
         # Complement: under whole the same turn commits once, with no stage.
         story, ids = await _room(client, engine, delivery="whole")
@@ -267,7 +277,7 @@ async def test_m12_1113_queue(
         assert one.status_code == 200, one.text
         assert two.status_code == 200, two.text
         assert two.json()["turn"] == one.json()["turn"] + 1
-        assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 4
+        assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 5
 
 
 # -- failure after stage k ------------------------------------------------------------------------
@@ -316,6 +326,7 @@ async def test_m12_1113_deadline(
         assert [(s["name"], s["status"]) for s in view.json()["stages"]] == [
             (SPEAKER, "done"),
             ("completion", "skipped"),
+            ("settlement", "skipped"),
             ("response", "done"),
         ]
         summary, texts = await _history(client, story, op.narrative_turn)

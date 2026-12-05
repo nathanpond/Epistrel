@@ -1057,6 +1057,16 @@ class Operation:
         else:
             await self._finish(_failure_status(error), error)
 
+    def drop_continuation(self) -> None:
+        """#1114 (ADR-241): give up the stage ``reopen`` began (a progressive turn's settlement
+        that failed): nothing staged for it is written and the operation stays committed as its
+        previous stage left it. A no-op when no continuation is open."""
+        if self._continuing:
+            self._staged.clear()
+            self._commit_steps.clear()
+            self._stages = []
+            self._restore_continued()
+
     def _restore_continued(self) -> None:
         """#212: a continuation that did not commit leaves the operation committed as it was."""
         (

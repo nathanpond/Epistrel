@@ -3059,7 +3059,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 **Consequences:**
 - No prompt, template, schema or model parameter changes; no model call sends anything different.
 - `respond` gains an optional `incomplete` (absent for every other turn, so stored results keep their shape; `docs/openapi.json` updated).
-- A progressive turn moves the timeline revision once per speaker stage and once at its completion. *[revised per ADR-241: and once at its settlement]*
+- A progressive turn moves the timeline revision once per speaker stage and once at its completion. *[amended by ADR-241: and once at its settlement]*
 - Clock advances are recorded per speaker stage from the sequential timing up to its last beat. The completion records those after the last committed beat, so a due-event cut (#196) at the completion never re-times a committed stage.
 - `run_with_revalidation` also decides a refusal raised inside `generate`, which only a progressive stage raises.
 - Tests: `tests/integration/test_m12_1113_stages.py` (three stages and their revisions, the held slot under `reject` and `queue`, history while it runs, the deadline, a model failure and its same-key retry, a discard between stages, an interrupted turn, a rebase at stage 2, the synchronous refusal and its `whole` complement), and `tests/integration/test_m12_1112_invariant.py` (every S-SEQUENTIAL and I-12 scenario forced progressive, now committing stages).

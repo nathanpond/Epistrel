@@ -1945,6 +1945,7 @@ class Engine:
             view = dataclasses.replace(view, delivered=list(delivered.parts))
         return view
 
+    @refuses_nul()
     async def stream_operation(
         self,
         ctx: RequestContext,

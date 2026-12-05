@@ -420,7 +420,6 @@ async def test_m12_1115_whisper_hidden(
         assert "Jenni whispers something to Dot" in json.dumps(polled.json()["delivered"])
 
 
-
 async def test_m12_1115_history_mid_turn(
     stub_settings: Settings,
     engine: AsyncEngine,
@@ -454,6 +453,7 @@ async def test_m12_1115_history_mid_turn(
         assert "Jenni whispers something to Dot" in cal
         assert WORDS in dot
         assert WORDS not in await history("Cal")
+
 
 # -- refusals ---------------------------------------------------------------------------------
 

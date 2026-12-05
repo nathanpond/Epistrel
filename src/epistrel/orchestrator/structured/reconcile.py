@@ -26,6 +26,9 @@ player's input: the ``co_author`` player) over a character; then, in ``sequentia
 **earlier verified beat** over a later one (``earlier_beat``: a later render can never
 override what an earlier one committed); in ``simultaneous`` mode **request order**
 (``request_order``: the earlier-named primary). Two author commitments: the earlier stands.
+Under ``delivery = progressive`` (#1112, ADR-236) the settled beats (``fixed``) come first: a
+settled beat stands against any later one, a narrator's included (``earlier_beat``), because
+it may already have been delivered.
 
 **The loser** is rewritten, not committed: a losing ``do`` becomes an attempt (#151's rung 2,
 ``simultaneous.attempt_repair``: its claims, canon requests and mentions go, a
@@ -232,11 +235,15 @@ def reconcile_turn(
     order: Sequence[str] = (),
     saw: Collection[tuple[int, int]] = (),
     settled: Collection[tuple[int, int]] = (),
+    fixed: Collection[int] = (),
 ) -> Reconciliation:
     """The turn's reconciliation (see the module docstring). ``order``: the primaries in
     request order (``simultaneous`` ranks); ``saw``: ``(earlier, later)`` beat pairs where the
     later beat's render saw the earlier beat staged (``sequential`` supersession); ``settled``:
-    the ``(winner, loser)`` beat pairs #175's adjudication settled. Pure."""
+    the ``(winner, loser)`` beat pairs #175's adjudication settled. ``fixed`` (#1112, ADR-236):
+    a progressive turn's settled beats, a fixed overlay: a pair of two of them was reconciled
+    when the later settled and is skipped, and one of them against an unsettled beat stands
+    (``earlier_beat``), even against an author's. Pure."""
     rank: dict[str | None, int] = {c: n for n, c in enumerate(order)}
     ordered = sorted(commitments, key=Commitment.key)
     pairs: list[Pair] = []
@@ -247,10 +254,15 @@ def reconcile_turn(
     requests: set[tuple[int | None, str | None]] = set()
     contested: dict[int, str] = {}
     skip = {frozenset(p) for p in settled}
+    final = frozenset(fixed)
+    # The player's input stood when the first settled beat settled.
+    done = final | {PLAYER_BEAT} if final else final
     for n, a in enumerate(ordered):
         for b in ordered[n + 1 :]:
             if a.beat == b.beat or frozenset((a.beat, b.beat)) in skip:
                 continue
+            if a.beat in done and b.beat in done:
+                continue  # #1112: both settled; reconciled when the later one settled
             if (a.beat, a.claim_id) in lost or (b.beat, b.claim_id) in lost:
                 continue
             key = str(a.proposition.normalized_key())
@@ -272,7 +284,12 @@ def reconcile_turn(
                 and (a.beat, b.beat) in saw
             ):
                 continue  # a legitimate supersession: the later render saw the earlier value
-            winner, loser, rule = _winner(a, b, mode, rank)
+            if a.beat in final or b.beat in final:
+                # #1112 (ADR-236): a settled beat is a fixed overlay; the unsettled one loses.
+                winner, loser = (a, b) if a.beat in final else (b, a)
+                rule: Rule = EARLIER_BEAT
+            else:
+                winner, loser, rule = _winner(a, b, mode, rank)
             action = _action(loser)
             pairs.append(Pair(key, winner.beat, loser.beat, rule, action))
             lost.add((loser.beat, loser.claim_id))

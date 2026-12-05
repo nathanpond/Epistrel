@@ -41,8 +41,9 @@ class Probe:
 
     def observe(self, operation_id: str, part: progressive.Part) -> None:
         found = self.parts.setdefault(operation_id, [])
-        if part.index == 0:
-            found.clear()  # a new attempt (a rebase or a regeneration) settles again
+        # A new attempt (a rebase or a regeneration) settles again from the part it starts at
+        # (#1113: a progressive turn's committed stages are not settled again).
+        found[:] = [p for p in found if p.index < part.index]
         found.append(part)
 
     @property

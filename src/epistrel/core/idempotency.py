@@ -70,7 +70,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from epistrel.core import clock
-from epistrel.core.enums import UNFINISHED_TURN_STAGES, OperationStatus, StagedTurnStage
+from epistrel.core.enums import (
+    PROGRESSIVE_INCOMPLETE_STAGE,
+    UNFINISHED_TURN_STAGES,
+    OperationStatus,
+    StagedTurnStage,
+)
 from epistrel.core.erasure.index import drop_many, index_records
 from epistrel.core.erasure.records import idempotency_id, idempotency_record
 from epistrel.core.errors import IdempotencyConflict, InvalidRequest, OriginalInFlightTimeout
@@ -218,7 +223,9 @@ RESPONSE_STAGE = "response"
 
 async def staged_open(conn: AsyncConnection, operation_id: str) -> bool:
     """#213: whether ``operation_id`` is a committed staged turn short of its completion, or
-    completed with no response stored yet (no ``response`` stage logged)."""
+    completed with no response stored yet (no ``response`` stage logged); #1113: or a
+    progressive turn that ended incomplete with no response stored yet (a retry answers what
+    its stages committed)."""
     row = (
         await conn.execute(
             select(operations.c.turn_stage, operations.c.stage_log).where(
@@ -234,7 +241,10 @@ async def staged_open(conn: AsyncConnection, operation_id: str) -> bool:
     if stage in UNFINISHED_TURN_STAGES:
         return True
     logged = row.stage_log or []
-    return stage is StagedTurnStage.COMPLETED and not any(
+    ended = stage is StagedTurnStage.ABANDONED and any(
+        isinstance(e, Mapping) and e.get("stage") == PROGRESSIVE_INCOMPLETE_STAGE for e in logged
+    )
+    return (stage is StagedTurnStage.COMPLETED or ended) and not any(
         isinstance(e, Mapping) and e.get("stage") == RESPONSE_STAGE for e in logged
     )
 

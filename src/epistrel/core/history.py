@@ -74,7 +74,9 @@ Reads the ``transcript_messages`` projection (joined to each beat's event for a 
   (``operations.turn_stage`` ``intent_committed``, ``awaiting_outcome`` or
   ``outcome_recorded``) is on the page with its committed beats (the action as an attempt,
   filtered for the viewpoint like any other) and no message, its summary marked
-  ``incomplete``.
+  ``incomplete``. #1113 (ADR-236): so is a progressive turn that ended after a speaker stage
+  without completing (``turn_stage`` ``abandoned`` with an ``incomplete`` stage entry), with
+  the beats its stages committed.
 """
 
 from __future__ import annotations
@@ -92,10 +94,12 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from epistrel.core.enums import (
+    PROGRESSIVE_INCOMPLETE_STAGE,
     UNFINISHED_TURN_STAGES,
     EventCategory,
     Membership,
     OperationStatus,
+    StagedTurnStage,
 )
 from epistrel.core.epistemic import audience as audience_rules
 from epistrel.core.epistemic import perception
@@ -650,6 +654,11 @@ async def _rows(
             operations.c.origin,
             operations.c.viewpoint.label("op_viewpoint"),
             operations.c.turn_stage.label("op_turn_stage"),
+            # #1113: a progressive turn that ended incomplete (its stages stay committed).
+            and_(
+                operations.c.turn_stage == StagedTurnStage.ABANDONED.value,
+                operations.c.stage_log.contains([{"stage": PROGRESSIVE_INCOMPLETE_STAGE}]),
+            ).label("op_ended_incomplete"),
             events.c.payload,
         )
         .join(operations, operations.c.operation_id == t.c.operation_id)
@@ -1117,12 +1126,14 @@ async def _notices(
 
 
 def _incomplete(rows: Sequence[Any]) -> frozenset[str]:
-    """#212: the operations on the page that are unfinished staged turns."""
+    """#212: the operations on the page that are unfinished staged turns; #1113: and the
+    progressive turns that ended incomplete."""
     unfinished = {s.value for s in UNFINISHED_TURN_STAGES}
     return frozenset(
         str(r.operation_id)
         for r in rows
-        if r.op_turn_stage is not None and str(r.op_turn_stage) in unfinished
+        if (r.op_turn_stage is not None and str(r.op_turn_stage) in unfinished)
+        or bool(getattr(r, "op_ended_incomplete", False))
     )
 
 

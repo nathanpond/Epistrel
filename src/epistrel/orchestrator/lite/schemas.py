@@ -420,6 +420,16 @@ class DegradationStep:
 
 
 @dataclass(frozen=True, slots=True)
+class TurnIncomplete:
+    """#1113 (ADR-236): why a progressive turn ended ``incomplete`` (``deadline``, ``budget``,
+    ``model_unavailable``, ``timeline_changed``, ``revision_conflict``, ``interrupted``, …; a
+    code, never content) and the primaries whose speaker stages committed, in order."""
+
+    reason: str
+    delivered: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
 class RespondResult:
     """What a Lite turn returns (FR-RESP-1): the finished message, the turn's beats for the
     resolved viewpoint, its position, the new revision, what it cost, and the configuration it
@@ -504,6 +514,11 @@ class RespondResult:
     """#265 (FR-IMG-6): the automatic images the turn queued (``illustration_mode = auto``),
     ``{job_id, position: {turn, beat}}`` in beat order; each appears in history at its position
     once its job promotes it. Empty unless the turn queued one."""
+    incomplete: Annotated[TurnIncomplete | None, Field(exclude_if=lambda v: v is None)] = None
+    """#1113 (ADR-236, FR-EXT-16): a progressive turn that ended after a speaker stage without
+    completing: why, and the primaries whose stages committed; the result then holds what those
+    stages committed (its message their deterministic assembly). Left out of every other
+    result, so an ordinary turn's stored and replayed result keeps its shape."""
     reconcile: list[dict[str, Any]] = field(default_factory=list)
     """#177 (FR-MULTI-3): a structured turn's reconciled concurrent commitments, ``{proposition,
     winner_beat, loser_beat, rule}``; empty when nothing contradicted."""
@@ -561,6 +576,7 @@ __all__ = [
     "RespondRequest",
     "RespondResult",
     "SceneContext",
+    "TurnIncomplete",
     "TurnWarning",
     "body_of",
 ]

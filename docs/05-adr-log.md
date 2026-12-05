@@ -17,7 +17,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | Area | Spec | ADRs |
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
 | FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
@@ -33,10 +33,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
 | FR-API | §17 | 092, 138, 228 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -49,11 +49,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238 |
-| NFR-DETERM | §20 | 045, 080, 232, 236, 238 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240 |
+| NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
-| NFR-REL | §20 | 045, 054, 127, 175, 225, 236 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
 | NFR-PORT | §20 | 150, 224 |
@@ -300,8 +300,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 | 234 | A character's own `do` at a fixture of the place it stands in is not a move | Current | — |
 | 235 | The Interactive preset: Full with gated extraction and declared salience | Current | — |
-| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Current | — |
+| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239 |
 | 238 | The turn budget accounts for overlapping model calls per task | Current | — |
+| 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Current | — |
+| 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
 
 ---
 
@@ -2967,6 +2969,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-236 — Progressive turns: each primary commits as a stage and is delivered as it settles
 
 **Status:** Accepted. Amends ADR-054.
+**Amended by:** ADR-239 — a progressive turn on a story with a `synchronous` provider's State is refused (422); how a turn that ended `incomplete` is recorded and what the request answers.
 **Context:** #1111, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29, Phase 4). On 2026-11-28 a three-speaker structured turn on `claude-haiku-5-5` took a median of about 26 s, because a response is one finished message (FR-RESP-1): every speaker's render, check and repair, then polish, adjudication, input acts and modeling all run before anything is returned. Tuning alone leaves about 10–12 s. The owner's target is the time to each visible message: the first speaker's verified line in about 3–3.5 s, and each further speaker about 1–2.5 s later, like a group chat. The owner kept three principles: every delivered beat has been verified (NFR-PERF-7 step 7); the event log is the truth, so what is delivered is committed and nothing is retracted (invariant 6); and each new mode is a setting, off by default, with today's behaviour the default. Staged turns (ADR-054, FR-EXT-16, #212) already commit one turn as a durable workflow of atomic stages, with the story's slot held across the stages, `incomplete` history and an idempotent replay through `resume_for_response`/`recompose`.
 **Decision:** recorded here before any code; applied by #1112 (finality), #1113 (stage commits), #1114 (deferred settlement) and #1115 (the stream API). Amends FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5, NFR-REL-1 and *02* §8; adds NFR-PERF-9.
 - **What it is.** A story setting `delivery` (`whole` | `progressive`, default `whole`; prospective; wired like `directive_support`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). A **progressive turn** is a staged turn (ADR-054, FR-EXT-16) whose stages are its primaries. Each primary commits as a stage once its beats are final, and its beats are delivered then. The follow-up narrator, when owed, is the next stage, and deferred settlement is the last. What is delivered is committed, so nothing delivered is ever retracted or replaced. Under `whole` a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1).
@@ -2975,7 +2978,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
   - Delivered beats are a fixed canon overlay for later reconciliation. A later beat (a later primary's, or the follow-up narrator's) that conflicts with one is repaired, never the delivered beat; this holds for `reconcile`'s author rule too.
   - The audience filter (FR-RESP-13) is forward-only: a later beat's barrier never re-filters an earlier beat.
   - Polish is off. Each delivered part is that primary's beats, filtered for the viewpoint, and the turn's `message` is the deterministic assembly of the delivered parts (`compose_turn` without polish, FR-RESP-8).
-- **Mode limits.** `progressive` is valid only with `interaction_mode: sequential`. With `simultaneous` it is refused (422), because the simultaneous tie-break can rewrite any primary after all of them have rendered.
+- **Mode limits.** `progressive` is valid only with `interaction_mode: sequential`. With `simultaneous` it is refused (422), because the simultaneous tie-break can rewrite any primary after all of them have rendered. *[amended by ADR-239: it is also refused (422) on a story with a `synchronous` provider's State]*
 - **Stage commits.** Each speaker stage commits its beats, state effects, clock and staged events together, and increments the timeline revision once (FR-EXT-19). The story's slot is held from the first stage until settlement ends (FR-CONC-5): another turn on the story is queued under `turn_concurrency: queue` and refused with 423 under `reject`, as for a staged turn today.
 - **Failure semantics.**
   - A failure after stage k (a deadline, a budget refusal, a required model failure or a control action) ends the turn `incomplete` at k, as an unfinished staged turn ends today. Stages 1..k stay committed and delivered, history shows the turn `incomplete` with their beats (FR-EXT-19), and the remaining primaries are not rendered. Nothing delivered is undone.
@@ -3031,6 +3034,58 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - No prompt, template, schema or model parameter changes; no model call sends anything different.
 - Concurrent work inside a turn must run each task in a `branch()` (`run_branches` does), or its holds are shared as before.
 - Tests: `tests/test_turn_budget_concurrency.py` (two tasks charging different kinds at once, also through the access layer; a refund crossing a newer claim of another task, by token and token-less; a release in one branch while another holds, and the main line's release; branch-order merging and a failing branch; the sequential complement), with `tests/test_turn_budget.py` unchanged.
+
+### ADR-239 — Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered
+
+**Status:** Accepted. Amends ADR-236.
+**Context:** #1113, part of the Interactive latency epic (#1101). ADR-236 made a progressive turn a staged turn whose stages are its primaries, reusing ADR-054's machinery (the held slot, `Operation.reopen`, `incomplete` history, `resume_for_response`/`recompose`). It left three things open. It did not say how a progressive turn combines with a `synchronous` external effect, whose own stages (FR-EXT-16: intent, claim, outcome, completion) hold the turn on the game's confirmation and narrate the outcome after every render. It did not say how a turn that ended `incomplete` is told apart from one still running: `turn_stage` has no such value, and `intent_committed` means "holds the slot, resume me" to the recovery sweep and the checkpoint reads. And it did not say what the request that hit the failure answers.
+**Decision:** applied by #1113 (FR-EXT-16, FR-EXT-19, FR-STORE-5, NFR-REL-1).
+- **A synchronous provider's effects are refused.** A progressive turn on a story whose States include a `synchronous` write-capable provider's State is refused with 422 `validation_error` (`reason: delivery_effects_conflict`, `field: body.delivery`, the States named), before anything renders. Under `whole` the same turn stages as before. Effects on `asynchronous` providers and requests for read-only external values are unaffected: each commits with the speaker stage whose beats made it.
+- **How the stages are recorded.** This needs no migration. The first speaker stage is the turn's ordinary commit, with `turn_stage = intent_committed`, so the slot stays held. Each later one is a continuation. Each logs a `speaker` entry `{character_id, part, revision}` in `stage_log`. The completion carries the follow-up narrator, the message and the turn's commit hooks (`turn_stage = completed`; the epistemic writes and the report run over every beat there until #1114 moves them to settlement), and the response is stored as stage 5. `GET /operations/{id}` lists the speaker stages, then `completion` and `response`.
+- **How an incomplete turn is recorded.** A turn that ends after a speaker stage gets `turn_stage = abandoned` and an `incomplete` entry whose `status` is the reason, a code. Its slot is given back. Nothing it committed is removed, and no revision moves. History marks it `incomplete` with the beats its stages committed. A checkpoint treats it as ending at its last logged stage, as it treats an abandoned staged turn. A resume (same-key retry, recovery sweep, the stalled hook) that finds a progressive turn unfinished because its process died closes it the same way (`interrupted`). It is never continued, since its later primaries' render context lived only in that process (NFR-REL-1).
+- **What the request answers.** A deadline, or a render the call budget cannot afford, after a committed stage stops the turn: the later primaries are not rendered. The request then answers what the stages committed: the beats, the message as their deterministic assembly (`message_id`: the operation's id), and `incomplete {reason, delivered}`. That answer is stored under the key. Any other failure (a required model failure, a rebase whose budget is spent, a control action) answers its error. A same-key retry then answers the same partial result through `resume_for_response`/`recompose`, rendering nothing.
+- **A rebase regenerates from the stage.** Each stage's commit revalidates against the revision the previous stage left. A `Regenerate` restarts the turn from that stage: the committed primaries' settled state (order, staged beats, the States snapshot and the clock the turn started with) is restored in process and never rendered again, and the read is taken as of the turn's own position. A `ConfigRecheck` is re-checked at the stage. An `Abandon` ends the turn.
+
+**Alternatives considered:**
+- Staging a synchronous effect within its primary's stage (claim, outcome and its narration before the next primary renders): every later primary would wait up to the provider's `confirm_wait_max_seconds`, against the latency the mode exists for. The completed message may state only what the game confirmed (FR-EXT-15), so the outcome narration and that check would have to run per primary, a path nothing tests. Refusing is the conservative choice and can be relaxed later.
+- Running such a turn `whole` without saying so: the consumer asked for progressive delivery and would get none, with no reason given.
+- A new `turn_stage` value `incomplete`: a Postgres enum migration for a state that `abandoned` plus a logged entry already expresses.
+- Leaving an incomplete turn `intent_committed` with its slot freed: the recovery sweep would keep resuming it, and checkpoint reads would refuse it as still under way.
+- Answering every failure after a stage with the partial result: an error such as `timeline_changed` or `model_unavailable` would be hidden from the request that hit it.
+
+**Consequences:**
+- No prompt, template, schema or model parameter changes; no model call sends anything different.
+- `respond` gains an optional `incomplete` (absent for every other turn, so stored results keep their shape; `docs/openapi.json` updated).
+- A progressive turn moves the timeline revision once per speaker stage and once at its completion.
+- Clock advances are recorded per speaker stage from the sequential timing up to its last beat. The completion records those after the last committed beat, so a due-event cut (#196) at the completion never re-times a committed stage.
+- `run_with_revalidation` also decides a refusal raised inside `generate`, which only a progressive stage raises.
+- Tests: `tests/integration/test_m12_1113_stages.py` (three stages and their revisions, the held slot under `reject` and `queue`, history while it runs, the deadline, a model failure and its same-key retry, a discard between stages, an interrupted turn, a rebase at stage 2, the synchronous refusal and its `whole` complement), and `tests/integration/test_m12_1112_invariant.py` (every S-SEQUENTIAL and I-12 scenario forced progressive, now committing stages).
+
+### ADR-240 — Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt
+
+**Status:** Accepted. Amends FR-MULTI-11 in wording only (foreseen by ADR-236's consequences).
+**Context:** #1117, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29). In a `sequential` turn primary N+1 renders only after N's beats are verified and repaired (FR-MULTI-11), so the gap between two speakers is N's check and repair plus N+1's render. Most of the time N's beats come out of the check unchanged (the steering work keeps the rewrite rate low), so N+1's prompt built from N's unchecked beats is the prompt it would have had anyway. ADR-238 (#1116) made `TurnBudget` safe for calls that overlap inside one turn.
+**Decision:** applied by #1117 (FR-MULTI-11, NFR-PERF-7, NFR-DETERM-1; NFR-PERF-6's budget).
+- **The setting.** A story setting `speculate` (`off` | `on`, default `off`; prospective; wired like `delivery`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). It has no effect in a `simultaneous` turn, with one primary, or under Lite.
+- **What runs early.** Under `on`, right after N's output gate (and before its check), N+1's context, render and first output check start as a task against a provisional stage: the turn's stage plus N's unchecked beats.
+- **Adoption is exact.** Once N has settled, N+1's `generation` inputs are rebuilt from the real stage and the prompt hashes compared (`Rendered.prompt_hash`). The speculative render is adopted only when the hash is equal, and when everything else the render read is what the settled path reads: its first beat number, its schema's inputs, the guard contexts of its output check (recomputed over N's settled beats), and read-set keys that agree with the turn's. Its output check must also have passed at the first attempt, with no structure retry and no introduction repair, because a retry's affordability depends on the budget at the moment it is asked. Otherwise it is discarded and N+1 renders as under `off`, from the rebuilt context.
+- **Lowest priority, never a reservation.** Speculation is a new optional kind, `speculation`, last in `OPTIONAL_PRIORITY`. Its render and first output checks are held by `try_optional` in an isolated `branch()` (`branch(isolated=True)`), whose first attempts spend its own held slots and then only the unreserved remainder, never a held or named slot of the turn. It starts only when the remainder also leaves one call for each optional kind the profile runs, and when `can_start` says it could still start before the deadline; once any other optional kind was refused, it is too.
+- **Shared state is isolated.** The task has its own call log (`recording()`) and its own read set; its context reads the exposure-adjudication memo and never adjudicates (a speculation needing an adjudication no earlier render made stops and is discarded), and the memo itself is task-safe (one adjudication per exposure however many tasks need it). Its read-set keys join the turn's only on adoption.
+- **Accounting.** On adoption the speculative render and output check join `model_calls` where the sequential path makes them, and the slots held for N+1's render are released as its output gate releases them. Its context's calls (the rebuild made the real ones) and every call of a discarded speculation join `model_calls` with `stage: speculation`; they stay in `turn_report.budget.used`, under `used_by_kind.speculation`. `turn_report.multi.speculation` reports `{started, adopted, discarded, latency_ms}` and `epistrel_speculation_total{outcome}` counts `adopted`, `discarded` and `unafforded` (content-free enums, invariant 3).
+- **FR-MULTI-11 in wording.** Each beat is still verified before the next character's render is *used*. A render started earlier against unverified beats is kept only when its prompt is byte-identical to the one built from the verified beats, so later characters still build only on verified events.
+
+**Alternatives considered:**
+- Adopting on a looser test (the same beats as perceived, or a similar prompt): the adopted render would be one the sequential path never made, against "later characters build only on verified events" and the determinism comparator.
+- Funding speculation from N+1's held slots: a discarded speculation would leave N+1's render to the remainder, so a safety reservation would be spent on optional work.
+- Letting the speculation adjudicate exposures: a discarded one would leave a model call, a testimony charge and a degradation entry the sequential path never made.
+- Speculating two speakers ahead: N+2's prompt depends on N+1's checked beats as well, so its hit rate is the product of two, for twice the wasted calls.
+
+**Consequences:**
+- Under `off`, the default, nothing changes (NFR-DETERM-1). An adopted speculation's committed turn equals the same turn under `off` under the comparator, `multi.speculation` and the `stage: speculation` calls aside; a discarded one's too, as N+1 then renders as under `off`.
+- No prompt, template, schema or model parameter changes: an adopted render sends exactly the sequential path's prompt. A discarded speculation is extra calls (at most N+1's render and first output checks, and its context's embeddings), paid only from the unreserved remainder.
+- Progressive turns (ADR-236): the speculation is resolved when N+1's turn comes, after N has settled; a stage commit between them is read by the rebuild like any settled state.
+- The stub-latency benchmark (`tests/perf/test_speculation_latency.py`, three primaries, progressive, Interactive) measures the gap between speakers under `off` and `on`.
+- Tests: `tests/integration/test_m12_1117_speculation.py` (adopted, discarded after a repair, a budget too tight to speculate, each identical to `off` under the comparator; the setting and `off`'s complement) and `tests/test_m12_1117_speculation_budget.py`.
 
 ---
 

@@ -274,6 +274,16 @@ PROGRESSIVE_DELIVERY: Delivery = "progressive"
 DELIVERY_MODE_CONFLICT = "delivery_mode_conflict"
 """#1112 (ADR-236): the 422 reason for ``delivery = progressive`` with ``interaction_mode =
 simultaneous``, whose tie-break can rewrite any primary after all of them rendered."""
+DELIVERY_EFFECTS_CONFLICT = "delivery_effects_conflict"
+"""#1113 (ADR-239): the 422 reason for a progressive turn on a story with a ``synchronous``
+write-capable provider's State, whose effects make a turn staged on its own (FR-EXT-16)."""
+Speculate = Literal["off", "on"]
+"""#1117 (ADR-240): next-speaker speculation in a sequential turn with several primaries.
+``off``: each primary renders after the one before it settles (the behaviour before ADR-240);
+``on``: the next primary's render starts while the one before it is checked, and is kept only
+when its prompt, rebuilt once that primary settles, is byte-identical."""
+DEFAULT_SPECULATE: Speculate = "off"
+SPECULATE_ON: Speculate = "on"
 MAX_PRIMARIES_LIMIT = 6
 """The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
 the highest ``max_primaries``."""
@@ -502,6 +512,17 @@ class StorySettings(BaseModel):
     ``interaction_mode = sequential``: with ``simultaneous`` (the story's, a scenario value kept
     ``inactive``, or a request's) it is 422 ``validation_error`` (``reason:
     delivery_mode_conflict``). No effect under Lite. Prospective."""
+
+    speculate: Annotated[Speculate, PROSPECTIVE] = DEFAULT_SPECULATE
+    """Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a
+    ``sequential`` turn with several primaries, the next primary's render and first output
+    check start while the one before it is being checked, against that one's unchecked beats,
+    paid only from what no reservation holds (the least important optional work). Once the
+    earlier primary settles, the next one's prompt is rebuilt: the early render is kept only
+    when the prompt is byte-identical (the call the sequential path would have made), and is
+    discarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)
+    renders each primary after the one before it settles. No effect in a ``simultaneous``
+    turn, with one primary, or under Lite. Prospective."""
 
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the

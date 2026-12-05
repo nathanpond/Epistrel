@@ -274,6 +274,9 @@ PROGRESSIVE_DELIVERY: Delivery = "progressive"
 DELIVERY_MODE_CONFLICT = "delivery_mode_conflict"
 """#1112 (ADR-236): the 422 reason for ``delivery = progressive`` with ``interaction_mode =
 simultaneous``, whose tie-break can rewrite any primary after all of them rendered."""
+DELIVERY_EFFECTS_CONFLICT = "delivery_effects_conflict"
+"""#1113 (ADR-239): the 422 reason for a progressive turn on a story with a ``synchronous``
+write-capable provider's State, whose effects make a turn staged on its own (FR-EXT-16)."""
 MAX_PRIMARIES_LIMIT = 6
 """The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
 the highest ``max_primaries``."""

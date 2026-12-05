@@ -6126,28 +6126,24 @@ async def play(
             return True
 
         def character_prompt(
-            read_k: TurnRead, knowing: CharacterContext, constraints: tuple[str, ...], first: bool
-        ) -> tuple[GenerationInputs, CharacterContext, Any]:
-            """A character render's ``generation`` inputs over its context ``knowing``, the
-            context with the lines its prompt showed, and its sections (#1117: a speculative
-            render's prompt, rebuilt once the earlier primary settles, is built the same way)."""
+            read_k: TurnRead, constraints: tuple[str, ...], first: bool
+        ) -> tuple[Any, dict[str, Any]]:
+            """A character render's prompt sections and ``character_inputs``'s further arguments
+            (#1117: a speculative render's prompt, rebuilt once the earlier primary settles, is
+            built the same way). The caller calls ``prompts.character_inputs`` itself, so the
+            character-context gate sees the render's inputs built in the same function
+            (NFR-PRIV-4, #170)."""
             steer = (prompts.TIME_STEERING,) if paused_mid_turn[0] and not first else ()
             sections = replace(
                 base, constraints=(*constraints, *due_for(read_k.character.id), *steer)
             )
-            inputs: GenerationInputs = prompts.character_inputs(
-                knowing,
-                sections,
-                read_k.character,
-                read.actor,
-                budget=budget_tokens,
-                others_present=() if turn_roles is None else turn_roles.others_present(),
-                interjections=turn_roles is not None and turn_roles.interjections,
-                player_requests=split.requests_for(read_k.character.id),
-            )
-            # #994: the lines this prompt showed, for the commit's cite resolution.
-            cited = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
-            return inputs, cited, sections
+            extra: dict[str, Any] = {
+                "budget": budget_tokens,
+                "others_present": () if turn_roles is None else turn_roles.others_present(),
+                "interjections": turn_roles is not None and turn_roles.interjections,
+                "player_requests": split.requests_for(read_k.character.id),
+            }
+            return sections, extra
 
         def schema_basis() -> tuple[Any, ...]:
             """#1117: what a character render's schema is built from beyond the turn's fixed
@@ -6314,7 +6310,12 @@ async def play(
                     spec.context_mark = len(spec.log.calls)
                 if knowing.retrieval is not None:
                     retrievals.append(knowing.retrieval)
-                inputs, knowing, sections = character_prompt(read_k, knowing, constraints, first)
+                sections, extra = character_prompt(read_k, constraints, first)
+                inputs: GenerationInputs = prompts.character_inputs(
+                    knowing, sections, read_k.character, read.actor, **extra
+                )
+                # #994: the lines this prompt showed, for the commit's cite resolution.
+                knowing = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
                 if spec is None:
                     timing.assemble_s += time.perf_counter() - assembling
                     rendering[:] = [read_k.character.id]
@@ -6561,7 +6562,11 @@ async def play(
             adopt = False
             if error is None and result is not None and spec.primary_id == primary.id:
                 rendered_s, outcome_s = result
-                inputs, cited, _ = character_prompt(read_k, knowing, (), False)
+                sections_s, extra = character_prompt(read_k, (), False)
+                inputs = prompts.character_inputs(
+                    knowing, sections_s, read_k.character, read.actor, **extra
+                )
+                cited = replace(knowing, cite_lines=prompts.cite_lines(knowing, inputs))
                 _, _, messages = models.prepare("generation", inputs, variant=STRUCTURED)
                 adopt = (
                     prompt_hash(messages) == rendered_s.prompt_hash

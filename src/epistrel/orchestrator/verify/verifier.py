@@ -54,6 +54,11 @@ relation, takes ``pass`` whatever the profile says (``orchestrator.verify.extrac
 ``unnormalizable(..., disposition="pass")``): the beat stands, the verdict is recorded
 (``uncertain``, ``unresolved_entity``, disposition ``pass``), and nothing is listed in
 ``uncertain_claims`` or sent to repair. ``pass`` is never a profile's ``safe_disposition``.
+#1127 (ADR-234): a character's own ``do`` at a fixture of the place it stands in ("Maren wipes
+down the counter": an affirmed ``located_at`` of its own character whose object is a place this
+turn minted, left ``uncertain(world_knowledge)`` against its placement) takes ``pass`` too, with
+no entailment call (``_within_place``): the fixture is part of the place, never a move, and is
+never canonized. A move to a place the story holds is checked as before.
 
 **Novelty is not permission** (FR-VERIFY-11,12; #144). Every claim that ends ``novel`` and
 names its asserter (``verify(..., asserter=...)``) passes ``core.verify.permission`` before it
@@ -1839,6 +1844,8 @@ class Verifier:
         at = _At(viewpoint, position, holder)
         if isinstance(statement, schedules.Report) and statement.event is not None:
             result = await self._reported(claim, statement.event)
+        elif self._within_place(claim, verdict, asserter, where.channel):
+            result = await self._place_texture(claim, verdict, where)
         else:
             result = await self._settle(claim, verdict, fetched, at, where, top=True)
         if (
@@ -1901,6 +1908,50 @@ class Verifier:
             result.disposition,
         )
         return result
+
+    def _within_place(
+        self,
+        claim: Proposition,
+        verdict: Verdict,
+        asserter: Asserter | None,
+        channel: str | None,
+    ) -> bool:
+        """#1127 (ADR-234): whether ``claim`` is a character's own ``do`` beat at a fixture of
+        the place it stands in ("Maren wipes down the counter": ``Maren located_at the
+        counter``). All of these hold: an affirmed ``located_at`` of the asserter's own
+        character (a render's or the player's own) on a ``do`` beat; its object is a place this
+        turn minted (#479: no entity the story holds, so no record and no containment fact
+        names it); and #140's rules left it ``uncertain(world_knowledge)`` (its only conflict
+        is the character's placement at a known place with no containment fact between
+        them). A place the story holds is never one, so a move to a different known place is
+        still escalated or contradicted, and a place contained in the current one is already
+        no conflict (containment)."""
+        return (
+            claim.predicate_id == LOCATED_AT
+            and claim.polarity is Polarity.AFFIRMED
+            and channel == DO
+            and verdict.kind is VerdictKind.UNCERTAIN
+            and verdict.reason is VerdictReason.WORLD_KNOWLEDGE
+            and asserter is not None
+            and asserter.kind in MOVERS
+            and asserter.character_id == claim.subject_id
+            and self.introductions is not None
+            and claim.object_id is not None
+            and claim.object_id in self.introductions.minted
+        )
+
+    async def _place_texture(
+        self, claim: Proposition, verdict: Verdict, ref: ClaimRef
+    ) -> VerifyResult:
+        """#1127 (ADR-234): a fixture of the character's place (``_within_place``) is position
+        texture: ``uncertain`` with ADR-219's ``pass`` disposition and no entailment call. It
+        is never canonized, so the character's canon placement stands and the minted place is
+        not created."""
+        registry = await self.source.registry()
+        shape = PredicateShape.of(claim, registry.get(claim.predicate_id))
+        assert verdict.reason is not None  # noqa: S101 - ``_within_place`` checked it
+        decision = GateDecision("never_escalates", verdict.reason, shape, verdict.confidence, None)
+        return self._safe(claim, verdict, decision, ref, disposition="pass")
 
     async def _unmodeled(self, entity_id: str) -> bool:
         """#635: whether ``entity_id`` is a person of the story no ``characters`` row models

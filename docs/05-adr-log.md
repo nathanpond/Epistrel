@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -298,6 +298,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 | 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
+| 234 | A character's own `do` at a fixture of the place it stands in is not a move | Current | — |
 | 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Current | — |
 
 ---
@@ -2913,6 +2914,29 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 - What a model call sends changes only under `declared` (the schema's fields and the instruction line), plus the new eval-only template. The template hashes move every preset's fingerprint, so `MODEL_CALL_REVISION`, the model-call snapshot and `docs/evals/INDEX.md` move with the round.
 - No preset changes mode. The paid E-05 declared run on Haiku (`run --suite e05_declared --preset full --dial commitment.salience=declared`) is the integrator's, under the owner's cap.
 - Tests: `tests/test_declared_salience.py` (the schema with and without the fields, the union limit, the prompt line; declared spans located and merged with no call; the backstop only on an open reference that declared nothing, with its complement; declarations standing when the backstop is unfunded; `rules_and_model` and `rules` ignoring declarations; the eval variant's location; a declared span's ledger entry; the shadow sample end to end through `respond`, the job and the admin route, with a rate-0 complement) and `tests/eval/test_e_05.py::test_e_05_declared` (the variant on the stub clears both floors; a flipped label fails precision).
+
+### ADR-234 — A character's own `do` at a fixture of the place it stands in is not a move
+
+**Status:** Accepted. Amends FR-VERIFY-8 (one more uncertain claim that passes); extends ADR-219's `pass` disposition to a normalized claim.
+**Context:** #1127, found while measuring #1106/#1107 (round 20, paid E-06 Full on `claude-haiku-5-5`, run `19e99fcfd4ca`, 2026-12-05): regenerations per character render stayed at 0.275 (68 `RegeneratedBeat` / 247 `CharacterRender`), and at least 34 of the 68 were one false positive. "Maren wipes down the counter with a rag" while canon holds `Maren located_at the common room`. The trace shows the source: the render declared no propositions; the extraction backstop named `Maren located_at the counter`; "the counter" is in a `place` slot the story holds no entity for, so #479 minted a place for it; #140's functional-key rule found two places that no containment fact relates and answered `uncertain(world_knowledge)`; the entailment model answered `contradicted` (or `novel`, which takes the safe disposition too), and the beat was regenerated, often to the same gesture. The trace's objects were all fixtures of the room: the counter, the bar, a window, the hearth, a table, the door, the ledger.
+**Decision:** No owner decision was needed; the issue states the rule (one class, one fix, as #978/#979/#1060). Applied by #1127 in the Orchestrator's verifier (`Verifier._within_place`), deterministically: a claim that meets all of these takes ADR-219's `pass` disposition with no entailment call:
+- an affirmed `located_at` whose subject is the asserter's own character (a character's render, or the player's own input), on a `do` beat;
+- its object is a place this turn minted (#479): no entity the story holds, so no record and no containment fact can place it anywhere else;
+- #140's rules left it `uncertain(world_knowledge)`: its only conflict is the character's placement at a known place.
+
+The fixture is taken as part of the place the character stands in. The verdict is recorded (`uncertain`, `world_knowledge`, disposition `pass`, gate outcome `never_escalates`); the beat stands, nothing is listed in `uncertain_claims`, nothing goes to repair, and nothing is canonized, so the canon placement stands and the minted place is never created.
+
+Unchanged: a place the story holds is never a fixture, so being at a different known place with no move stated still escalates (and a `contradicted` answer regenerates the beat), and two places that containment facts separate are still `contradicted` by the functional-key rule with no call. A place contained in the current one was already no conflict (containment). A stated move (a declared claim, or a movement verb the detector finds: #518's `fluent_change`) is a move as before. Another character's position, a `say` and narration are checked as before.
+**Alternatives considered:**
+- Not minting a `located_at` object for a placed subject, so the claim falls under ADR-219's untracked-mention pass: it would also stop #479's legitimate introductions on the declared path and move the fix away from the rule that decides it.
+- Answering `supported` (the fixture is inside the place): the records do not entail the added detail, and FR-VERIFY-8 forbids a silent `supported`.
+- Letting the claim be `novel` and canonized: a functional `located_at` fact would supersede the character's placement and move it out of the room into "the counter".
+**Consequences:**
+- docs/03 FR-VERIFY-8 gains an *[amended by ADR-234]* marker.
+- No prompt string, template, schema or param changes. A turn with such a claim sends no `entailment` call and no `regeneration` call for it, so the calls a turn sends change; the integrator decides the `MODEL_CALL_REVISION` bump with the round, as for ADR-219.
+- A thing named only this way records nothing: a later render may put the counter elsewhere, and nothing catches it until the counter is tracked. A new place named with no movement verb ("Maren dusts the shelves in the cellar", the cellar untracked) also passes, uncanonized.
+- The paid E-06 re-measure (regenerations per render below 0.275, released fallbacks no worse than 2.0%) is the integrator's.
+- Tests: `tests/integration/test_m12_1127.py` (the trace's fixtures on the stub: no entailment call, no regeneration, `pass`, nothing canonized, the placement unchanged; complements: a known place with no containment fact still escalates and is regenerated, two places inside the inn are contradicted with no call, and the player's character at a fixture is still repaired).
 
 ### ADR-236 — Progressive turns: each primary commits as a stage and is delivered as it settles
 

@@ -96,3 +96,29 @@ async def test_a_lost_connection_disposes_the_pool_and_a_lock_timeout_does_not()
         assert json.loads(bytes(answer.body))["error"]["code"] == "database_unavailable"
         assert pool.disposed == disposed, exc
         assert connection_lost(exc) is bool(disposed)
+
+
+async def test_a_deadlock_or_serialization_failure_is_a_conflict_not_a_lost_connection() -> None:
+    """#1124: a transaction Postgres rolled back for a deadlock (40P01) or a serialization
+    failure (40001) is 503 ``database_unavailable`` with ``details.reason`` ``conflict``, the
+    pool kept, and never ``model_unavailable``. Complement: a lost connection and a statement
+    timeout keep ``reason`` ``connection``."""
+    conflicts = [
+        OperationalError("UPDATE", {}, psycopg.errors.DeadlockDetected("deadlock detected")),
+        OperationalError("UPDATE", {}, psycopg.errors.SerializationFailure("could not")),
+    ]
+    others = [
+        OperationalError("SELECT 1", {}, psycopg.errors.ConnectionFailure("gone")),
+        OperationalError("SELECT 1", {}, psycopg.errors.QueryCanceled("statement timeout")),
+    ]
+    for exc, reason in [(e, "conflict") for e in conflicts] + [(e, "connection") for e in others]:
+        pool = _Pool()
+        answer = await database_error_handler(_request(pool), exc)
+        error = json.loads(bytes(answer.body))["error"]
+        assert (answer.status_code, error["code"], error["details"]) == (
+            503,
+            "database_unavailable",
+            {"reason": reason},
+        ), exc
+        if reason == "conflict":
+            assert pool.disposed == 0

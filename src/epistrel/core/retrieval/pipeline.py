@@ -85,6 +85,10 @@ context; ``include_quarantined`` (the omniscient debugging read's flag) lets it 
 retrieved row (``memories``, its ``membership_tx``), and the canon and profiles it read too:
 semantic retrieval is context, never keyed (#136). With ``touch``, every returned memory's
 ``last_accessed_at`` is set in one statement (a turn touches; the debugging read does not).
+A touch never waits on a row lock (#1124): it locks the rows it can in id order and skips the
+rows another transaction holds (``FOR UPDATE SKIP LOCKED``), so it is never one side of a
+deadlock, and a database error in it is logged (its class name, no content) and dropped, never
+raised into the turn: ``last_accessed_at`` is a recency hint, not truth.
 
 **Gated** by the ``episodic`` module (``memory.episodic.enabled``): off, ``retrieve`` reads the
 story's configuration and nothing else, and answers an empty result with ``skipped:
@@ -113,6 +117,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Text, and_, cast, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from epistrel.core import clock, embeddings
@@ -913,19 +918,59 @@ async def flush_touches(db: AsyncEngine) -> int:
         return 0
     touched = 0
     for story_id, ids in list(deferred.items()):
-        if ids:
+        if not ids:
+            continue
+        # #1124: its own short transaction, after the turn's; a failure is never the turn's.
+        try:
             async with db.begin() as conn:
-                await _touch(conn, story_id, sorted(ids))
-            touched += len(ids)
+                touched += await _touch(conn, story_id, ids)
+        except SQLAlchemyError as exc:
+            _touch_failed(story_id, exc)
     deferred.clear()
     return touched
 
 
-async def _touch(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> None:
-    await conn.execute(
+async def _touch(conn: AsyncConnection, story_id: str, ids: Iterable[str]) -> int:
+    """Set ``last_accessed_at`` on the memories ``ids`` (#1124): the rows are locked in id
+    order and a row another transaction holds is skipped, so the statement never waits on a
+    row lock and cannot deadlock. Answers how many rows it touched."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return 0
+    m = memories.c
+    lockable = (
+        select(m.id)
+        .where(m.story_id == story_id, m.id.in_(wanted))
+        .order_by(m.id)
+        .with_for_update(skip_locked=True)
+        .scalar_subquery()
+    )
+    result = await conn.execute(
         update(memories)
-        .where(memories.c.story_id == story_id, memories.c.id.in_(list(ids)))
+        .where(m.story_id == story_id, m.id.in_(lockable))
         .values(last_accessed_at=clock.now())
+    )
+    return int(result.rowcount)
+
+
+async def _touch_inline(conn: AsyncConnection, story_id: str, ids: Iterable[str]) -> None:
+    """A touch inside the caller's transaction (no ``deferring_touches`` scope), under a
+    savepoint: a database error (a serialization failure under a snapshot) rolls back the
+    touch alone and is logged, never raised (#1124)."""
+    try:
+        async with conn.begin_nested():
+            await _touch(conn, story_id, ids)
+    except SQLAlchemyError as exc:
+        _touch_failed(story_id, exc)
+
+
+def _touch_failed(story_id: str, exc: SQLAlchemyError) -> None:
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    log.warning(
+        "memory touch skipped story=%s error=%s sqlstate=%s",
+        story_id,
+        type(exc).__name__,
+        sqlstate,
     )
 
 
@@ -1370,7 +1415,7 @@ async def retrieve(
             # #618: off the retrieval's hot path: the turn writes them once, after it answers.
             deferred.setdefault(story_id, set()).update(m.id for m in returned)
         else:
-            await _touch(conn, story_id, [m.id for m in returned])
+            await _touch_inline(conn, story_id, [m.id for m in returned])
     clk.lap("assemble")
     log.debug(
         "retrieved story=%s episodes=%d assessments=%d memories=%d profiles=%d canon=%d",

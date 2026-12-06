@@ -55,8 +55,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
@@ -66,12 +68,15 @@ from cryptography.fernet import Fernet
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from prometheus_client import REGISTRY
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
 from epistrel.observability import stages, tracing
+from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models import config as model_config
-from epistrel.orchestrator.models.adapter import ModelParams
+from epistrel.orchestrator.models.access import ModelAccessLayer
+from epistrel.orchestrator.models.adapter import Message, ModelParams, ModelResult
 from epistrel.orchestrator.models.registry import DEFAULT_MODEL_KEY
 from epistrel.orchestrator.models.stub import StubAdapter
 from epistrel.orchestrator.structured import progressive
@@ -133,6 +138,202 @@ OUTPUT_USD_PER_M = 0.50
 """``claude-haiku-5-5``'s prices per million tokens."""
 
 
+SPEAKER = re.compile(r"## You are ([^\n]+)\n")
+"""A character render's prompt heading (``serial_before``'s needle): who the render is for."""
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """One model call attempt of a turn, timed from the turn's request (#1137)."""
+
+    purpose: str
+    stage: str | None
+    """The budget kind the call was charged to (``TurnBudget.kind_of``: render, extraction,
+    repair, ...); ``None`` for a call made outside a turn budget."""
+    schema: str | None
+    speaker: str | None
+    """For a character render, the character's name (``SPEAKER``); else ``None``."""
+    attempt: int
+    start_ms: float
+    end_ms: float
+    outcome: str
+    tokens_in: int | None
+    tokens_out: int | None
+
+    @property
+    def ms(self) -> float:
+        return round(self.end_ms - self.start_ms, 1)
+
+    def row(self, first_ms: float | None) -> dict[str, Any]:
+        """The record as a report row; ``before_first``: it started before the first delivery,
+        ``awaited``: it also ended before it (the first delivery could have waited on it)."""
+        found: dict[str, Any] = {
+            "purpose": self.purpose,
+            "stage": self.stage,
+            "schema": self.schema,
+            "speaker": self.speaker,
+            "attempt": self.attempt,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "ms": self.ms,
+            "outcome": self.outcome,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+        }
+        if first_ms is not None:
+            found["before_first"] = self.start_ms < first_ms
+            found["awaited"] = self.end_ms <= first_ms
+        return found
+
+
+class CallLog:
+    """#1137: every model call attempt (``ModelAccessLayer.send``) with its purpose, budget
+    stage, schema, speaker and start/end times relative to ``begin()`` (the turn's request), on
+    the stub and on a live endpoint alike, and the moment the turn's first delivery was observed
+    (``delivered_ms``, on the same clock: the turn report's figure counts from the request's
+    acceptance, a little later). ``install(layer)`` wraps the layer's ``send`` and
+    ``stages.observe_first_delivery`` for the ``with`` block. The records stay in the test
+    (never logged)."""
+
+    def __init__(self) -> None:
+        self.started = time.perf_counter()
+        self.calls: list[CallRecord] = []
+        self.delivered_ms: float | None = None
+
+    def begin(self) -> None:
+        """A new turn: the clock restarts and the records so far are left to the last turn."""
+        self.started = time.perf_counter()
+        self.calls = []
+        self.delivered_ms = None
+
+    def _ms(self, started: float) -> float:
+        return round((time.perf_counter() - started) * 1000, 1)
+
+    @contextmanager
+    def install(self, layer: ModelAccessLayer) -> Iterator[None]:
+        original = layer.send
+
+        async def send(
+            purpose: str,
+            messages: Sequence[Message],
+            params: ModelParams | None,
+            response_schema: type[BaseModel] | None,
+            **kwargs: Any,
+        ) -> ModelResult:
+            budget: TurnBudget | None = kwargs.get("budget")
+            speaker = next(
+                (m.group(1) for msg in messages for m in [SPEAKER.search(msg.content)] if m),
+                None,
+            )
+            # A call belongs to the turn it started in, even if it ends after the next began.
+            bucket, origin = self.calls, self.started
+            start = self._ms(origin)
+            outcome = "ok"
+            result: ModelResult | None = None
+            try:
+                result = await original(purpose, messages, params, response_schema, **kwargs)
+                return result
+            except BaseException as exc:
+                outcome = type(exc).__name__
+                raise
+            finally:
+                bucket.append(
+                    CallRecord(
+                        purpose=purpose,
+                        stage=None if budget is None else budget.kind_of(purpose),
+                        schema=None if response_schema is None else response_schema.__name__,
+                        speaker=speaker,
+                        attempt=int(kwargs.get("attempt", 1)),
+                        start_ms=start,
+                        end_ms=self._ms(origin),
+                        outcome=outcome,
+                        tokens_in=None if result is None else result.tokens_in,
+                        tokens_out=None if result is None else result.tokens_out,
+                    )
+                )
+
+        observed = stages.observe_first_delivery
+
+        def first_delivery(seconds: float) -> None:
+            if self.delivered_ms is None:
+                self.delivered_ms = self._ms(self.started)
+            observed(seconds)
+
+        layer.send = send  # type: ignore[method-assign]
+        stages.observe_first_delivery = first_delivery
+        try:
+            yield
+        finally:
+            del layer.send
+            stages.observe_first_delivery = observed
+
+
+@dataclass
+class TurnTrace:
+    """One measured turn's timeline (#1137): its first delivery and speakers' settles (ms from
+    the request), its model calls and its turn report."""
+
+    first_ms: int
+    """The turn report's time to first delivery (from the request's acceptance)."""
+    delivered_ms: float
+    """The first delivery on the calls' clock (``CallLog.delivered_ms``)."""
+    total_ms: float
+    first_speaker: str | None
+    settles_ms: list[float]
+    calls: list[CallRecord]
+    report: dict[str, Any]
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "first_ms": self.first_ms,
+            "delivered_ms": self.delivered_ms,
+            "total_ms": self.total_ms,
+            "first_speaker": self.first_speaker,
+            "settles_ms": self.settles_ms,
+            "calls": [c.row(self.delivered_ms) for c in self.calls],
+            "turn_report": self.report,
+        }
+
+    def before_first(self) -> list[CallRecord]:
+        """The calls that started before the first delivery."""
+        return [c for c in self.calls if c.start_ms < self.delivered_ms]
+
+
+def _label(call: CallRecord) -> str:
+    """A call's short label for the breakdown: stage/purpose, the speaker of a render."""
+    kind = call.stage or call.purpose
+    name = f"{kind}:{call.purpose}" if call.stage and call.stage != call.purpose else kind
+    if call.speaker:
+        name += f"({call.speaker})"
+    if call.attempt > 1:
+        name += f"#{call.attempt}"
+    if call.outcome != "ok":
+        name += f"!{call.outcome}"
+    return name
+
+
+def breakdown(traces: Sequence[TurnTrace]) -> str:
+    """The per-turn table of the calls before the first delivery (markdown): each as
+    ``label start→end (ms, out tokens)``, a call still running at the delivery marked ``…``."""
+    lines = [
+        "| Turn | First delivery (ms) | First speaker | Calls before first delivery "
+        "(start→end ms, duration, output tokens) |",
+        "|---|---|---|---|",
+    ]
+    for n, trace in enumerate(traces, 1):
+        cells = []
+        for call in trace.before_first():
+            running = "" if call.end_ms <= trace.delivered_ms else " …"
+            cells.append(
+                f"{_label(call)} {call.start_ms:.0f}→{call.end_ms:.0f} "
+                f"({call.ms:.0f}, {call.tokens_out}){running}"
+            )
+        lines.append(
+            f"| {n} | {trace.first_ms} | {trace.first_speaker} | {'; '.join(cells) or '—'} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
 @dataclass
 class Season:
     """One scenario's turns: per turn its first delivery, its gaps and its total."""
@@ -147,6 +348,8 @@ class Season:
     calls_before_first: list[int] = field(default_factory=list)
     """Per progressive turn (on the stub): the model calls the first speaker waited on before
     its stage committed (``serial_before``)."""
+    traces: list[TurnTrace] = field(default_factory=list)
+    """Per measured turn, with a ``CallLog``: its timeline (#1137)."""
 
     def summary(self) -> dict[str, Any]:
         gaps = [g for turn in self.gaps_ms for g in turn]
@@ -167,6 +370,7 @@ class Season:
             "problems": self.problems,
             "calls_before_first_delivery": self.calls_before_first,
             "samples": {"first_ms": self.first_ms, "total_ms": self.total_ms},
+            "turn_traces": [t.document() for t in self.traces],
         }
 
 
@@ -228,19 +432,26 @@ async def _season(
     stop: Callable[[], bool] | None = None,
     tally: Callable[[StubAdapter], None] | None = None,
     script: Callable[[StubAdapter], None] | None = None,
+    calls: CallLog | None = None,
 ) -> Season:
     """One warm-up turn, then ``turns`` measured ones. With ``stub``, ``script`` (default
     ``_lines``: each character answers its own line) scripts it before every turn. ``strict``
     raises on a failed, reduced or deferred turn (``sl.TurnProblem``); otherwise the problem is
     recorded and the turn not measured. ``stop()`` true ends the season before the next turn.
-    ``tally(stub)`` sees the stub's call log before each reset and once at the end."""
+    ``tally(stub)`` sees the stub's call log before each reset and once at the end. With
+    ``calls`` (installed on the layer by the caller), each measured turn's timeline is kept in
+    ``Season.traces`` (#1137); without a stub, ``calls_before_first`` then counts the calls
+    each turn started before its first delivery."""
     found = Season(delivery=delivery, primaries=scenario.primaries)
     settles: dict[str, list[float]] = {}
     first_calls: list[int] = []
+    first_speaker: list[str | None] = []
 
     def observe(operation_id: str, part: progressive.Part) -> None:
         times = settles.setdefault(operation_id, [])
         times.append(time.perf_counter())
+        if len(times) == 1:
+            first_speaker.append(scenario.names.get(part.character_id or "", None))
         if len(times) == 1 and stub is not None and part.character_id is not None:
             first_calls.append(serial_before(stub, scenario, part.character_id))
 
@@ -277,6 +488,9 @@ async def _season(
             reset()
             settles.clear()
             first_calls.clear()
+            first_speaker.clear()
+            if calls is not None:
+                calls.begin()
             started = time.perf_counter()
             played = await turn()
             total = (time.perf_counter() - started) * 1000
@@ -290,6 +504,20 @@ async def _season(
             times = next(iter(settles.values()), [])
             found.gaps_ms.append([round((b - a) * 1000, 1) for a, b in pairwise(times)])
             found.calls_before_first.extend(first_calls)
+            if calls is not None:
+                assert calls.delivered_ms is not None, "no first delivery observed"
+                trace = TurnTrace(
+                    first_ms=first,
+                    delivered_ms=calls.delivered_ms,
+                    total_ms=round(total, 1),
+                    first_speaker=next(iter(first_speaker), None),
+                    settles_ms=[round((t - started) * 1000, 1) for t in times],
+                    calls=calls.calls,
+                    report=report,
+                )
+                found.traces.append(trace)
+                if stub is None:
+                    found.calls_before_first.append(len(trace.before_first()))
     if stub is not None and tally is not None:
         tally(stub)
     return found
@@ -512,15 +740,21 @@ async def test_p_12__haiku_estimate(
         scenario = await _scenario(client, engine, 3, "progressive")
         calls = 0
         chars = 0
+        per_tally: list[int] = []
 
         def tally(seen: StubAdapter) -> None:
             nonlocal calls, chars
             calls += len(seen.calls)
             chars += sum(len(m.content) for c in seen.calls for m in c.messages)
+            per_tally.append(len(seen.calls))
 
-        season = await _season(
-            client, engine, scenario, "progressive", turns, stub=stub, tally=tally
-        )
+        log = CallLog()
+        with log.install(epistrel.models):
+            season = await _season(
+                client, engine, scenario, "progressive", turns, stub=stub, tally=tally, calls=log
+            )
+        # #1137: the call log is the layer's only while installed (complement).
+        assert "send" not in vars(epistrel.models)
     input_tokens = chars / CHARS_PER_TOKEN * SAFETY
     output_tokens = calls * OUTPUT_TOKENS_PER_CALL * SAFETY
     usd = _usd(input_tokens, output_tokens)
@@ -536,9 +770,42 @@ async def test_p_12__haiku_estimate(
     }
     print(f"[p-12 haiku estimate] {json.dumps(estimate)}", flush=True)
     assert len(season.first_ms) == turns
+    _check_traces(season, scenario, per_tally)
     assert calls >= (turns + 1) * 3  # at least one render per primary per turn
     if turns <= SEASON_TURNS:
         assert usd < MAX_USD, estimate
+
+
+def _check_traces(season: Season, scenario: sl.Scenario, per_tally: list[int]) -> None:
+    """#1137: the call log of a stub season (the harness's own check, before a paid run uses
+    it). Each measured turn's trace holds exactly the stub's calls of that turn (``per_tally``:
+    the stub's log at each reset, so [the empty start, the warm-up, the measured turns...]),
+    timed from the request, every addressed character's render named by its speaker and
+    charged to ``render``, the first speaker's render ended before its settle and the settle
+    before the first delivery, which it is ``awaited`` by."""
+    names = {scenario.names[c] for c in scenario.addressed}
+    assert len(season.traces) == len(season.first_ms)
+    assert [len(t.calls) for t in season.traces] == per_tally[2:], per_tally
+    for trace in season.traces:
+        assert all(0 <= c.start_ms <= c.end_ms <= trace.total_ms for c in trace.calls), trace
+        assert all(c.stage is not None for c in trace.calls), trace.calls
+        renders = [c for c in trace.calls if c.schema == sl.RENDER_SCHEMA]
+        assert {c.speaker for c in renders} == names, renders
+        assert all(c.stage == "render" for c in renders), renders
+        assert trace.first_speaker in names
+        first = next(c for c in renders if c.speaker == trace.first_speaker)
+        assert first.end_ms <= trace.settles_ms[0] <= trace.delivered_ms, trace.document()
+        assert first in trace.before_first()
+        # The report's figure counts from acceptance, whole ms; the log's from the request.
+        assert trace.first_ms - 1 <= trace.delivered_ms <= trace.total_ms
+        assert len(trace.settles_ms) == scenario.primaries
+        assert trace.document()["calls"][trace.calls.index(first)]["awaited"] is True
+        assert trace.report[FIRST_DELIVERY] == trace.first_ms
+    table = breakdown(season.traces)
+    print(f"[p-12 haiku estimate] calls before the first delivery:\n{table}", flush=True)
+    assert len(table.splitlines()) == 2 + len(season.traces)
+    for row, trace in zip(table.splitlines()[2:], season.traces, strict=True):
+        assert f"render:generation({trace.first_speaker})" in row, row
 
 
 @pytest.fixture
@@ -579,16 +846,19 @@ async def test_p_12__haiku(
             params=ModelParams(timeout=210.0),
         )
         scenario = await _scenario(client, engine, 3, "progressive")
-        season = await _season(
-            client,
-            engine,
-            scenario,
-            "progressive",
-            turns,
-            stub=None,
-            strict=False,
-            stop=lambda: spent() >= cap,
-        )
+        log = CallLog()
+        with log.install(epistrel.models):
+            season = await _season(
+                client,
+                engine,
+                scenario,
+                "progressive",
+                turns,
+                stub=None,
+                strict=False,
+                stop=lambda: spent() >= cap,
+                calls=log,
+            )
     after = _tokens()
     tokens = {k: after[k] - before[k] for k in after}
     summary = season.summary()
@@ -620,6 +890,9 @@ async def test_p_12__haiku(
         f"| {summary['turns']} | {first and first['p50']} / {first and first['p90']} "
         f"| {gap and gap['mean']} | {summary['total_ms']['p50'] if season.total_ms else None} / "
         f"{summary['total_ms']['p90'] if season.total_ms else None} | {tokens['input']:.0f} "
-        f"| {tokens['output']:.0f} | {document['usd']} | {verdict} |\n"
+        f"| {tokens['output']:.0f} | {document['usd']} | {verdict} |\n\n"
+        "## Calls before the first delivery (#1137)\n\n"
+        "Times are ms from the request; `…`: still running at the first delivery. "
+        "Labels are `stage:purpose(speaker)`.\n\n" + breakdown(season.traces)
     )
     assert season.first_ms, f"no turn measured: {season.problems}"

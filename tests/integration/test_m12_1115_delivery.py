@@ -21,6 +21,14 @@ API of a progressive turn.
 - ``test_m12_1115_whisper_hidden`` (FR-RESP-13, complement): Jenni whispers to Dot. The stream
   for the turn's own viewpoint (Cal) carries the whisper as its envelope and never its words;
   Dot's and an omniscient stream carry the words; the long poll for Cal carries no words.
+- ``test_m12_1153_omniscient_needs_asking`` (#1153, ADR-244; FR-RESP-12: omniscient output
+  is never a default): Bobby thinks before he acts in an omniscient progressive turn. Its
+  stream read with no viewpoint (live, while the turn plays) sends only the ending, id 5, and
+  no ``think`` text; ``GET /operations/{id}`` and its long poll with no viewpoint carry
+  ``delivered: []``. Complement: with ``?viewpoint=omniscient`` the stream sends ids 1, 2, 3
+  and 5 with the thought, a reconnect holding id 1 sends 2, 3 and 5, and the long poll carries
+  the thought. A character turn read with no viewpoint is unchanged: every part, for the
+  turn's own viewpoint, without the thought.
 - ``test_m12_1115_refusals``: an unknown operation is 404, a viewpoint outside the cast 422, a
   malformed ``Last-Event-ID`` 422, and the stream without the service credential 401.
 """
@@ -58,6 +66,7 @@ BOBBY = "Bobby taps the brass key against the desk."
 JENNI = "Jenni says the lamp has been on all night."
 DOT = "Dot says hello to everyone."
 WORDS = "Meet me at the pier at dawn."
+THOUGHT = "Bobby wonders whether the key still fits the cellar door."
 SPEAKER = "speaker"
 ASYNC = {"Prefer": "respond-async"}
 SETTLED = {"degradation", "model_calls", "budget", "elapsed_ms", "time_to_first_delivery_ms"}
@@ -100,9 +109,10 @@ async def _room(
     return story_id, ids
 
 
-def _script(stub: Any, ids: dict[str, str], *, whisper: bool = False) -> None:
+def _script(stub: Any, ids: dict[str, str], *, whisper: bool = False, think: bool = False) -> None:
     stub.reset()
-    ms.renders_for(stub, "Bobby", ms.render(beat("do", BOBBY)))
+    bobby = [beat("think", THOUGHT)] if think else []
+    ms.renders_for(stub, "Bobby", ms.render(*bobby, beat("do", BOBBY)))
     jenni = (
         beat("say", WORDS, intent="sincere", whisper_to=[ids["Dot"]])
         if whisper
@@ -453,6 +463,70 @@ async def test_m12_1115_history_mid_turn(
         assert "Jenni whispers something to Dot" in cal
         assert WORDS in dot
         assert WORDS not in await history("Cal")
+
+
+# -- an omniscient turn's default (#1153) -------------------------------------------------------
+
+
+async def test_m12_1153_omniscient_needs_asking(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine)
+        _script(stub, ids, think=True)
+        omniscient = {**_three(ids), "output_viewpoint": "omniscient"}
+        accepted = await respond(client, story, omniscient, {**ASYNC, KEY: "o-1"})
+        assert accepted.status_code == 202, accepted.text
+        operation_id = accepted.json()["operation_id"]
+        operation = f"/operations/{operation_id}"
+
+        # A read naming no viewpoint: the ending only, live and after the turn ended.
+        unnamed = await _stream(client, operation_id)
+        assert [(e["id"], e["event"]) for e in unnamed] == [(5, delivery.TURN_SETTLED)]
+        assert THOUGHT not in json.dumps(unnamed)
+        assert await _stream(client, operation_id, headers={"Last-Event-ID": "1"}) == unnamed
+        for params in ({}, {"wait": 1}):
+            read = await client.get(operation, params=params, headers=READ)
+            assert read.status_code == 200, read.text
+            assert read.json()["viewpoint"] == "omniscient"
+            assert read.json()["delivered"] == []
+            assert THOUGHT not in read.text
+
+        # Complement: a read naming omniscient gets every part, the thought included.
+        named = await _stream(client, operation_id, viewpoint="omniscient")
+        assert [e["id"] for e in named] == [1, 2, 3, 5]
+        assert THOUGHT in _texts(_speakers(named)[0])
+        resumed = await _stream(
+            client, operation_id, viewpoint="omniscient", headers={"Last-Event-ID": "1"}
+        )
+        assert [e["id"] for e in resumed] == [2, 3, 5]
+        assert resumed == named[1:]
+        polled = await client.get(
+            operation, params={"wait": 1, "viewpoint": "omniscient"}, headers=READ
+        )
+        assert polled.status_code == 200, polled.text
+        assert [p["character_id"] for p in polled.json()["delivered"]] == [
+            ids["Bobby"],
+            ids["Jenni"],
+            ids["Dot"],
+        ]
+        assert THOUGHT in json.dumps(polled.json()["delivered"])
+
+        # A character turn read naming no viewpoint: its own viewpoint's parts, as before.
+        _script(stub, ids, think=True)
+        played = await respond(client, story, _three(ids), {KEY: "o-2"})
+        assert played.status_code == 200, played.text
+        character_op = (await _turn_op(engine, story)).operation_id
+        own = await _stream(client, character_op)
+        assert [e["id"] for e in own] == [1, 2, 3, 5]
+        assert [_texts(e) for e in _speakers(own)] == [[BOBBY], [JENNI], [DOT]]
+        assert own == await _stream(client, character_op, viewpoint=f"character:{ids['Cal']}")
+        assert THOUGHT not in json.dumps(own)
+        read = await client.get(f"/operations/{character_op}", params={"wait": 1}, headers=READ)
+        assert read.status_code == 200, read.text
+        assert len(read.json()["delivered"]) == 3
 
 
 # -- refusals ---------------------------------------------------------------------------------

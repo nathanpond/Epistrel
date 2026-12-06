@@ -16,7 +16,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 
 | Area | Spec | ADRs |
 |---|---|---|
-| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243 |
+| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243, 244 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
 | FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242 |
 | FR-BITEMP | §3 | 189 |
@@ -33,7 +33,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 247 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
 | FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
@@ -305,8 +305,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Amended | 241 |
 | 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
 | 241 | Deferred settlement: a progressive turn's epistemic work is its last stage, funded as a whole turn's | Amended | 247 |
-| 242 | The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue | Current | — |
+| 242 | The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue | Amended | 244 |
 | 243 | A progressive turn holds back a part with a safe fallback line until a later line of its speaker could no longer drop it | Current | — |
+| 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 
 ---
@@ -3120,6 +3121,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-242 — The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue
 
 **Status:** Accepted. Amends ADR-236.
+**Amended by:** ADR-244 — the viewpoint of a read naming none: an omniscient turn's parts go only to a read naming `omniscient`.
 **Context:** #1115, part of the Interactive latency epic (#1101). ADR-236 decided the delivery API of a progressive turn: `Prefer: respond-async` answers 202 at once, `GET /operations/{id}/stream` sends each speaker stage as `speaker_delivered` and then `turn_settled` or `turn_incomplete`, a reconnect replays from storage, and `GET /operations/{id}?wait=` gains `delivered[]`. It left open how a stream learns that a stage committed (the Engine runs in several processes and may use no broker, invariant 5), what an event id is, how a part's beats are told apart in storage, how an idle story's turn answers 202 (today's 202 path answers only a turn that waits in the queue), where `turn_settled`'s counters come from while #1114's deferred settlement is being built, and what a stage the viewpoint perceived nothing of sends.
 **Decision:** applied by #1115 (FR-RESP-1,12,13, FR-EXT-16, FR-CONC-5, NFR-PERF-9; `core.delivery`).
 - **Committed storage is the only source.** A live stream, a reconnect, a stream opened after the turn ended and the long poll all read the operation's `stage_log` and its committed beats the same way, so what is sent is what is committed (invariant 6) and the four cannot disagree. Each `speaker` stage entry now records its `last_beat`; a part is the turn's generated beats after the previous stage's `last_beat` through its own, the player's input left out.
@@ -3129,7 +3131,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - **Wake-ups.** `turn_gate.progress` (in-process futures by operation id) is woken by each commit of the operation, each stage of a staged or progressive turn included, and by its end. A waiter also polls a cheap marker of the operation's row (its status, stage, number of logged stages and whether it holds the slot) every 250 ms and re-reads the parts only when it moved, which is how a commit in another process reaches it. No `LISTEN` connection and no broker (invariant 5). A process holds at most 200 streams and long polls (503 `too_many_waiters`, as image jobs' long poll); a stream sends a `: keep-alive` comment after 15 quiet seconds and closes after 600 s, for the client to reconnect with `Last-Event-ID`.
 - **The ending.** `turn_settled` is sent once the turn is over and its story's slot given back, so under #1114's deferred settlement it follows settlement. Its `degradation`, `model_calls`, `budget` and `elapsed_ms` are read from the operation's `turn_report` (a key the report lacks reads as `[]` or null), with `time_to_first_delivery_ms`; the counters are the ones `GET /operations/{id}` reads, before and after #1114. `turn_incomplete {reason, delivered}` is sent for a progressive turn closed `incomplete` (its entry's reason), one a control action discarded (`timeline_changed`), or an operation that failed (its error code) or was abandoned. A `whole` turn sends only its ending.
 - **An idle story's async turn is queued.** With `Prefer: respond-async` on a progressive story whose slot is free, the request takes the slot, queues the turn under its operation id and `Idempotency-Key` while still holding it (a newcomer meanwhile finds the story busy, as it would once the turn runs), gives the slot back, and answers the queue's 202 `{operation_id, position}`; the story's drainer plays it as any queued turn, under either `turn_concurrency`. Without the header nothing changes.
-- **The viewpoint.** The stream and `delivered[]` are produced for `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint.
+- **The viewpoint.** The stream and `delivered[]` are produced for `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. *[amended by ADR-244: else a character turn's own output viewpoint; a read naming no viewpoint gets none of an omniscient turn's parts (the stream sends only its ending, `delivered` is `[]`), as `GET /operations/{id}` withholds a viewpoint-bound result from a read naming none]*
 - **Time to first delivery (NFR-PERF-9).** From the request's acceptance (a queued turn's wait included) to the first speaker stage's commit, or for a `whole` turn to its report's write in the turn commit: `time_to_first_delivery_ms` in the turn report, observed once in `epistrel_turn_first_delivery_seconds` (no labels; 3.5 s a bucket edge) and set as `epistrel.time_to_first_delivery_ms` on the turn's unit-of-work span (the Engine call's, or the queued turn's).
 
 **Alternatives considered:**
@@ -3169,6 +3171,33 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - No prompt, template, schema or model parameter changes. Which beats a later primary's prompt reads is data: behind a held part, the next primary's working memory does not yet hold the held part's committed beats (they are in the turn's stage, as under `whole`), and a held fallback line its speaker's line dropped is out of the stage for the primaries after; next-speaker speculation (ADR-240) does not preview a commit behind a held part, and a speculation whose prompt differs is discarded as before. A turn with no fallback line sends exactly what it sent before.
 - A failure other than a deadline or a budget stop while primaries are held ends the turn as an error with only the committed stages kept (none, when the first primary is held): a held part was never delivered.
 - Tests: `tests/integration/test_m12_1140_progressive_drop.py` (the narrator's fallback line held until the follow-up drops it, both stages committing after the follow-up rendered, the stream's parts, the settle-equals-commit invariant, and the same turn under `whole`; the lone fallback line committed with its part at the end; a turn with no fallback line committing each stage at its settle), `tests/integration/test_i_12.py::test_i_12__m12_drop_rule_follow_up` (under `whole`, and replayed under `progressive` by `test_m12_1112_invariant`) and `tests/test_repair_render_budget.py` (a delivered fallback line stays; a held one is dropped by a later line; a held part's kept state loses the dropped line).
+### ADR-244 — A delivery read naming no viewpoint gets nothing of an omniscient turn
+
+**Status:** Accepted. Amends ADR-242.
+**Context:** #1153, found by `/n8-verify M12` round 16 (code reading) against #1115. ADR-242 produced the stream and `delivered[]` for `?viewpoint=`, else the turn's own output viewpoint, so an omniscient progressive turn sent its `think` beats and every other beat at full content to a read that never named `omniscient`. FR-RESP-12 says omniscient output is returned only when a request names it and is never a default, and `GET /operations/{id}` already withholds a viewpoint-bound result (`result`) from a read naming no viewpoint. The owner decided on 2026-12-06: require asking.
+**Decision:** applied by #1153 (FR-RESP-12; FR-RESP-13, FR-EXT-16; `core.delivery.withheld`).
+- **An omniscient turn needs `?viewpoint=omniscient`.** A stream, `GET /operations/{id}` and its long poll (`?wait=`) that name no viewpoint get none of an omniscient turn's parts: the stream sends only the turn's ending (its id is still n + 2 of n speaker stages, so a reconnect's `Last-Event-ID` keeps its meaning), and `delivered` is `[]`. This mirrors `GET /operations/{id}`, whose read naming no viewpoint gets the operation with `result` null; the stage list, the ending's counters and `turn_incomplete.delivered` (character ids) are operation metadata and stay. A turn that recorded no viewpoint is treated as omniscient, which is what its parts were filtered for before.
+- **A character turn is unchanged.** A read naming no viewpoint still gets a `character:<id>` turn's parts for that viewpoint (the owner's scope; `GET /operations/{id}`'s `result` rule, which withholds that result too, is not extended to it).
+- **A named viewpoint is unchanged.** `omniscient` gets every part; `character:<id>` of the cast gets the parts filtered for it, whatever the turn's own viewpoint.
+- A long poll naming no viewpoint of an omniscient turn has no part to wait for: it answers at the turn's end or when the wait ends.
+
+**Alternatives considered:**
+- Filtering an omniscient turn's parts for some character viewpoint when the read names none (the actor's, or the story's `default_output_viewpoint`): a new default the operation view does not have, and FR-RESP-12's default chain resolves a request, not a read of a stored turn.
+- Removing only the `think` and `latent` beats: every other beat of an omniscient turn is still at full content, unfiltered by perception, which is omniscient output too.
+- 422 for a read naming no viewpoint of an omniscient turn: the operation view answers such a read (without the result), and a stream consumer still needs the ending.
+
+**Consequences:**
+- A consumer that streams an omniscient turn must pass `?viewpoint=omniscient`; without it the stream carries the ending only. `docs/openapi.json` and `docs/OPERATIONS.md` say so.
+- No prompt, template, schema or model parameter changes; no model call sends anything different.
+- Tests: `tests/integration/test_m12_1115_delivery.py::test_m12_1153_omniscient_needs_asking` (no viewpoint: the ending only, live and on reconnect, `delivered: []` with and without `wait`, no `think` text; `?viewpoint=omniscient`: ids 1, 2, 3, 5 with the thought, a reconnect from id 1, the long poll; a character turn's default unchanged). The route guard is unchanged (invariant 4).
+
+---
+
+*Every ADR above is Accepted as a record; the indexes at the top show which are amended or partly superseded. No decisions are open.*
+
+---
+
+*See also: 01 — Whitepaper · 02 — Technology & Architecture · 03 — Requirements Specification · 04 — Testing Plan.*
 ### ADR-247 — An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held
 
 **Status:** Accepted. Amends ADR-241.
@@ -3186,11 +3215,3 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 **Consequences:**
 - No prompt, template, schema or model parameter changes; no migration. `docs/openapi.json`'s description of `GET /operations/{id}` names the null counters.
 - Tests: `tests/integration/test_m12_1114_settlement.py::test_m12_1114_settlement_interrupted` and `::test_m12_1114_settlement_discarded`.
-
----
-
-*Every ADR above is Accepted as a record; the indexes at the top show which are amended or partly superseded. No decisions are open.*
-
----
-
-*See also: 01 — Whitepaper · 02 — Technology & Architecture · 03 — Requirements Specification · 04 — Testing Plan.*

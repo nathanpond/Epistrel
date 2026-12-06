@@ -8659,6 +8659,16 @@ async def play(
             closed = await staged_turns.close_unsettled(
                 db, story_id, op.operation_id, reason, unsettled_report(rendered_, checked_)
             )
+            if not closed and isinstance(exc, RevalidationRequired):
+                # #1147: a discard abandoned the turn meanwhile and the settlement's commit
+                # revalidation refused it (``Abandon``): 409, as a stage's discard is.
+                raise TimelineChanged(
+                    "a control action changed the timeline while the turn was settling",
+                    {
+                        "current_revision": exc.state.current_revision,
+                        "operation_id": op.operation_id,
+                    },
+                ) from None
             if not closed:
                 raise  # a discard abandoned the turn meanwhile: its error is the answer
             count_degradation([SETTLEMENT_INCOMPLETE])

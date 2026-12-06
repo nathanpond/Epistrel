@@ -33,11 +33,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 247 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
 | FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
-| FR-API | §17 | 092, 138, 228, 241 |
+| FR-API | §17 | 092, 138, 228, 241, 247 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
@@ -304,8 +304,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 238 | The turn budget accounts for overlapping model calls per task | Current | — |
 | 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Amended | 241 |
 | 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
-| 241 | Deferred settlement: a progressive turn's epistemic work is its last stage, funded as a whole turn's | Current | — |
+| 241 | Deferred settlement: a progressive turn's epistemic work is its last stage, funded as a whole turn's | Amended | 247 |
 | 242 | The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue | Current | — |
+| 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 
 ---
 
@@ -3093,11 +3094,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-241 — Deferred settlement: a progressive turn's epistemic work is its last stage, funded as a whole turn's
 
 **Status:** Accepted. Amends ADR-236 and ADR-239.
+**Amended by:** ADR-247 — the report of a settlement the process's death interrupted: the degradation, with the model calls, the budget and the elapsed time null (unknown); a control action that discards the turn during its settlement abandons it (409 `timeline_changed`), not `settlement_incomplete`.
 **Context:** #1114, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29, Phase 4). ADR-236 decided that the work a progressive turn's delivered text does not depend on (who the turn models, the witnesses' testimony, what the player's `do` shows, and the commit hooks: routing and memories, testimony, reveals, salience, dependences, `close_turn`, proposals, turn edges, then the turn report) runs after the last delivery, inside the held slot, and that deferral must not change budget choices. It proposed reserving these steps' slots before stage 1 and left open whether a failed settlement is retried. Round 23 (#1113, ADR-239) committed the speaker stages but still ran all of that work in the completion, before the message was committed. Two facts shaped the mechanism. These steps' needs (how many witnesses are salient, whether anyone is modeled) are only known once the beats are final, so a reservation made before stage 1 would be a guess. And in a progressive turn nothing between these steps' place in a `whole` turn and the last delivery spends a call: the polish is off (ADR-236), so the composed message's detection slot (C) is not reserved either.
 **Decision:** applied by #1114 (FR-EXT-16, FR-RESP-1, NFR-PERF-7; FR-API-6's operation view).
 - **The stages.** A progressive turn's `completion` commits the follow-up's beats, the message, the clock and State effects and the audit events, with `turn_stage` left `intent_committed`, so the slot stays held and history shows the turn with its message (not `incomplete`). Then the `settlement` stage runs `plan_modeling`, `adjudicate_turn` (`belief_adjudication`) and `read_input_acts`, in a `whole` turn's order, and commits the turn's commit hooks (`write_turn_body`) and its report (`write_report`) with `turn_stage = completed`, which gives the slot back. It moves the timeline revision once. The next turn on the story is queued behind it (`turn_concurrency: queue`) or refused with 423 (`reject`). `GET /operations/{id}` lists `completion`, `settlement` and `response` after the speaker stages.
 - **Budget choices are a whole turn's, by position.** No slot is reserved before stage 1. The settlement's model steps see the budget exactly as the same steps of a `whole` turn would: the only work between their place in a `whole` turn and the last delivery is the audience filter and the deterministic assembly, which spend no call; the release of the outcome slot (O) and of an unused stop regeneration waits until the settlement's model steps ran, as it does in a `whole` turn; and the deadline clock stands still across the completion's commit (`TurnBudget.pause`), so the settlement's `can_start` reads the time a `whole` turn's would. So a primary never spends what settlement needs and settlement never spends what a primary needs, in `OPTIONAL_PRIORITY`'s order, as before. A test asserts identical `budget.used_by_kind` against `whole` on a budget-tight scenario.
-- **A failed settlement.** Any failure in the settlement (a step raising, its commit refused by a control action, the process gone) leaves the delivered stages committed and gives the slot back: the turn is closed `completed` with a `settlement` entry `{status: failed, reason}` (the reason a code), its turn report holds the model calls, the budget, the elapsed time and the degradation with `settlement_incomplete` (cause: the reason), and the request answers the delivered turn with that degradation. Nothing the settlement writes is written. It is not retried: the steps' inputs (the verified beats, the verification state, the render contexts) live only in the process that ran the turn. The next progressive turn on the story reports `prior_settlement_incomplete`. A resume that finds a progressive turn unfinished after its completion (its process died during settlement) closes it the same way (`interrupted`).
+- **A failed settlement.** Any failure in the settlement (a step raising, its commit refused by a control action *[amended by ADR-247: one that discards the turn abandons it instead]*, the process gone) leaves the delivered stages committed and gives the slot back: the turn is closed `completed` with a `settlement` entry `{status: failed, reason}` (the reason a code), its turn report holds the model calls, the budget, the elapsed time and the degradation with `settlement_incomplete` (cause: the reason), and the request answers the delivered turn with that degradation. Nothing the settlement writes is written. It is not retried: the steps' inputs (the verified beats, the verification state, the render contexts) live only in the process that ran the turn. The next progressive turn on the story reports `prior_settlement_incomplete`. A resume that finds a progressive turn unfinished after its completion (its process died during settlement) closes it the same way (`interrupted`). *[amended by ADR-247: its report holds the degradation with `settlement_incomplete` (cause `interrupted`); its model calls, their counts, the budget and the elapsed time are null, since only the dead process held them]*
 - **The final counters.** `GET /operations/{id}` gains `degradation`, `model_calls`, `budget` and `elapsed_ms`, read from the turn's report (any committed turn's; `null` before the report is written, so for a progressive turn until it settles). #1115's `turn_settled` reads them there.
 
 **Alternatives considered:**
@@ -3140,6 +3142,24 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - No prompt, template, schema or model parameter changes; the turn report gains `time_to_first_delivery_ms` and a speaker stage entry `last_beat`.
 - A history read and a delivered part can differ for a later barrier, by design: history filters the whole turn, a part only the beats through its end.
 - Tests: `tests/integration/test_m12_1115_delivery.py` (the stream of a three-primary turn, a reconnect with `Last-Event-ID`, the long poll, the whisper complement, the refusals) and `tests/test_route_guard.py::test_the_delivery_stream_needs_the_credential`.
+
+### ADR-247 — An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held
+
+**Status:** Accepted. Amends ADR-241.
+**Context:** #1152, found by `/n8-verify M12` round 16. ADR-241 says that any failed settlement (a step raising, its commit refused by a control action, the process gone) closes the turn `completed` with a `settlement` entry `{status: failed, reason}`, and that its turn report "holds the model calls, the budget, the elapsed time and the degradation with `settlement_incomplete`". When the process dies during the settlement, a later resume closes the turn (`interrupted`). But the model calls, their counts, the budget and the elapsed time were kept only in that process's memory: a progressive turn stores no call log or budget before its settlement writes the report. Until now that resume wrote no report at all, so `GET /operations/{id}` showed `degradation`, `model_calls`, `budget` and `elapsed_ms` as null forever and nothing recorded `settlement_incomplete`.
+**Decision:** applied by #1152 (FR-EXT-16, FR-API-6's operation view; `orchestrator.structured.staged.interrupted_report`).
+- **What the report holds.** The resume's close writes the turn report in its transaction: `degradation` with `settlement_incomplete`, and `degradation_details` with `{step: settlement_incomplete, cause: interrupted}`, added to whatever the report already held. `model_calls`, `call_counts`, `budget` and `elapsed_ms` are written as null. They are unknown, not zero. `epistrel_turn_degradation_total{step="settlement_incomplete"}` counts the turn once, as a settlement that failed in process does.
+- **A discard during the settlement.** A control action that discards the turn while it settles (a truncation to before it) abandons it, as a discard between speaker stages does (ADR-239): the settlement's commit is refused, no `settlement` entry and no report are written, the slot is given back, and the request answers 409 `timeline_changed` (#1147; it answered 500 before). The turn is gone from the timeline, so it is not `settlement_incomplete`, and the next turn does not report `prior_settlement_incomplete`.
+- **What reads it.** `GET /operations/{id}` shows the degradation and null counters. The delivery stream's `turn_settled` reads them as it reads any report (a null `model_calls` reads as `[]`). A same-key retry's recomposed answer carries `settlement_incomplete` (cause: the settlement entry's reason), as the in-process failure's answer does. The next progressive turn reports `prior_settlement_incomplete`, as before.
+
+**Alternatives considered:**
+- Estimating the elapsed time from stored timestamps (the operation's `started_at` to the completion's `at`): a queued turn's `started_at` is its enqueue, and the moment the settlement died is not stored, so the figure would be neither the turn's elapsed time nor a bound on it.
+- Storing a call log at every stage commit so a resume can report it: a change to every progressive stage's commit for a crash path. The degradation already tells a reader that the turn's counters are incomplete.
+- Amending ADR-241 to say that an interrupted settlement has no report: the operation view would then never show that the turn ended `settlement_incomplete`.
+
+**Consequences:**
+- No prompt, template, schema or model parameter changes; no migration. `docs/openapi.json`'s description of `GET /operations/{id}` names the null counters.
+- Tests: `tests/integration/test_m12_1114_settlement.py::test_m12_1114_settlement_interrupted` and `::test_m12_1114_settlement_discarded`.
 
 ---
 

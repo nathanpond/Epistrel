@@ -72,9 +72,10 @@ ends it ``incomplete`` (``close_incomplete``: ``turn_stage = abandoned``, an ``i
 entry with the reason, the slot given back); a progressive turn found unfinished by a resume
 (its process died) is closed the same way (``interrupted``), never continued, since its later
 primaries' render context lived only in that process (#1114: one found after its completion
-is closed ``settlement_incomplete`` instead, its message delivered). A same-key retry of an
-incomplete one answers what its stages committed and the turn's state (``recompose``:
-``incomplete``).
+is closed ``settlement_incomplete`` instead, its message delivered, with the turn report it can
+still write: #1152, ``interrupted_report``). A same-key retry of an incomplete one answers what
+its stages committed and the turn's state (``recompose``: ``incomplete``; an unsettled one's
+answer carries ``settlement_incomplete``).
 
 Log lines carry ids, statuses and counts only (invariant 3).
 """
@@ -104,6 +105,7 @@ from epistrel.core.enums import (
     PROGRESSIVE_INCOMPLETE_STAGE,
     PROGRESSIVE_SETTLEMENT_STAGE,
     PROGRESSIVE_SPEAKER_STAGE,
+    SETTLEMENT_INCOMPLETE,
     UNFINISHED_TURN_STAGES,
     OperationStatus,
     Provenance,
@@ -137,10 +139,16 @@ from epistrel.core.turns.beats import TurnBeat, beat_event_ids, stage_beats
 from epistrel.core.turns.staged import route_narration
 from epistrel.core.viewpoint import is_omniscient
 from epistrel.core.world_clock.service import turn_clock_of
+from epistrel.observability.metrics import count_degradation
 from epistrel.orchestrator.images import auto as auto_images
 from epistrel.orchestrator.jobs.handlers import outbox as dispatcher
 from epistrel.orchestrator.jobs.worker import listen_dsn
-from epistrel.orchestrator.lite.schemas import FinishedMessage, RespondResult, TurnIncomplete
+from epistrel.orchestrator.lite.schemas import (
+    DegradationStep,
+    FinishedMessage,
+    RespondResult,
+    TurnIncomplete,
+)
 from epistrel.orchestrator.providers import pinned
 from epistrel.orchestrator.providers.in_process import InProcessRegistry
 from epistrel.orchestrator.providers.port import WriteOutcome
@@ -797,6 +805,30 @@ def unsettled_of(stage_log: Any) -> Mapping[str, Any] | None:
     )
 
 
+UNKNOWN_COUNTERS = ("model_calls", "call_counts", "budget", "elapsed_ms")
+"""#1152 (ADR-247): the turn report's counters an interrupted settlement leaves ``null``."""
+
+
+def interrupted_report(found: Any) -> dict[str, Any]:
+    """#1152 (ADR-241, ADR-247): the turn report a resume writes when it closes a progressive
+    turn whose process died during its settlement: the degradation ``settlement_incomplete``
+    (cause ``interrupted``) over whatever the report already held. Its model calls, their
+    counts, its budget and its elapsed time are ``null``: they were counted only in the process
+    that died (no call log or budget is stored before the settlement's report), so they are
+    unknown, never zero. Codes only (invariant 3)."""
+    report = dict(found) if isinstance(found, Mapping) else {}
+    steps = [str(s) for s in report.get("degradation") or []]
+    details = [dict(d) for d in report.get("degradation_details") or [] if isinstance(d, Mapping)]
+    for key in UNKNOWN_COUNTERS:
+        report.setdefault(key, None)
+    report["degradation"] = list(dict.fromkeys([*steps, SETTLEMENT_INCOMPLETE]))
+    report["degradation_details"] = [
+        *details,
+        {"step": SETTLEMENT_INCOMPLETE, "cause": INTERRUPTED},
+    ]
+    return report
+
+
 # -- resume (#213) -------------------------------------------------------------------------------
 
 
@@ -1070,6 +1102,7 @@ async def resume(
                     operations.c.turn_stage,
                     operations.c.status,
                     operations.c.stage_log,
+                    operations.c.turn_report,
                 ).where(operations.c.operation_id == operation_id)
             )
         ).one_or_none()
@@ -1089,8 +1122,11 @@ async def resume(
         return Resumed(operation_id, stage)
     if is_progressive_log(row.stage_log) and delivered_completion(row.stage_log):
         # #1114 (ADR-241): its settlement's context died with the process that ran it; its
-        # message was delivered, so it ends completed, ``settlement_incomplete``.
-        await close_unsettled(db, story_id, operation_id, INTERRUPTED)
+        # message was delivered, so it ends completed, ``settlement_incomplete``, with the
+        # report it can still write (#1152: ``interrupted_report``).
+        report = interrupted_report(row.turn_report)
+        if await close_unsettled(db, story_id, operation_id, INTERRUPTED, report):
+            count_degradation([SETTLEMENT_INCOMPLETE])
         return Resumed(operation_id, StagedTurnStage.COMPLETED, (SETTLEMENT,), True)
     if is_progressive_log(row.stage_log):
         # #1113 (ADR-236, NFR-REL-1): its later primaries' render context died with the process
@@ -1299,7 +1335,8 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
     response. #1113: a progressive turn that ended incomplete has no message event: its message
     is the deterministic assembly of the beats its stages committed, as the viewpoint receives
     them (``message_id``: the operation's id), and ``incomplete`` carries the reason and the
-    primaries delivered."""
+    primaries delivered. #1152: a progressive turn that ended ``settlement_incomplete`` answers
+    that degradation, with the failed settlement's reason as its cause."""
     async with db.connect() as conn:
         row = (
             await conn.execute(
@@ -1322,6 +1359,7 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
             conn, story_id, operation_id, viewpoint, player_view=view
         )
         ended = incomplete_of(row.turn_stage, row.stage_log)
+        unsettled = unsettled_of(row.stage_log)
         if ended is None:
             reply = next(item for item in filtered.items if item.kind == "message_rendered")
             message = FinishedMessage(
@@ -1363,6 +1401,14 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
         clock=world,
         images=images,
         pending_images=pending,
+        degradation=[] if unsettled is None else [SETTLEMENT_INCOMPLETE],
+        degradation_details=[]
+        if unsettled is None
+        else [
+            DegradationStep(
+                step=SETTLEMENT_INCOMPLETE, cause=str(unsettled.get("reason") or INTERRUPTED)
+            )
+        ],
         incomplete=None
         if ended is None
         else TurnIncomplete(
@@ -1406,6 +1452,7 @@ __all__ = [
     "STAGES",
     "STILL_PENDING",
     "SYNCHRONOUS",
+    "UNKNOWN_COUNTERS",
     "WENT_THROUGH",
     "Answer",
     "Claims",
@@ -1425,6 +1472,7 @@ __all__ = [
     "deterministic_texts",
     "drain_kicked",
     "incomplete_of",
+    "interrupted_report",
     "is_progressive_log",
     "is_staged_turn",
     "kick",

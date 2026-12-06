@@ -32,11 +32,27 @@ never polished).
   the slot is still held: under ``reject`` a second turn is 423 ``story_busy``; under ``queue``
   it waits in the queue and starts after the settlement committed (its first stage's revision is
   the settlement's plus one).
+- ``test_m12_1114_settlement_interrupted`` (#1152): the turn's process dies during its
+  settlement (its request cancelled while the adjudication is held), after its completion. A
+  same-key retry resumes it: the turn is closed ``completed`` with a ``settlement`` entry
+  ``{status: failed, reason: interrupted}``, its slot free, nothing the settlement writes
+  written; the retry answers the delivered turn with ``settlement_incomplete``, rendering
+  nothing. Its turn report (``staged.interrupted_report``, ADR-247) and ``GET /operations/{id}``
+  hold the degradation ``settlement_incomplete`` (cause ``interrupted``) and leave the model
+  calls, the budget and the elapsed time ``null`` (unknown: the dead process held them). The
+  next turn reports ``prior_settlement_incomplete``.
+- ``test_m12_1114_settlement_discarded`` (#1147): a control action discarding the turn during
+  its settlement (a truncation while the adjudication is held) refuses the settlement's commit
+  and the turn is no longer unfinished (``close_unsettled`` answers ``False``): the request is
+  409 ``timeline_changed``, the turn stays ``abandoned`` with no ``settlement`` entry and no
+  report, nothing the settlement writes is written, the slot is free, and the next turn runs
+  without ``prior_settlement_incomplete``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -59,7 +75,7 @@ from tests import testimony_support as ts
 from tests.auth_support import auth_settings
 from tests.conformance.conftest import migrated_database
 from tests.determinism.test_determinism import masked
-from tests.event_support import rows
+from tests.event_support import execute_in_tx, rows
 from tests.idempotency_support import KEY
 from tests.respond_support import body, respond, respond_client
 from tests.story_support import READ, WRITE
@@ -452,3 +468,135 @@ async def test_m12_1114_queued_behind_settlement(
             entry = next(e for e in settled.stage_log if e["stage"] == "settlement")
             later = await _turn_op(engine, story, two.json()["turn"])
             assert later.stage_log[0]["revision"] == entry["revision"] + 1
+
+
+# -- a settlement that did not finish -----------------------------------------------------------
+
+
+async def test_m12_1114_settlement_interrupted(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _setup(client, engine, "progressive")
+        before = await sp.revision(engine, story)
+        _script(stub)
+        latch = stub.hold("belief_adjudication")
+        playing = asyncio.create_task(
+            respond(client, story, body(ids["Wren"], "What happened?"), {KEY: "x-1"})
+        )
+        await asyncio.wait_for(latch.entered.wait(), 60)
+        playing.cancel()  # the turn's process goes away during its settlement
+        with contextlib.suppress(asyncio.CancelledError):
+            await playing
+        latch.release()
+        op = await _turn_op(engine, story)
+        assert (op.status, op.turn_stage) == ("committed", "intent_committed")
+        assert _stages(op) == [("speaker", "done"), ("completion", "done")]
+        # A dead process renews nothing: its key's and its slot's leases run out.
+        await execute_in_tx(
+            engine,
+            ("UPDATE idempotency_keys SET lease_until = now() WHERE key = :k", {"k": "x-1"}),
+            (
+                "UPDATE stories SET in_flight_lease_until = now() "
+                "WHERE id = :s AND in_flight_turn IS NOT NULL",
+                {"s": story},
+            ),
+        )
+        stub.calls.clear()
+        again = await respond(client, story, body(ids["Wren"], "What happened?"), {KEY: "x-1"})
+        assert again.status_code == 200, again.text
+        found = again.json()
+        assert "incomplete" not in found
+        assert ts.claim_line(ts.PARCEL) in found["message"]["text"]
+        assert found["degradation"] == ["settlement_incomplete"]
+        assert found["degradation_details"] == [
+            {"step": "settlement_incomplete", "cause": "interrupted"}
+        ]
+        assert stub.calls == []  # nothing rendered or adjudicated again
+        op = await _turn_op(engine, story)
+        assert op.turn_stage == "completed"
+        assert _stages(op) == [
+            ("speaker", "done"),
+            ("completion", "done"),
+            ("settlement", "failed"),
+            ("response", "done"),
+        ]
+        settlement = next(e for e in op.stage_log if e["stage"] == "settlement")
+        assert settlement["reason"] == "interrupted"
+        assert await sp.revision(engine, story) == before + 2
+        assert await _holder(engine, story) is None
+        # The turn report: the degradation, and the counters the dead process held unknown.
+        report = op.turn_report
+        assert report["degradation"] == ["settlement_incomplete"]
+        assert report["degradation_details"] == [
+            {"step": "settlement_incomplete", "cause": "interrupted"}
+        ]
+        assert {k: report[k] for k in ("model_calls", "call_counts", "budget", "elapsed_ms")} == {
+            "model_calls": None,
+            "call_counts": None,
+            "budget": None,
+            "elapsed_ms": None,
+        }
+        view = await client.get(f"/operations/{op.operation_id}", headers=READ)
+        assert view.status_code == 200, view.text
+        got = view.json()
+        assert [(s["name"], s["status"]) for s in got["stages"]] == _stages(op)
+        assert got["degradation"] == ["settlement_incomplete"]
+        assert (got["model_calls"], got["budget"], got["elapsed_ms"]) == (None, None, None)
+        # Nothing the settlement writes was written.
+        utterances = await rows(
+            engine, "SELECT count(*) AS n FROM utterances WHERE story_id = :s", s=story
+        )
+        assert utterances[0].n == 0
+        assert ts.first_order(await ts.beliefs_of(engine, story, ids["Bobby"])) == []
+        summary = await _summary(client, story, op.narrative_turn)
+        assert "incomplete" not in summary
+        assert summary["message"] is not None
+        # The next turn runs without it, and says so.
+        _quiet(stub)
+        nxt = await respond(client, story, body(ids["Wren"], "And then?"), {KEY: "x-2"})
+        assert nxt.status_code == 200, nxt.text
+        assert "prior_settlement_incomplete" in nxt.json()["degradation"]
+
+
+async def test_m12_1114_settlement_discarded(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _setup(client, engine, "progressive")
+        _script(stub)
+        latch = stub.hold("belief_adjudication")
+        playing = asyncio.create_task(
+            respond(client, story, body(ids["Wren"], "What happened?"), {KEY: "t-1"})
+        )
+        await asyncio.wait_for(latch.entered.wait(), 60)
+        op = await _turn_op(engine, story)
+        assert _stages(op) == [("speaker", "done"), ("completion", "done")]
+        truncated = await client.post(
+            f"/stories/{story}/truncate",
+            json={"to_turn": op.narrative_turn - 1},
+            headers=WRITE,
+        )
+        assert truncated.status_code == 200, truncated.text
+        latch.release()
+        answer = await asyncio.wait_for(playing, 60)
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["error"]["code"] == "timeline_changed"
+        op = await _turn_op(engine, story, op.narrative_turn)
+        assert op.turn_stage == "abandoned"
+        assert _stages(op) == [("speaker", "done"), ("completion", "done")]
+        assert op.turn_report is None or "model_calls" not in op.turn_report
+        utterances = await rows(
+            engine, "SELECT count(*) AS n FROM utterances WHERE story_id = :s", s=story
+        )
+        assert utterances[0].n == 0
+        assert await _holder(engine, story) is None
+        # The next turn runs; no settlement failed, so it reports none.
+        _quiet(stub)
+        nxt = await respond(client, story, body(ids["Wren"], "Again?"), {KEY: "t-2"})
+        assert nxt.status_code == 200, nxt.text
+        assert "prior_settlement_incomplete" not in nxt.json()["degradation"]

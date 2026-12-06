@@ -16,7 +16,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 
 | Area | Spec | ADRs |
 |---|---|---|
-| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242 |
+| FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
 | FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242 |
 | FR-BITEMP | §3 | 189 |
@@ -28,12 +28,12 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235 |
-| FR-REPAIR | §10 | 207, 210, 217, 223, 230 |
+| FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
 | FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238 |
-| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 247 |
+| FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 247 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
 | FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -300,12 +300,13 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
 | 234 | A character's own `do` at a fixture of the place it stands in is not a move | Current | — |
 | 235 | The Interactive preset: Full with gated extraction and declared salience | Current | — |
-| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239, 241, 242 |
+| 236 | Progressive turns: each primary commits as a stage and is delivered as it settles | Amended | 239, 241, 242, 243 |
 | 238 | The turn budget accounts for overlapping model calls per task | Current | — |
 | 239 | Progressive stage commits: a synchronous provider's effects are refused, and an incomplete turn is recorded and answered | Amended | 241 |
 | 240 | Next-speaker speculation: the next primary renders early and is kept only on a byte-identical prompt | Current | — |
 | 241 | Deferred settlement: a progressive turn's epistemic work is its last stage, funded as a whole turn's | Amended | 247 |
 | 242 | The delivery API reads committed stages: ordinal event ids, an in-process wake-up and polling, and the async turn handed to the queue | Current | — |
+| 243 | A progressive turn holds back a part with a safe fallback line until a later line of its speaker could no longer drop it | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 
 ---
@@ -2972,12 +2973,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-236 — Progressive turns: each primary commits as a stage and is delivered as it settles
 
 **Status:** Accepted. Amends ADR-054.
-**Amended by:** ADR-239 — a progressive turn on a story with a `synchronous` provider's State is refused (422); how a turn that ended `incomplete` is recorded and what the request answers. ADR-241 — how deferral keeps settlement's budget choices (no slot reserved ahead), and that a failed settlement is not retried. ADR-242 — the stream's parts, event ids and wake-ups: a part the viewpoint perceived nothing of is not sent, and the follow-up narrator's beats are one more part.
+**Amended by:** ADR-239 — a progressive turn on a story with a `synchronous` provider's State is refused (422); how a turn that ended `incomplete` is recorded and what the request answers. ADR-241 — how deferral keeps settlement's budget choices (no slot reserved ahead), and that a failed settlement is not retried. ADR-242 — the stream's parts, event ids and wake-ups: a part the viewpoint perceived nothing of is not sent, and the follow-up narrator's beats are one more part. ADR-243 — a primary whose part keeps a safe fallback line that a later line of its speaker could still drop is held back, uncommitted and undelivered, until that is decided (FR-REPAIR-5 across stages).
 **Context:** #1111, part of the Interactive latency epic (#1101; the owner-approved plan of 2026-11-29, Phase 4). On 2026-11-28 a three-speaker structured turn on `claude-haiku-5-5` took a median of about 26 s, because a response is one finished message (FR-RESP-1): every speaker's render, check and repair, then polish, adjudication, input acts and modeling all run before anything is returned. Tuning alone leaves about 10–12 s. The owner's target is the time to each visible message: the first speaker's verified line in about 3–3.5 s, and each further speaker about 1–2.5 s later, like a group chat. The owner kept three principles: every delivered beat has been verified (NFR-PERF-7 step 7); the event log is the truth, so what is delivered is committed and nothing is retracted (invariant 6); and each new mode is a setting, off by default, with today's behaviour the default. Staged turns (ADR-054, FR-EXT-16, #212) already commit one turn as a durable workflow of atomic stages, with the story's slot held across the stages, `incomplete` history and an idempotent replay through `resume_for_response`/`recompose`.
 **Decision:** recorded here before any code; applied by #1112 (finality), #1113 (stage commits), #1114 (deferred settlement) and #1115 (the stream API). Amends FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5, NFR-REL-1 and *02* §8; adds NFR-PERF-9.
-- **What it is.** A story setting `delivery` (`whole` | `progressive`, default `whole`; prospective; wired like `directive_support`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). A **progressive turn** is a staged turn (ADR-054, FR-EXT-16) whose stages are its primaries. Each primary commits as a stage once its beats are final, and its beats are delivered then. The follow-up narrator, when owed, is the next stage, and deferred settlement is the last. What is delivered is committed, so nothing delivered is ever retracted or replaced. Under `whole` a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1).
+- **What it is.** A story setting `delivery` (`whole` | `progressive`, default `whole`; prospective; wired like `directive_support`, through `SETTING_CAPABILITIES`, `StorySettingsDefaults`, C-15 and I-18). A **progressive turn** is a staged turn (ADR-054, FR-EXT-16) whose stages are its primaries. Each primary commits as a stage once its beats are final, and its beats are delivered then. *[amended by ADR-243: a primary whose part keeps a safe fallback line that a later line of the same speaker could still drop is not final until that is decided: it is held, uncommitted and undelivered, with every primary after it, and commits, each as its own stage in order, once the later line dropped the fallback line or the turn has rendered everything]* The follow-up narrator, when owed, is the next stage, and deferred settlement is the last. What is delivered is committed, so nothing delivered is ever retracted or replaced. Under `whole` a turn is byte-identical to before under the determinism comparator (NFR-DETERM-1).
 - **Finality rules.** A primary's beats are final when it settles, by construction:
-  - The whole-turn steps that today can still change an earlier primary's beats run per primary, over that primary's beats, at its settle: `drop_fallbacks`, `settle_states`, `validate_perception`, the whole-turn `time_stops` and `reach_stops`, and the final `repair_turn` scope.
+  - The whole-turn steps that today can still change an earlier primary's beats run per primary, over that primary's beats, at its settle: `drop_fallbacks`, `settle_states`, `validate_perception`, the whole-turn `time_stops` and `reach_stops`, and the final `repair_turn` scope. *[amended by ADR-243: `drop_fallbacks` fixes only the delivered beats; a later primary's settle and the follow-up's repair drop a held primary's fallback line when they bring its speaker a real line]*
   - Delivered beats are a fixed canon overlay for later reconciliation. A later beat (a later primary's, or the follow-up narrator's) that conflicts with one is repaired, never the delivered beat; this holds for `reconcile`'s author rule too.
   - The audience filter (FR-RESP-13) is forward-only: a later beat's barrier never re-filters an earlier beat.
   - Polish is off. Each delivered part is that primary's beats, filtered for the viewpoint, and the turn's `message` is the deterministic assembly of the delivered parts (`compose_turn` without polish, FR-RESP-8).
@@ -3143,6 +3144,31 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - A history read and a delivered part can differ for a later barrier, by design: history filters the whole turn, a part only the beats through its end.
 - Tests: `tests/integration/test_m12_1115_delivery.py` (the stream of a three-primary turn, a reconnect with `Last-Event-ID`, the long poll, the whisper complement, the refusals) and `tests/test_route_guard.py::test_the_delivery_stream_needs_the_credential`.
 
+### ADR-243 — A progressive turn holds back a part with a safe fallback line until a later line of its speaker could no longer drop it
+
+**Status:** Accepted. Amends ADR-236.
+**Context:** #1140, found by `/n8-verify M12` round 16 (stories #1014 and #1027). FR-REPAIR-5(b)'s drop rule says a speaker with a real line in the turn never also keeps its safe fallback line ("X changes the subject.", the narrator's "A moment passes."). Under `delivery: progressive` (ADR-236) a primary commits and is delivered at its settle, and the drop rule (`drop_fallbacks`, with `fixed` = every settled beat) never dropped a beat of an earlier primary, because nothing delivered is retracted. So a fallback line in a delivered part stayed beside a later real line of the same speaker: the narrator's narration in the first primary's render that ended as the fallback, then the follow-up narrator narrating for real; or a primary whose beats all failed, then a later line of the same character. Neither ADR-236's documented differences nor FR-REPAIR-5 named the exception. The owner decided (#1140, 2026-12-06) to change the behaviour, not to document it, at the cost of first-delivery latency when it happens, and to record the mechanism and its cost here.
+**Decision:** applied by #1140 (FR-REPAIR-5(b), FR-EXT-16, FR-RESP-1; NFR-PERF-9's cost).
+- **A held part.** At its settle a primary's part is held when it, or a part held before it, keeps a safe fallback line (a repair at the fallback rung, not dropped) that no committed stage holds (`pipeline.holds_fallback`): any later line of the same speaker would drop it. A held primary is neither committed nor delivered, and neither is any primary after it, since parts commit in beat order (a delivered part is the turn's beats after the previous stage's `last_beat`, ADR-242, and is never edited).
+- **The drop rule over the held parts.** The drop rule's `fixed` beats are now only the delivered ones (the committed speaker stages'). After each later primary settles, the drop rule runs over the turn's undelivered beats, so a real line of the held fallback line's speaker drops it (`speaker_has_line`), as a `whole` turn's final drop pass does. The follow-up's repair does the same.
+- **Release.** Once no held part keeps an undecided fallback line, or the turn has rendered everything (after the follow-up's repair, or before a deadline or budget stop ends the turn `incomplete`), the held primaries commit, each as its own speaker stage in order (one `speaker` entry, one revision and one `speaker_delivered` each, as before), with the beats they settled with less the dropped lines. A part left with no beat commits as an empty stage, which the stream does not send (ADR-242). A fallback line no later line dropped is delivered with its part.
+- **A regeneration from a stage.** Each held primary keeps the render loop's state as it settled. When it commits, that state loses the lines dropped since, so a rebase while a later stage commits regenerates from what was committed (ADR-239).
+- **The common case is untouched.** A turn with no fallback line holds nothing: each primary commits at its settle as before, and the extra drop pass finds nothing. `whole` turns are unchanged (byte-identical: the held list is never used and their drop pass fixes nothing, as before).
+- **The cost (NFR-PERF-9).** Only a turn whose part keeps a fallback line pays. Its first delivery moves from that primary's settle to the settle of the primary that brings the speaker's line, or, when none does (the lone fallback line, and in today's renders every narrator fallback line, since only the follow-up narrates after the first primary's render), to the end of rendering: after the remaining primaries' renders, checks and repairs and the follow-up's render and repair when one is owed. Measured on the stub at 100 ms per call (two primaries, the narrator rendering with the first, `tests/integration/test_m12_1140_progressive_drop.py`'s scenario, three turns each): with no fallback line, first delivery about 0.91 s; with the narrator's fallback line and a follow-up, about 2.0 s (the turn's rendering ends at about 2.2 s; `whole` answers at about 2.3 s); with the fallback line and no follow-up, about 1.67 s (rendering ends at about 1.8 s; `whole` 2.0 s). On the reference model, ADR-236's figures (a first speaker at about 3–3.5 s, each further one about 1–2.5 s later) put such a three-speaker turn's first delivery at roughly 5–8.5 s, plus the follow-up's render and check (about 1.5–3 s) when owed: about the last speaker's delivery time, still before a `whole` turn's answer, which adds polish. The later speakers are delivered at the same moment, so the turn's last delivery does not move.
+
+**Alternatives considered:**
+- Keep the behaviour and document it (the owner's option (a) on #1140): a speaker would show both its fallback line and its real line, which FR-REPAIR-5 exists to prevent.
+- Deliver the part without the fallback line and add the fallback line at the completion when no later line came: the line's beat number lies inside the delivered part's range, so a reconnect would read the part with a line it did not have (a delivered part edited), unless the line were renumbered after the last stage, out of the turn's order, with its claims, steps and clock.
+- Commit the part's beats before the fallback line and hold only the rest: a primary would then be two stages and two `speaker_delivered` events, and the fallback lines that matter (the narrator's, before the first primary's line) leave nothing before them.
+- Hold the part only until the speaker could no longer speak, judged from the turn's order and roles: a later primary's reactions, escalations and the follow-up make that a guess, and a wrong guess delivers a line that a later one should have dropped.
+- Commit the held primaries together in one stage: `Operation.stage_turn` records one `speaker` entry per commit, and the stream sends one event per primary.
+
+**Consequences:**
+- FR-REPAIR-5(b) holds in a progressive turn: a committed or delivered turn never holds a speaker's fallback line beside its real line. FR-REPAIR-5 and FR-EXT-16 carry the amendment.
+- A progressive turn's committed result equals the same turn's under `whole` in this case too (the documented differences of ADR-236 aside).
+- No prompt, template, schema or model parameter changes. Which beats a later primary's prompt reads is data: behind a held part, the next primary's working memory does not yet hold the held part's committed beats (they are in the turn's stage, as under `whole`), and a held fallback line its speaker's line dropped is out of the stage for the primaries after; next-speaker speculation (ADR-240) does not preview a commit behind a held part, and a speculation whose prompt differs is discarded as before. A turn with no fallback line sends exactly what it sent before.
+- A failure other than a deadline or a budget stop while primaries are held ends the turn as an error with only the committed stages kept (none, when the first primary is held): a held part was never delivered.
+- Tests: `tests/integration/test_m12_1140_progressive_drop.py` (the narrator's fallback line held until the follow-up drops it, both stages committing after the follow-up rendered, the stream's parts, the settle-equals-commit invariant, and the same turn under `whole`; the lone fallback line committed with its part at the end; a turn with no fallback line committing each stage at its settle), `tests/integration/test_i_12.py::test_i_12__m12_drop_rule_follow_up` (under `whole`, and replayed under `progressive` by `test_m12_1112_invariant`) and `tests/test_repair_render_budget.py` (a delivered fallback line stays; a held one is dropped by a later line; a held part's kept state loses the dropped line).
 ### ADR-247 — An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held
 
 **Status:** Accepted. Amends ADR-241.

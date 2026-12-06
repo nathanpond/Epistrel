@@ -34,7 +34,8 @@ Each case is one structured turn (``suites.structured_turns``: ``Engine.respond`
 - ``e06.regeneration_accepted`` (report-only, #1143): the share of the repair ladder's
   regenerations whose rewrite was accepted, over every regeneration the cases ran (not one
   value a case): each case's ``detail.regenerations``, from its turn report
-  (``regeneration_outcomes``).
+  (``regeneration_outcomes``). Like the fallback rows it reads the case's first turn: a
+  repeat case's second turn is not counted.
 
 Its stub answers are scripted per case (a valid render), so CI gates on its stub run.
 

@@ -293,8 +293,8 @@ async def test_a_queued_staged_turn_answers_its_finished_turn(
     drained_embedding_jobs: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#1139 (FR-CONC-5): a blocking request whose queued turn is a staged turn waits for that
-    turn's completion and answers it, never a reference, though the turn's operation is
+    """#1139 (FR-EXT-16, FR-CONC-5): a blocking request whose queued turn is a staged turn waits
+    for that turn's completion and answers it, never a reference, though the turn's operation is
     ``committed`` from its intent on and its outcome wait takes longer than
     ``queue_drainer.RESULT_GRACE_S`` (patched to 0)."""
     monkeypatch.setattr(queue_drainer, "RESULT_GRACE_S", 0.0)

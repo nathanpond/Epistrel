@@ -38,6 +38,8 @@ otherwise an uncertified backstop (ADR-182). [E11-RUNBOOK.md](E11-RUNBOOK.md) ha
 
 | Date (UTC) | Model | Preset | Fingerprint | Host | Suites | NFR-QUAL-1 | NFR-QUAL-2 | NFR-QUAL-3 | NFR-QUAL-4 | NFR-QUAL-5 | NFR-QUAL-6 | NFR-QUAL-7 | NFR-QUAL-9 | NFR-QUAL-10 | NFR-QUAL-14 | NFR-QUAL-15 | Run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-06 | `claude-haiku-5-5` | full | `71b642e52fda` | hosted | `e06` pass | — | — | — | — | — | — | pass | — | — | — | — | [pass](full-71b642e52fda-2026-12-06.md) |
+| 2026-12-06 | `claude-haiku-5-5` | full | `71b642e52fda` | hosted | `priv_think_leak` insufficient_evidence, `q04` insufficient_evidence | insufficient_evidence | — | — | — | — | — | — | — | — | — | — | [insufficient_evidence](full-71b642e52fda-2026-12-06-2.md) |
 | 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e06` insufficient_evidence | — | — | — | — | — | — | insufficient_evidence | — | — | — | — | [insufficient_evidence](interactive-5a1d0633d314-2026-12-05.md) |
 | 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e06` pass | — | — | — | — | — | — | pass | — | — | — | — | [pass](interactive-5a1d0633d314-2026-12-05-4.md) |
 | 2026-12-05 | `claude-haiku-5-5` | interactive | `5a1d0633d314` | hosted | `e10` pass | — | — | — | — | — | — | — | — | pass | — | — | [pass](interactive-5a1d0633d314-2026-12-05-3.md) |

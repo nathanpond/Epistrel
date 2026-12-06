@@ -3187,7 +3187,7 @@ async def repair_turn(
     repair module off, is dropped (``ladder.copy_dropped``). #1035: ``candidate_findings`` (a
     staged turn's outcome step: its sentences asserting an unsettled change) is checked again
     over every repair candidate, so a regeneration repeating the claim is rejected. ``fixed``
-    (#1112): a progressive turn's settled beats, which the drop rule never drops."""
+    (#1112; ADR-243): a progressive turn's delivered beats, which the drop rule never drops."""
     if rendered.finish_reason == "fallback":
         return checked
     repairing = repair_on(configuration)
@@ -3379,8 +3379,10 @@ def drop_fallbacks(
     beats and repairs counted, never dropped): each fallback line whose speaker has a real line
     in the turn, or already keeps one fallback line, leaves the turn (and the turn's stage, when
     it was staged), reported ``repair_dropped``. The flat ``degradation`` keeps
-    ``safe_fallback`` only while a repair still reports it. ``fixed`` (#1112, ADR-236): a
-    progressive turn's settled beats in ``checked``, counted like ``before``'s, never dropped."""
+    ``safe_fallback`` only while a repair still reports it. ``fixed`` (#1112, ADR-236; ADR-243):
+    a progressive turn's delivered beats in ``checked`` (its committed speaker stages'),
+    counted like ``before``'s, never dropped; a settled part held back for its fallback line
+    (``holds_fallback``) is not delivered, so a later line of the same speaker drops it."""
     earlier = [] if before is None else [*before.beats]
     earlier_results = [] if before is None else [*before.repairs]
     beats, results = list(checked.beats), list(checked.repairs)
@@ -3390,11 +3392,18 @@ def drop_fallbacks(
         beats = [b for b in beats if b.beat not in fixed]
         results = [r for r in results if r.original.beat not in fixed]
     plan = drop_plan(beats, results, earlier=earlier, earlier_results=earlier_results)
-    if not plan:
-        return
     for result, cause in plan:
-        number = result.original.beat
         result.drop(cause)
+    _remove_dropped(checked, stage, {r.original.beat: cause for r, cause in plan})
+
+
+def _remove_dropped(checked: Checked, stage: TurnStage | None, causes: Mapping[int, str]) -> None:
+    """#1014: the beats ``causes`` names (fallback lines the drop rule removed, each with its
+    cause) leave ``checked`` and ``stage``, each cause reported ``repair_dropped`` once; the
+    flat ``safe_fallback`` stays only while a repair still reports it."""
+    if not causes:
+        return
+    for number, cause in causes.items():
         _drop_beats(checked, {number})
         if stage is not None and stage.get(number) is not None:
             stage.drop(number)
@@ -3403,6 +3412,33 @@ def drop_fallbacks(
     fallback = (REPAIR_FALLBACK, REPAIR)
     if not any(fallback in r.degradation for r in checked.repairs):
         checked.degradation = [d for d in checked.degradation if d != fallback]
+
+
+def holds_fallback(checked: Checked, delivered: Iterable[int]) -> bool:
+    """ADR-243 (FR-REPAIR-5 in a progressive turn): whether ``checked`` keeps a safe fallback
+    line outside ``delivered`` (the beats its committed speaker stages hold), which a later
+    line of the same speaker would still drop: the settled part that holds it is not
+    committed or delivered until that is decided."""
+    done = set(delivered)
+    present = {b.beat for b in checked.beats}
+    return any(
+        r.fallback and r.drop_cause is None and r.original.beat in present - done
+        for r in checked.repairs
+    )
+
+
+def without_dropped(checked: Checked, stage: TurnStage | None, live: Iterable[int]) -> None:
+    """ADR-243: a held part's kept state (``checked``, ``stage``: as it settled) without the
+    fallback lines the drop rule removed from the turn since (its beats not in ``live``, the
+    turn's beats now), so a regeneration from the stage it commits as starts from what was
+    committed. The repairs are the turn's own (``drop`` already marked them)."""
+    now = set(live)
+    causes = {r.original.beat: r.drop_cause for r in checked.repairs if r.drop_cause is not None}
+    _remove_dropped(
+        checked,
+        stage,
+        {b.beat: causes[b.beat] for b in checked.beats if b.beat not in now and b.beat in causes},
+    )
 
 
 async def _restamped(
@@ -6137,7 +6173,12 @@ async def play(
         # it settles (``orchestrator.structured.progressive``); never in a simultaneous turn.
         progressive_turn = progressive.is_progressive(story.settings, simultaneous=simultaneous)
         parts: list[progressive.Part] = []
-        """#1112: each primary's beats as it settled, in settle order."""
+        """#1112: each primary's beats as it settled, in settle order (ADR-243: as it commits,
+        without the fallback lines dropped while it was held)."""
+        held: list[SimpleNamespace] = []
+        """ADR-243: the settled primaries not committed yet, in order: from the first whose part
+        keeps a safe fallback line a later line of its speaker could still drop
+        (``holds_fallback``), each with its settled beats and the loop's state at its settle."""
         reconciliations: list[reconcile_rules.Reconciliation] = []
         """#1112: each primary's reconciliation against the beats settled before it."""
         if progressive_turn:
@@ -6530,8 +6571,11 @@ async def play(
                     or len(order) < 2
                 ):
                     raise
-                if unafforded and progressive_turn and kept:
-                    # #1113 (ADR-236): after a committed stage, the turn ends incomplete.
+                if unafforded and progressive_turn and (kept or held):
+                    # #1113 (ADR-236): after a committed stage, the turn ends incomplete
+                    # (ADR-243: a held primary commits first, its fallback line final).
+                    assert merged is not None  # noqa: S101 - a primary settled
+                    await release(merged)
                     raise progressive.Stopped(progressive.BUDGET) from exc
                 # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
                 # whose render never validated releases its safe fallback line (never its
@@ -6660,7 +6704,8 @@ async def play(
                     input_qualifiers=input_qualifiers[0],
                     with_input=not kept,
                 )
-                if progressive_turn
+                # ADR-243: behind a held primary, k does not commit before k + 1's rebuild.
+                if progressive_turn and not held
                 else None,
             )
             spec.task = asyncio.create_task(speculate(spec, k + 1, read_k1))
@@ -6796,6 +6841,25 @@ async def play(
                 paused=paused_mid_turn[0],
             )
 
+        async def release(live: Checked) -> None:
+            """ADR-243 (FR-REPAIR-5): every held primary commits as its speaker stage, in order,
+            with its settled beats still in ``live`` (the turn's beats now: a fallback line a
+            later line of its speaker dropped is not among them), and is delivered then."""
+            now = {b.beat for b in live.beats}
+            while held:
+                part_k = held.pop(0)
+                beats_k = tuple(b for b in part_k.beats if b.beat in now)
+                part = progressive.Part(part_k.k, part_k.character_id, beats_k)
+                parts.append(part)
+                progressive.settled(op.operation_id, part)
+                state_k = part_k.state
+                without_dropped(state_k.merged, state_k.turn_stage, now)
+                state_k.parts = list(parts)
+                await commit_part(
+                    op, read, part_k.k, part_k.character_id, part_k.rendered, beats_k, live
+                )
+                kept.append(state_k)
+
         if kept and progressive_turn:
             # #1113 (ADR-236): a rebase while a later stage ran regenerates from that stage: the
             # committed primaries are restored as they settled, never rendered again, and the
@@ -6845,9 +6909,12 @@ async def play(
             for k, primary in enumerate(order):
                 if k < len(kept) and progressive_turn:
                     continue  # #1113: committed as a stage (restored above)
-                if kept and progressive_turn and budget.expired():
+                if (kept or held) and progressive_turn and budget.expired():
                     # #1113 (ADR-236): the deadline after a committed stage ends the turn
-                    # incomplete there; the later primaries are not rendered.
+                    # incomplete there; the later primaries are not rendered. ADR-243: a held
+                    # primary's fallback line is final then, so it commits first.
+                    assert merged is not None  # noqa: S101 - a primary settled
+                    await release(merged)
                     raise progressive.Stopped(progressive.DEADLINE)
                 # #1102: the primary's render, check and repair nest under its span.
                 with tracing.span(
@@ -7056,7 +7123,8 @@ async def play(
                             # against the earlier renders' (and its own render's earlier) beats.
                             copies=copy_scope if len(order) > 1 else None,
                             copy_before=merged,
-                            # #1112: the earlier primaries' beats are settled: never dropped.
+                            # #1112: the earlier primaries' beats are counted, not dropped here
+                            # (ADR-243: a held one's fallback line is dropped after the merge).
                             before=merged if progressive_turn else None,
                         )
                         # #638: a beat the ladder rewrote is decided again for any skip it brings.
@@ -7085,16 +7153,27 @@ async def play(
                             # #1112: its perception validation's repairs, made at its settle.
                             merged.perception_repairs += checked_k.perception_repairs
                             merged.qualifier_rejected += checked_k.qualifier_rejected
-                        part = progressive.Part(k, primary.id, tuple(checked_k.beats))
-                        parts.append(part)
-                        progressive.settled(op.operation_id, part)
+                        # ADR-243 (FR-REPAIR-5): a held primary's fallback line leaves the turn
+                        # when this primary brought its speaker a line; delivered beats never.
+                        drop_fallbacks(merged, turn_stage, fixed=frozenset(committed_beats))
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)
                     next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
                     if progressive_turn:
-                        # #1113 (ADR-236, FR-EXT-16): the settled primary commits as a stage.
-                        await commit_part(op, read, k, primary.id, rendered_k, checked_k, merged)
-                        kept.append(snapshot())
+                        # #1113 (ADR-236, FR-EXT-16): the settled primary commits as a stage,
+                        # unless it (or one held before it) keeps a fallback line a later line
+                        # of its speaker could still drop (ADR-243): then it waits, held.
+                        held.append(
+                            SimpleNamespace(
+                                k=k,
+                                character_id=primary.id,
+                                rendered=rendered_k,
+                                beats=tuple(checked_k.beats),
+                                state=snapshot(),
+                            )
+                        )
+                        if not holds_fallback(merged, committed_beats):
+                            await release(merged)
         except BaseException:
             for spec in pending_spec:
                 # #1117: a speculation the turn did not reach ends with it; its calls count.
@@ -7110,7 +7189,8 @@ async def play(
         settled_beats: frozenset[int] = (
             frozenset(b.beat for b in checked.beats) if progressive_turn else frozenset()
         )
-        """#1112: a progressive turn's settled beats (every primary's), final from here on."""
+        """#1112: a progressive turn's settled beats (every primary's), final from here on (ADR-243:
+        but for a held primary's fallback line, which the follow-up's line may still drop)."""
         # #541: the follow-up, repair and composition checks see the whole turn's audience.
         context = await turn_guard(db, story_id, read, [p.id for p in order], checked)
         if turn_roles is not None:
@@ -7217,13 +7297,18 @@ async def play(
             follow_up_render=sequential,
             # #1013: the last primary's beats, then the follow-up's, checked for copied lines.
             copies=copy_scope if sequential else None,
-            fixed=settled_beats,
+            # ADR-243: only the delivered beats are fixed; a held primary's fallback line is
+            # dropped by the follow-up's line of its speaker.
+            fixed=frozenset(committed_beats),
         )
         # #638: a beat the ladder rewrote is decided again for any skip it brings.
         await time_skips(read_k, checked, [])
         settle_skips(checked, unsettled)
         reach_stops(checked, unsettled)
         clock.add("repair", time.perf_counter() - repairing)
+        if held:
+            # ADR-243: no later line can come now; the held primaries commit, each its stage.
+            await release(checked)
         if simultaneous:
             # #175 (FR-MULTI-8): detect → tie-break → repair the losers as attempts.
             await adjudicate_conflicts(read, checked, order, report_multi, turn_stage)
@@ -7699,10 +7784,11 @@ async def play(
         k: int,
         character_id: str,
         rendered_k: Rendered,
-        checked_k: Checked,
+        part_beats: Sequence[TurnBeat],
         merged: Checked,
     ) -> None:
-        """#1113 (ADR-236, FR-EXT-16,19): primary ``k``'s settled beats commit as a speaker
+        """#1113 (ADR-236, FR-EXT-16,19): primary ``k``'s settled beats (``part_beats``; ADR-243:
+        without the fallback lines dropped while it was held) commit as a speaker
         stage of the progressive turn: with its introductions, its State effects (and the
         requests for read-only external values) and the clock advances up to its last beat; the
         first stage also commits the player's input and is the turn's ordinary commit (its
@@ -7726,7 +7812,7 @@ async def play(
                 op.add_commit_step(fail_queue)
         beats = [
             replace(b, mentions=tuple(m.as_payload() for m in merged.mentions.get(b.beat, ())))
-            for b in checked_k.beats
+            for b in part_beats
         ]
         numbers = {b.beat for b in beats}
         stage_beats(op, beats)
@@ -8659,6 +8745,16 @@ async def play(
             closed = await staged_turns.close_unsettled(
                 db, story_id, op.operation_id, reason, unsettled_report(rendered_, checked_)
             )
+            if not closed and isinstance(exc, RevalidationRequired):
+                # #1147: a discard abandoned the turn meanwhile and the settlement's commit
+                # revalidation refused it (``Abandon``): 409, as a stage's discard is.
+                raise TimelineChanged(
+                    "a control action changed the timeline while the turn was settling",
+                    {
+                        "current_revision": exc.state.current_revision,
+                        "operation_id": op.operation_id,
+                    },
+                ) from None
             if not closed:
                 raise  # a discard abandoned the turn meanwhile: its error is the answer
             count_degradation([SETTLEMENT_INCOMPLETE])

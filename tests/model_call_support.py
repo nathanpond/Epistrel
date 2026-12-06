@@ -5,7 +5,8 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
 
 - **Constants** (``const:<module>.<NAME>``): every module-level upper-case name assigned in a
   guarded module whose value is plain data (strings, numbers, booleans, ``None``, and
-  tuples, lists, sets and mappings of them). The guarded modules are every module under
+  tuples, lists, sets and mappings of them; #1145: a ``ModelParams``, as the fields it sets).
+  The guarded modules are every module under
   ``epistrel.orchestrator`` that imports the Model Access Layer (``MODEL_ACCESS``), found from
   the source so a new caller joins by itself, plus ``EXTRA_MODULES`` (modules that hold prompt
   text or request shape without importing it: #1069 added ``structured.prompt``'s steering;
@@ -38,7 +39,9 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   the render validators' corrections a retry sends (``structured.render.cast_remedy``,
   ``_steps_structure`` and ``AgeMatch.correction``), the time-stop and due-event lines
   (``structured.stopping.stop_line``, ``due_lines``) and the outcome step's constraints
-  (``structured.staged.lines``). Not covered: the "Author direction" steer f-string inline in
+  (``structured.staged.lines``). #1145 added the steer fitting #1122 built: which queued steers
+  reach the narrator (``directives.fit_steers``) and where a cut one ends
+  (``directives.cut_at_word``). Not covered: the "Author direction" steer f-string inline in
   ``commit.directed.prepare`` (a database-reading coroutine whose hash would move on every
   unrelated edit), beat text the engine writes rather than sends (``structured.staged``'s
   ``deterministic_texts``, ``structured.simultaneous.attempt_text``), and error messages.
@@ -51,10 +54,14 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   job's stored request, not ``ModelParams``);
   and ``core.retrieval``'s ``position_params`` and ``scope_params`` (SQL bind parameters).
 
-  Not covered: params written inline at a call site rather than in a named function. Their
-  literals are invisible here unless they are a module-level plain-data constant (a
-  ``ModelParams`` instance is not plain data, so ``verify.verifier.BUILT_IN_PARAMS``'
-  ``max_tokens=100`` is not hashed). The inline sites found at #1003: ``directives``,
+  #1145: a module-level ``ModelParams`` constant in a guarded module is hashed as the fields
+  it sets (its run-time value), so a computed ceiling such as ``jobs.handlers.importance``'s
+  ``BUILT_IN_PARAMS`` (``max_tokens=50 + 25 * MAX_PER_RUN``) or ``verify.verifier``'s
+  (``max_tokens=100``) is guarded; ``unguarded_params`` names any module-level ``ModelParams``
+  in a guarded module that no entry hashes (a lower-case name), and a test keeps it empty.
+
+  Not covered: params written inline at a call site rather than in a named function or a
+  module-level constant. The inline sites found at #1003: ``directives``,
   ``rewrite.lite``, ``rewrite.apply``, ``rewrite.parse``, ``embeddings.service``,
   ``verify.extraction`` and ``verify.verifier`` (``BUILT_IN_PARAMS``),
   ``images.prompt_builder``, ``models.structured`` (the temperature-0 merge),
@@ -88,6 +95,7 @@ from pathlib import Path
 from typing import Any
 
 from epistrel.core.profiles.fingerprint import MODEL_CALL_REVISION, canonical_json
+from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.tools.generated import REPO_ROOT
 
 SNAPSHOT = REPO_ROOT / "tests" / "fixtures" / "model_call_snapshot.json"
@@ -164,6 +172,8 @@ SOURCES = (
     "epistrel.orchestrator.structured.stopping.stop_line",
     "epistrel.orchestrator.structured.stopping.due_lines",
     "epistrel.orchestrator.structured.staged.lines",
+    "epistrel.orchestrator.directives.fit_steers",  # #1145
+    "epistrel.orchestrator.directives.cut_at_word",  # #1145
 )
 
 
@@ -234,6 +244,9 @@ def _plain(value: Any) -> Any:
     """``value`` as JSON-able plain data, or ``NotImplemented`` when it is not plain data."""
     if isinstance(value, Enum):
         return NotImplemented
+    if isinstance(value, ModelParams):
+        # #1145: what the params send (a computed ceiling's run-time value included).
+        return _plain(value.model_dump(mode="json"))
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, (tuple, list)):
@@ -300,6 +313,29 @@ def entries() -> dict[str, str]:
     for dotted in SOURCES:
         found[f"source:{dotted}"] = _digest(inspect.getsource(resolve(dotted)))
     return dict(sorted(found.items()))
+
+
+def unguarded_params() -> list[str]:
+    """#1145: each module-level name in a guarded module bound to a ``ModelParams`` that no
+    ``const:`` entry hashes (only upper-case names are constants), sorted."""
+    hashed = entries()
+    found: list[str] = []
+    for module in guarded_modules():
+        loaded = importlib.import_module(module)
+        for node in ast.parse(inspect.getsource(loaded)).body:
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign):
+                targets = list(node.targets)
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets = [node.target]
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if not isinstance(getattr(loaded, target.id, None), ModelParams):
+                    continue
+                if f"const:{module}.{target.id}" not in hashed:
+                    found.append(f"{module}.{target.id}")
+    return sorted(found)
 
 
 def read_snapshot(path: Path = SNAPSHOT) -> dict[str, Any]:

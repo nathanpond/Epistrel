@@ -18,9 +18,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from epistrel.core.enums import MemoryKind
+from epistrel.core.events import Operation
+from epistrel.core.ids import new_ulid
 from epistrel.core.memory import records
 from epistrel.core.retrieval import pipeline
-from tests.canon_support import world
+from tests.canon_support import run, world
 from tests.event_support import sqlstate
 from tests.memory_support import turn, use_structured
 
@@ -237,3 +240,84 @@ async def test_consolidation_coverage_locks_its_rows_in_id_order(engine: AsyncEn
         await holder.rollback()
         await asyncio.wait_for(locking, timeout=5)
         await locker.rollback()
+
+
+async def _scanned_last(engine: AsyncEngine, story_id: str, first: str, second: str) -> None:
+    """Rewrite the ``first`` row (a no-op update) until its live tuple sits after ``second``'s
+    on disk, so a sequential scan meets ``second`` first: a plan's scan order is then the
+    reverse of id order (bounded: 10 rewrites)."""
+    for _ in range(10):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE memories SET importance = importance WHERE story_id = :s AND id = :m"),
+                {"s": story_id, "m": first},
+            )
+            order = await conn.scalars(
+                text(
+                    "SELECT id FROM memories WHERE story_id = :s AND id IN (:a, :b) ORDER BY ctid"
+                ),
+                {"s": story_id, "a": first, "b": second},
+            )
+            if [str(i).strip() for i in order] == [second, first]:
+                return
+    raise AssertionError("the first row never moved after the second on disk")
+
+
+async def test_write_consolidated_locks_its_covered_rows_in_id_order(engine: AsyncEngine) -> None:
+    """#1124 at its call site: ``write_consolidated`` takes its covered inputs' row locks in id
+    order before its ``UPDATE … IN``, even when that update's plan scans them in the reverse
+    order (a sequential scan over rows whose disk order is the reverse of their ids). A writer
+    that holds the lower id and then wants the higher (the order ``set_importance`` and the
+    vector writes take) makes it wait holding neither, so the writer gets the higher row at
+    once: no deadlock. Complement: once the writer commits, the consolidation commits and both
+    inputs are covered by its output. Without the id-order lock the update takes the higher
+    row as it scans and waits on the lower one, and the writer's next row is a deadlock."""
+    story, first, second = await _two_memories(engine)
+    await _scanned_last(engine, story, first, second)
+    output = new_ulid()
+    pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+    async def consolidate(conn: AsyncConnection, op: Operation) -> list[records.Memory]:
+        # Only sequential scans: the covering update meets the higher id first.
+        for knob in ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan"):
+            await conn.execute(text(f"SET LOCAL {knob} = off"))
+        pid.set_result(int(await conn.scalar(text("SELECT pg_backend_pid()")) or 0))
+        row = {
+            "id": output,
+            "kind": MemoryKind.SEMANTIC.value,
+            "text": "Cal greeted someone.",
+            "visibility": {"scope": "objective"},
+        }
+        return await records.write_consolidated(conn, op, [row], covered=[second, first])
+
+    async with engine.connect() as writer:
+        await writer.begin()
+        await writer.execute(text("SET LOCAL lock_timeout = '5s'"))
+        await _set_importance(writer, story, first)  # the writer holds the lower id
+        consolidating = asyncio.create_task(run(engine, story, consolidate, said="consolidate"))
+        try:
+            await _waiting_on_a_lock(engine, await asyncio.wait_for(pid, timeout=10))
+            # It waits on the lower id holding neither: the higher row is free.
+            async with engine.connect() as probe:
+                await probe.execute(
+                    text(
+                        "SELECT id FROM memories WHERE story_id = :s AND id = :m FOR UPDATE NOWAIT"
+                    ),
+                    {"s": story, "m": second},
+                )
+                await probe.rollback()
+            await asyncio.wait_for(_set_importance(writer, story, second), timeout=5)
+            await writer.commit()
+        finally:
+            await writer.rollback()
+            _, written = await asyncio.wait_for(consolidating, timeout=10)
+    assert [m.id for m in written] == [output]
+    async with engine.connect() as conn:
+        covered = await conn.execute(
+            text("SELECT id, covered_by FROM memories WHERE story_id = :s AND id IN (:a, :b)"),
+            {"s": story, "a": first, "b": second},
+        )
+        assert {str(r.id).strip(): [str(c).strip() for c in r.covered_by] for r in covered} == {
+            first: [output],
+            second: [output],
+        }

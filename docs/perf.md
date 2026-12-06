@@ -215,6 +215,31 @@ EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k bench
 - With `incomplete` renders (a `say` that declares no proposition), gated extraction reads each render before its speaker settles. The first delivery then waits on two calls (render and `extraction_backstop`), and the gaps double.
 - Under `whole` the first delivery is the finished response. The one-primary rows sit above Phase 0 because of the host load. On the CI-default run on the same host (1.0 s per call, 3 turns), the same rows were 7.8 s (`whole`) and 2.5 s (`progressive`), and the three-primary progressive first delivery was 2.6 s.
 - The paid run on `claude-haiku-5-5` (`test_p_12__haiku`, `live_model`) is reported on #1130.
+
+**Paid runs on `claude-haiku-5-5`** (`test_p_12__haiku`; Interactive, `delivery: progressive`, three primaries, 1 warm-up then 10 measured turns, api.anthropic.com from the same Mac; embeddings on the stub). NFR-PERF-9 is measured here, not CI-gated.
+
+| Date | Commit | First delivery p50 / p90 (ms) | Gap mean (ms) | Total p50 / p90 (ms) | Input / output tokens | USD | NFR-PERF-9 |
+|---|---|---|---|---|---|---|---|
+| 2026-12-05 | `69052e32` + #1130 | 7,566 / 13,130 | 6,644 | 26,108 / 35,763 | ≈520k / — | 0.06 | miss |
+| 2026-12-06 | `9b4609de` + #1137 harness | 4,263 / 6,780 | 5,663 | 19,574 / 21,439 | 537,138 / 22,664 | 0.065 | miss |
+| 2026-12-06 | `9b4609de` + #1137 harness | 5,002 / 8,040 | 6,474 | 20,351 / 23,355 | 549,757 / 26,623 | 0.068 | miss |
+| 2026-12-06 | round 26 + #1137 declaration steer (reverted) | 5,456 / 7,617 | 6,210 | 21,683 / 27,271 | 488,455 / 22,309 | 0.064 | miss |
+
+What the first delivery waits on (#1137; the two 2026-12-06 runs, 20 turns; each turn's calls are timed from the request in `build/perf/p_12_haiku.json`, `season.turn_traces`):
+
+| Before the first delivery | Turns | p50 / p90 (ms) |
+|---|---|---|
+| First speaker's render (`generation`, ≈12k input and ≈260 output tokens) | 20 / 20 | 2,307 / 3,525 |
+| Gated `extraction_backstop` of that render | 20 / 20 | 1,527 per call (2,170 / 3,158 per turn in the second run) |
+| A repair `regeneration` of the first speaker, then its extraction again | 4 / 20 | +1,276 per regeneration, plus an extraction |
+| `entailment` | 1 / 20 | 864 |
+| The engine's own time (no model call; 345 ms of it before the render starts) | 20 / 20 | 700 / 917 |
+
+- The first speaker never waits on a later speaker's call: next-speaker speculation is off in this scenario and no other call starts before the first delivery.
+- Gated extraction read the first speaker's render on every turn. The flags were real, not a gate misfiring: the `say` names another present character it declares nothing about (`uncovered_mention`, #478: "Corin spilled wine on the mayor"), or names a possession (`possession`), and a `do` declares no proposition (`incomplete`). Haiku's declared propositions often name things the story does not hold ("the gala", "a glass of champagne"), which leave them `unresolved_entity`, so they cover no mention. Haiku also writes stage directions inside `say` beats.
+- Across the 20 turns, render plus the engine's time alone is a p50 of 2,815 ms (p90 3,995). Without the extraction call (and the regenerations kept) it is 2,819 / 4,682. Render plus extraction alone (about 3.8 s at the medians) is already over 3.5 s, so the bound cannot be met by trimming engine time while the first delivery waits on extraction. That is a verification trade-off, left to the owner on #1137.
+- A render steer was tried (owner's choice on #1137, 2026-12-06): the character render asked for a proposition for what a beat claims about a character, place or possession it names, in speech as in action, and for actions to go in `do` beats. It did not change the gate: on the third run gated extraction still read the first speaker's render on 10 of 10 turns (63 extractions over the season's renders: 32 `uncovered_mention`, 29 `incomplete`, 17 `possession`, 17 `transfer`), and the first delivery was a p50 of 5,456 ms. The steer was reverted.
+- Haiku's latency fitted over the 90 calls of the first run: about 0.9 s per call plus 4.1 ms per output token (about 250 tokens/s). The adapter does not stream, so time to first token is not measured directly.
 <!-- stub-latency-baseline:end -->
 
 ## History

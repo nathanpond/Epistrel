@@ -29,6 +29,22 @@ marked ``stage: speculation`` and their count in ``budget``):
   as discarded with its calls counted as ``speculation``, and nothing renders after it.
 - ``test_m12_1117_settings``: ``speculate`` reads, writes and resets through ``PATCH
   /settings``; an unknown value is 422.
+- ``test_m12_1117_guard_changed`` (#1150): Jenni's prompt is unchanged but the guard context her
+  speculative output check read is not the settled one on what the gate reads (a cast member's
+  presence or age, in the context it gated with or in its draft's): ``same_guard`` refuses it,
+  the speculation is discarded and the turn is identical to ``off``. Complement: a change the
+  gate does not read (``elapsed_minutes`` short of a year, as a progressive stage's clock
+  advance makes) is adopted.
+- ``test_m12_1117_read_set_changed`` (#1150): Jenni's prompt is unchanged but a key her
+  speculative context read answers otherwise than the same key in the turn's read set:
+  ``consistent`` refuses it, the speculation is discarded and the turn is identical to ``off``.
+
+Both #1150 tests skew the speculation's own reads through a ``Speculation`` subclass
+(``_skewed``) rather than a story: a stage that changes what the gate or a read-set key reads
+also reaches Jenni's prompt in every story the stub can script (presence and location show in
+the scene, an age only moves with the clock, a key's rows are the context's), so the prompt hash
+already discards it. The skew leaves the prompt byte-identical, so only the check under test
+can refuse the speculation; adoption itself runs as in the turn.
 """
 
 from __future__ import annotations
@@ -37,6 +53,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -45,8 +62,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from epistrel.config import Settings
 from epistrel.core.db import make_engine
 from epistrel.core.events.operation import Operation
+from epistrel.core.readset import QueryKey, StructuredReadSet
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.metrics import sample
+from epistrel.orchestrator.policies.age import CastMember
+from epistrel.orchestrator.policies.store import GuardContext
 from epistrel.orchestrator.structured import speculation
 from epistrel.testing.determinism import Normalizer, differences, state
 from tests import multi_support as ms
@@ -468,3 +488,138 @@ async def test_m12_1117_progressive_deadline(
         # it); the sequential path never rendered her.
         assert ms.render_prompts(stub, "Jenni") == []
         assert ANSWERS not in [b["text"] for b in found["beats"]]
+
+
+# -- a guard context or a read-set key the settled path reads otherwise (#1150) ------------------
+
+GuardSkew = Callable[[GuardContext], GuardContext]
+
+
+def _last_member(change: Callable[[Any], Any]) -> GuardSkew:
+    """A guard context with ``change`` applied to its last cast member."""
+
+    def skew(context: GuardContext) -> GuardContext:
+        *rest, last = context.cast
+        return replace(context, cast=(*rest, change(last)))
+
+    return skew
+
+
+ABSENT = _last_member(lambda m: replace(m, present=not m.present))
+OLDER = _last_member(lambda m: replace(m, true_age=m.true_age + 1))
+LATER = _last_member(lambda m: replace(m, elapsed_minutes=m.elapsed_minutes + 5))
+"""Five minutes on the clock: no birthday, so the gate reads the same age."""
+
+
+class _Skewed(list[Any]):
+    """A speculation's draft guard contexts, each skewed as it is added."""
+
+    def __init__(self, skew: GuardSkew) -> None:
+        super().__init__()
+        self.skew = skew
+
+    def append(self, item: Any) -> None:
+        super().append(self.skew(item) if isinstance(item, GuardContext) else item)
+
+
+class _SkewedReadSet(StructuredReadSet):
+    """A speculation's read set whose every key answers otherwise (consistently, so a repeated
+    lookup within its attempt still dedupes)."""
+
+    def record(self, key: QueryKey) -> QueryKey:
+        return super().record(key.model_copy(update={"result_hash": f"x{key.result_hash}"}))
+
+
+@contextmanager
+def _skewed(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    context: GuardSkew | None = None,
+    draft: GuardSkew | None = None,
+    keys: bool = False,
+) -> Iterator[list[speculation.Speculation]]:
+    """Every speculation started reads its gate's guard context (``context``), its draft's
+    (``draft``) or its read-set keys (``keys``) skewed; its prompt is untouched. Yields the
+    speculations made."""
+    made: list[speculation.Speculation] = []
+
+    class Skewed(speculation.Speculation):
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "context" and context is not None and isinstance(value, GuardContext):
+                value = context(value)
+            elif name == "guards" and draft is not None:
+                value = _Skewed(draft)
+            elif name == "read_set" and keys:
+                value = _SkewedReadSet()
+            super().__setattr__(name, value)
+            if name == "primary_id":
+                made.append(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(speculation, "Speculation", Skewed)
+        yield made
+
+
+def _gated_differently(skew: GuardSkew) -> bool:
+    """Whether ``skew`` changes what an output gate reads of a guard context."""
+    member = CastMember(character_id="c", ordinal=1, true_age=40)
+    context = GuardContext(policies=(), cast=(member,), threshold=18)
+    return bool(speculation._gated(skew(context)) != speculation._gated(context))
+
+
+@pytest.mark.parametrize(
+    ("where", "skew", "adopted"),
+    [
+        ("context", ABSENT, False),
+        ("context", OLDER, False),
+        ("draft", ABSENT, False),
+        ("draft", OLDER, False),
+        ("context", LATER, True),
+    ],
+    ids=["context-presence", "context-age", "draft-presence", "draft-age", "clock-only"],
+)
+async def test_m12_1117_guard_changed(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, where: str, skew: GuardSkew, adopted: bool
+) -> None:
+    """See the module docstring."""
+    assert _gated_differently(skew) is not adopted
+    outcome = "adopted" if adopted else "discarded"
+    before = sample("epistrel_speculation_total", outcome=outcome)
+    gate, draft = (skew, None) if where == "context" else (None, skew)
+    with _skewed(monkeypatch, context=gate, draft=draft) as made:
+        found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted)
+    assert len(made) == 1
+    spec = made[0]
+    assert spec.granted
+    skewed = spec.context if where == "context" else spec.guards[0]
+    assert isinstance(skewed, GuardContext)
+    assert found["started"] == 1
+    assert found["adopted"] == int(adopted)
+    assert found["discarded"] == int(not adopted)
+    assert sample("epistrel_speculation_total", outcome=outcome) == before + 1
+    # The speculative prompt was the sequential path's: only the guard context refused it.
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == 1
+    assert len(on_jenni) == (1 if adopted else 2)
+    for call in on_jenni:
+        assert [m.content for m in call.messages] == [m.content for m in off_jenni[0].messages]
+
+
+async def test_m12_1117_read_set_changed(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """See the module docstring."""
+    discarded = sample("epistrel_speculation_total", outcome="discarded")
+    with _skewed(monkeypatch, keys=True) as made:
+        found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted)
+    assert len(made) == 1
+    keys = made[0].read_set.keys
+    assert keys  # its context read keyed lookups, each answering otherwise
+    assert all(k.result_hash.startswith("x") for k in keys.values())
+    assert found["started"] == 1
+    assert found["adopted"] == 0
+    assert found["discarded"] == 1
+    assert sample("epistrel_speculation_total", outcome="discarded") == discarded + 1
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == 1
+    assert len(on_jenni) == 2  # the discarded speculation, then the sequential render
+    for call in on_jenni:
+        assert [m.content for m in call.messages] == [m.content for m in off_jenni[0].messages]

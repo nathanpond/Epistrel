@@ -9,6 +9,10 @@ under ``delivery = progressive`` each primary, once settled, commits as a stage.
   beats only. Complement: the same turn under ``whole`` commits once, with no stage.
 - ``test_m12_1113_queue``: under ``turn_concurrency = queue`` a second turn sent during the
   stages waits in the queue and runs after the completion.
+- ``test_m12_1113_queue_held_stages`` (#1139): the blocking request whose queued turn is the
+  progressive one answers its own finished turn, never a reference, even though its turn's
+  operation is ``committed`` from its first stage on and its later stages take longer than
+  ``queue_drainer.RESULT_GRACE_S`` (patched to 0): while they are held the request still waits.
 - ``test_m12_1113_deadline``: the deadline passing after stage 1 ends the turn ``incomplete``
   there: the request answers stage 1's beats with ``incomplete {reason: deadline, delivered}``,
   the later primaries are never rendered, history shows the turn ``incomplete``, the slot is
@@ -48,6 +52,7 @@ from epistrel.config import Settings
 from epistrel.core.concurrency import Regenerate, RevalidationState
 from epistrel.core.concurrency import decide as original_decide
 from epistrel.core.events.operation import Operation
+from epistrel.orchestrator import queue_drainer
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.structured import pipeline, speculation
 from tests import multi_support as ms
@@ -278,6 +283,70 @@ async def test_m12_1113_queue(
         assert two.status_code == 200, two.text
         assert two.json()["turn"] == one.json()["turn"] + 1
         assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 5
+
+
+async def test_m12_1113_queue_held_stages(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    monkeypatch.setattr(queue_drainer, "RESULT_GRACE_S", 0.0)
+    held: dict[str, asyncio.Event] = {}
+    reached, release = asyncio.Event(), asyncio.Event()
+    original = Operation.commit
+
+    async def commit(self: Operation, decide: Any = None) -> None:
+        # Each turn's first speaker stage: the first turn's is held until the second is
+        # queued, the second's (the queued turn's) until the test has watched its request wait.
+        await original(self, decide)
+        if self.operation_id not in held and 0 in _parts(self):
+            held[self.operation_id] = asyncio.Event()
+            if len(held) == 2:
+                reached.set()
+            await (held[self.operation_id] if len(held) == 1 else release).wait()
+
+    monkeypatch.setattr(Operation, "commit", commit)
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine, turn_concurrency="queue")
+        _script(stub)
+        first = asyncio.create_task(respond(client, story, _three(ids), {KEY: "h-1"}))
+        for _ in range(1200):
+            if held:
+                break
+            await asyncio.sleep(0.05)
+        second = asyncio.create_task(respond(client, story, _three(ids, "Next?"), {KEY: "h-2"}))
+        for _ in range(1200):
+            queued = await rows(
+                engine,
+                "SELECT count(*) AS n FROM operations WHERE story_id = :s AND status = 'queued'",
+                s=story,
+            )
+            if queued[0].n:
+                break
+            await asyncio.sleep(0.05)
+        assert queued[0].n == 1
+        (first_op,) = held
+        held[first_op].set()
+        one = await asyncio.wait_for(first, 60)
+        await asyncio.wait_for(reached.wait(), 60)
+        # The queued turn committed its first stage (its operation is ``committed``) and is
+        # held there, longer than the grace: its blocking request is still waiting.
+        op = await _turn_op(engine, story)
+        assert (op.status, op.turn_stage) == ("committed", "intent_committed")
+        await asyncio.sleep(0.5)
+        early = second.done()
+        release.set()
+        two = await asyncio.wait_for(second, 60)
+    assert not early, two.text  # #1139: it was answered a reference at the first stage
+    assert one.status_code == 200, one.text
+    assert two.status_code == 200, two.text
+    assert "reference" not in two.json()
+    assert two.json()["turn"] == one.json()["turn"] + 1
+    assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 5
+    assert "incomplete" not in two.json()
 
 
 # -- failure after stage k ------------------------------------------------------------------------

@@ -16,7 +16,9 @@ state (``orchestrator.structured.simultaneous``); its tie-break (``tie_break_of`
 ``simultaneous_tie_break``, else the story's, else ``request_order``. A ``state:<name>``
 tie-break (#188) needs ``<name>`` to be a numeric State of the story when the turn runs; one
 that names a since-removed or non-numeric State falls back to request order with
-``tie_break_state_invalid``.
+``tie_break_state_invalid``. A request overriding ``interaction_mode`` to ``simultaneous`` on
+a story whose ``delivery`` is ``progressive`` is 422 ``validation_error`` (``reason:
+delivery_mode_conflict``; #1112, ADR-236).
 
 **Order** (FR-MULTI-6, ``order_of``): request order, or under ``sequence_order = director`` the
 narrator's one ordering call (``director_order``: ``generation`` with ``director_order.j2``, its
@@ -32,7 +34,9 @@ them, ``core.epistemic.stage.TurnStage``) → its gated render → detection and
 against its own beliefs and canon (#166) → its own repair (#151) → staged. A later primary sees
 only staged beats, never a rejected or regenerated-away version, and never another character's
 ``think`` or ``latent``. Everything commits as one turn (one ``message_rendered`` naming every
-primary in order); a later render that fails fails the whole turn with nothing recorded.
+primary in order); a later render that fails fails the whole turn with nothing recorded,
+except one that never validates, which releases that primary's safe fallback (#1092,
+``render_invalid_structure``).
 
 **Copied lines** (#1013, FR-MULTI-8,11; ``orchestrator.structured.copies``): with several
 primaries, each ``say`` and ``do`` beat is checked, after its verification and before its own
@@ -45,11 +49,20 @@ with ``no_copy`` ("Do not repeat what {name} just said; respond in your own word
 dropped (``repair_dropped``, cause ``copied_line``), never the fallback line. A primary whose
 every beat was dropped stays in ``message_rendered``'s primaries and in the order.
 
+**Primary selection** (#1110, ADR-232; ``select_primaries``): the story's
+``primary_selection`` (``requested``, the default: every requested character renders) or
+``addressed`` (those the player's input names or addresses, plus the turn actor, in request
+order; the first requested one when it addresses none), capped by ``max_primaries`` (default
+unbounded). Deterministic, before the planner, so a demoted character is never budgeted; it
+reacts through attributed reactive narration (FR-MULTI-9) and escalates as before (FR-MULTI-10).
+
 ``turn_report.multi`` = ``{mode, order, order_source, staged, accepted, regenerated_beats,
 copied, deferred, not_present}`` (#175: a simultaneous turn adds ``tie_break`` and
-``adjudications``); ``epistrel_multi_turns_total{mode}`` and
-``epistrel_director_order_total{outcome}`` count them. Log lines carry ids and counts only
-(invariant 3).
+``adjudications``; #1110: a story that selects adds ``selected`` and ``demoted``; #1112: a
+progressive turn adds ``delivery`` and ``parts``; #1117: a sequential turn under ``speculate =
+on`` adds ``speculation``);
+``epistrel_multi_turns_total{mode}`` and ``epistrel_director_order_total{outcome}`` count them.
+Log lines carry ids and counts only (invariant 3).
 """
 
 from __future__ import annotations
@@ -61,11 +74,17 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from epistrel.core.epistemic import modeling
+from epistrel.core.epistemic import roles as role_rules
 from epistrel.core.errors import InvalidRequest, ModuleOff
 from epistrel.core.profiles.capabilities import module_on
 from epistrel.core.profiles.schema import ProfileSettings
 from epistrel.core.settings_schema import (
     DEFAULT_INTERACTION_MODE,
+    DEFAULT_PRIMARY_SELECTION,
+    DELIVERY_MODE_CONFLICT,
+    MAX_PRIMARIES_LIMIT,
+    PROGRESSIVE_DELIVERY,
     REQUEST_ORDER_TIE_BREAK,
     TIE_BREAK_STATE_INVALID,
     StorySettings,
@@ -92,8 +111,10 @@ MODULE = "multi_character"
 SEQUENTIAL, SIMULTANEOUS = "sequential", "simultaneous"
 REQUEST, DIRECTOR = "request", "director"
 DIRECTOR_FALLBACK = "director_fallback"
-MAX_PRIMARIES = 6
+MAX_PRIMARIES = MAX_PRIMARIES_LIMIT
 """The most primaries one structured turn renders."""
+REQUESTED, ADDRESSED = "requested", "addressed"
+"""#1110: the story's ``primary_selection`` values."""
 DIRECTOR_RECENT_BEATS = 5
 """How many of the latest beats the director sees."""
 DIRECTOR_VARIANT = "director_order"
@@ -156,6 +177,92 @@ def order_of(story: StorySettings, request: Any = None) -> str:
     return inactive if inactive in (REQUEST, DIRECTOR) else REQUEST
 
 
+def primary_selection_of(story: StorySettings) -> str:
+    """#1110: the story's ``primary_selection``, else the scenario's genesis kept inactive
+    (#181), else ``requested``."""
+    if "primary_selection" in story.model_fields_set:
+        return str(story.primary_selection)
+    kept = _inactive(story, "primary_selection")
+    return kept if kept in (REQUESTED, ADDRESSED) else DEFAULT_PRIMARY_SELECTION
+
+
+def max_primaries_of(story: StorySettings) -> int | None:
+    """#1110: the story's ``max_primaries``, else the scenario's genesis kept inactive (#181),
+    else ``None`` (unbounded)."""
+    if story.max_primaries is not None:
+        return story.max_primaries
+    kept = inactive_value(story, "max_primaries")
+    if isinstance(kept, int) and not isinstance(kept, bool) and 1 <= kept <= MAX_PRIMARIES:
+        return kept
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    """#1110: the primaries a turn renders, in request order, and the requested characters
+    left to react."""
+
+    selected: tuple[CastEntry, ...]
+    demoted: tuple[str, ...]
+
+
+def select_primaries(
+    requested: Sequence[CastEntry],
+    *,
+    cast: Sequence[CastEntry],
+    say: str | None,
+    do: str | None,
+    actor_id: str,
+    selection: str,
+    cap: int | None,
+    keep: Collection[str] = (),
+) -> Selection | None:
+    """#1110 (ADR-232; FR-MULTI-9,10): which of the ``requested`` characters render as
+    primaries. Pure and deterministic: no model call (the director's would cost one).
+
+    Under ``addressed`` the primaries are the requested characters the player's input names or
+    addresses (``core.epistemic.modeling.addressed``: a vocative, ``@name``, an interaction
+    verb's party or the name in the text, matched over the whole cast so a name word two
+    characters share is neither) plus the turn actor, in request order; the first requested
+    one when the input addresses none of them. ``cap`` (``max_primaries``) then keeps the
+    earliest. Never demoted, and never cut: ``keep`` (a request's ``primary`` override, a
+    character the input asks something of under ``own_character``) and a character whose
+    stored role is a fixed ``primary``. The rest are ``demoted``: they render nothing and react
+    through attributed reactive narration like any present non-primary, escalation unchanged.
+
+    ``None`` when the story's settings select nothing (``requested`` with no cap: the turn is
+    as before #1110)."""
+    if selection == REQUESTED and cap is None:
+        return None
+    held = set(keep) | {
+        c.id
+        for c in requested
+        if c.participation_fixed and c.participation_role == role_rules.PRIMARY
+    }
+    wanted = {c.id for c in requested}
+    if selection == ADDRESSED:
+        entities = {
+            c.id: modeling.EntityInfo(c.id, "person", c.name, character_id=c.id) for c in cast
+        }
+        named = set(modeling.addressed(say, do, entities, speaker=actor_id)) | {actor_id}
+        if not named & wanted and requested:
+            named = {requested[0].id}
+        wanted = named
+    chosen = [c for c in requested if c.id in wanted or c.id in held]
+    if cap is not None:
+        room = cap - sum(1 for c in chosen if c.id in held)
+        kept: list[CastEntry] = []
+        for c in chosen:
+            if c.id in held:
+                kept.append(c)
+            elif room > 0:
+                kept.append(c)
+                room -= 1
+        chosen = kept
+    ids = {c.id for c in chosen}
+    return Selection(tuple(chosen), tuple(c.id for c in requested if c.id not in ids))
+
+
 def tie_break_of(
     story: StorySettings, request: Any = None, numeric_states: Collection[str] = ()
 ) -> tuple[str, str | None]:
@@ -214,6 +321,26 @@ def check(
         if len(named) > 1:
             raise _invalid("a structured turn renders one character", "one_render_character")
         return
+    if (
+        getattr(request, "interaction_mode", None) == SIMULTANEOUS
+        and story.delivery == PROGRESSIVE_DELIVERY
+    ):
+        # #1112 (ADR-236): a progressive story's turns are sequential.
+        message = "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'"
+        raise InvalidRequest(
+            message,
+            {
+                "field": "body.interaction_mode",
+                "reason": DELIVERY_MODE_CONFLICT,
+                "errors": [
+                    {
+                        "field": "body.interaction_mode",
+                        "message": message,
+                        "type": DELIVERY_MODE_CONFLICT,
+                    }
+                ],
+            },
+        )
     if len(named) <= 1:
         return
     if len(named) > MAX_PRIMARIES:
@@ -353,6 +480,19 @@ class MultiReport:
     """#175: ``{object, winner, loser, rule}`` per settled conflict."""
     copied: int = 0
     """#1013: the beats flagged ``copied_line`` (each counted once)."""
+    selected: list[str] | None = None
+    """#1110: the primaries ``primary_selection``/``max_primaries`` chose (``None``: the story
+    selects nothing, and the report carries neither key, as before #1110)."""
+    demoted: list[str] = field(default_factory=list)
+    """#1110: the requested characters that selection left to react."""
+    parts: list[dict[str, Any]] | None = None
+    """#1112 (ADR-236): a progressive turn's settled parts, ``{character_id, beats}`` (beat
+    numbers) per primary in settle order (``None``: a ``whole`` turn, whose report carries
+    neither ``delivery`` nor ``parts``, as before #1112)."""
+    speculation: dict[str, int] | None = None
+    """#1117 (ADR-240): ``{started, adopted, discarded, latency_ms}`` of a sequential turn
+    with several primaries under ``speculate = on`` (``None``: ``off``, whose report carries no
+    ``speculation`` key, as before #1117)."""
 
     def report(self) -> dict[str, Any]:
         if self.mode == SIMULTANEOUS:
@@ -364,6 +504,11 @@ class MultiReport:
         return self._report()
 
     def _report(self) -> dict[str, Any]:
+        selection = (
+            {}
+            if self.selected is None
+            else {"selected": list(self.selected), "demoted": list(self.demoted)}
+        )
         return {
             "mode": self.mode,
             "order": list(self.order),
@@ -374,6 +519,9 @@ class MultiReport:
             "copied": self.copied,
             "deferred": list(self.deferred),
             "not_present": list(self.not_present),
+            **selection,
+            **({} if self.parts is None else {"delivery": "progressive", "parts": self.parts}),
+            **({} if self.speculation is None else {"speculation": dict(self.speculation)}),
         }
 
 
@@ -382,6 +530,7 @@ def count_turn(mode: str) -> None:
 
 
 __all__ = [
+    "ADDRESSED",
     "DIRECTOR",
     "DIRECTOR_FALLBACK",
     "DIRECTOR_ORDER_SKIPPED",
@@ -390,19 +539,24 @@ __all__ = [
     "PRIMARIES_DEFERRED",
     "PRIMARY_NOT_PRESENT",
     "REQUEST",
+    "REQUESTED",
     "SEQUENTIAL",
     "SIMULTANEOUS",
     "TIE_BREAK_STATE_INVALID",
     "DirectorOrder",
     "MultiReport",
     "Ordered",
+    "Selection",
     "check",
     "count_turn",
     "director_order",
+    "max_primaries_of",
     "mode_of",
     "order_of",
     "per_character",
+    "primary_selection_of",
     "refuse_override",
+    "select_primaries",
     "tie_break_of",
     "validated_order",
 ]

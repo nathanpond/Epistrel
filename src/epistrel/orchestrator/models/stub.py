@@ -33,11 +33,13 @@ or faulted for ``generation`` does; unscripted, it answers the draft its prompt 
 
 A purpose that declares a response schema (``guardrail_check``) answers schema-conformant JSON
 by default whether or not the request carried ``response_format``, as a model following the
-schema in its prompt would. ``importance_scoring`` (#135) answers ``{"importance": x}`` with
-``x`` derived from the SHA-256 of the last user message (``digest_score``), so each memory gets
-its own score, the same in every process. ``entailment`` (#142) answers its schema's defaults,
-``{"confidence": 0.0, "verdict": "novel"}``: the most conservative answer, which the verifier
-resolves to the safe disposition, so an unscripted escalation never supports a claim.
+schema in its prompt would. ``importance_scoring`` (#135; batched by #1118) answers
+``{"scores": [{"id": <label>, "importance": x}]}`` for each labeled memory of the request, with
+``x`` derived from the SHA-256 of that memory's ``<kind> memory: <text>`` line
+(``digest_score``), so each memory gets its own score, the same in every process.
+``entailment`` (#142) answers its schema's defaults, ``{"confidence": 0.0, "verdict":
+"novel"}``: the most conservative answer, which the verifier resolves to the safe disposition,
+so an unscripted escalation never supports a claim.
 ``salience_detection`` (#146) answers its schema's defaults too, ``{"salient": [], "texture":
 []}``: every beat is texture, so an unscripted turn owes nothing.
 ``extraction_backstop`` (#148) answers ``{"claims": []}``: the deterministic layers stand
@@ -153,6 +155,21 @@ def digest_score(text: str) -> float:
     """A number in 0..1 from the SHA-256 of ``text`` (four decimals): the stub's importance."""
     value = int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)
     return round(value / 0xFFFFFFFF, 4)
+
+
+IMPORTANCE_LINE = re.compile(r"^\[(m\d+)\] (.*?)(?=^\[m\d+\] |\Z)", re.MULTILINE | re.DOTALL)
+"""One labeled memory of an ``importance_scoring`` request (``[m1] episodic memory: ...``,
+#1118): its label and the rest of its block."""
+
+
+def importance_scores(user: str) -> list[dict[str, Any]]:
+    """The stub's ``importance_scoring`` answer to a request's user message (#1118): each
+    labeled memory scored ``digest_score`` of its ``<kind> memory: <text>`` line, as the
+    one-memory call of #135 scored its whole message."""
+    return [
+        {"id": label, "importance": digest_score(body.strip())}
+        for label, body in IMPORTANCE_LINE.findall(user)
+    ]
 
 
 def with_render_claims(
@@ -435,7 +452,7 @@ class StubAdapter:
             IMPORTANCE_SCORING.response_schema,
         ):
             last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
-            return json.dumps({"importance": digest_score(last_user)})
+            return json.dumps({"scores": importance_scores(last_user)})
         declared = DELIVERED.get(purpose)
         schema = response_schema or (declared.response_schema if declared else None)
         if schema is not None:
@@ -546,5 +563,6 @@ __all__ = [
     "canonical_digest",
     "conformant_example",
     "digest_score",
+    "importance_scores",
     "with_render_claims",
 ]

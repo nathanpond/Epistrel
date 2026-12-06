@@ -1,0 +1,22 @@
+{#- E-05's declared variant (#1108, ADR-233): the render's salience declaration, asked of a passage
+    already written. The contract line is ``structured.render.SALIENCE_INSTRUCTION`` verbatim
+    (the line a ``commitment.salience = declared`` render carries; a test holds them equal), and
+    the answer is one ``salient`` list per beat as the render's schema has it, plus the render's
+    ``characters``. The engine locates each span as it locates a declared one. Eval-only: no
+    turn sends this variant. -#}
+{% block system %}
+You wrote the passage below, beat by beat, as one render of a story. Declare its salience as your render's contract asks.
+Salience: when a `say`, `do` or `narration` beat draws attention to something the story must settle later (an unexplained event, an object singled out, something out of place, a threat, a clue, a question left hanging, an arrangement announced for later), list it in that beat's `salient` as `{span, proposition_sketch}`: `span` the beat's exact words that draw the attention, copied verbatim, and `proposition_sketch` the proposition it raises (`subject`, `relation`, `object`; "someone" or "something" for what is left unknown). Background texture (the room, the weather, small talk, routine actions) is never salient: leave `salient` out when nothing is. List in `characters` each figure the render singles out as a person who will matter (named or described, not among those present), by the words that name them.
+Answer only with a JSON object {"beats": [{"beat": n, "salient": [{"span": "", "proposition_sketch": {"subject": "", "relation": "", "object": ""}}]}], "characters": []}, with one entry for each beat that declares something.
+
+## Scene
+Present: {{ scene_context.present_entities|join(", ") if scene_context.present_entities else "(unknown)" }}
+{% for line in scene_context.last_beats %}
+- {{ line }}
+{% endfor %}
+{% endblock %}
+{% block user %}
+{% for beat in beats %}
+[{{ beat.index }}] ({{ beat.kind }}{% if beat.speaker %}, {{ beat.speaker }}{% endif %}) {{ beat.text }}
+{% endfor %}
+{% endblock %}

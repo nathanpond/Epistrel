@@ -126,6 +126,97 @@ Per story (queue keeps up, waits within one interval, front to first call p95 �
 
 Profile `Full v4`, perception `full`. Degradation steps: `lazy_resolution_capped` 9, `testimony_defaulted` 10.
 
+<!-- stub-latency-baseline:start -->
+## Stub-latency baseline (#1105)
+
+Recorded by hand from a local run of `tests/perf/test_stub_latency.py`. The weekly run does not measure it, and `perf_docs` keeps this block as it finds it. This is the figure every Interactive-latency story (#1101) measures against. CI's `scenario-perf` shard runs the same test at 3 turns per scenario, with no wall-clock bound.
+
+**Run:** 2026-12-04, engine at `9d633631` (branch `m12r19/observability`, which carries #1102 and #1103). Host: local-mac (not the reference host); macOS arm64, 16 vCPUs, Postgres 16.16. Profile **Full**, with the stub at **1.5 s per call**. A SocialGambit-like story: the player and 3 characters in one room, per-character renders. The player's `say` addresses 1 or 3 of them (`render_character_ids`). Each scenario plays 1 warm-up turn, then 8 measured turns. Percentiles are nearest-rank.
+
+```
+EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_PROFILE=full EPISTREL_TEST_LATENCY_STUB_S=1.5 \
+EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_stub_latency.py -s
+```
+
+| Primaries | Wall p50 (ms) | Wall p95 (ms) | Stage sum (ms, mean) | Model calls per turn | Time to each delivery |
+|---|---|---|---|---|---|
+| 1 | 8,540 | 8,888 | 8,142 | 5 | null (no progressive delivery yet) |
+| 3 | 17,983 | 19,266 | 17,647 | 11 | null (no progressive delivery yet) |
+
+Model calls per turn, by purpose (`turn_report.eval_hooks.model_calls_by_purpose`; the same on every turn):
+
+| Purpose | 1 primary | 3 primaries |
+|---|---|---|
+| generation | 2 | 4 |
+| extraction_backstop | 2 | 4 |
+| salience_detection | 1 | 3 |
+
+Milliseconds by stage (`latency_ms_by_stage`; mean / p95):
+
+| Stage | 1 primary | 3 primaries |
+|---|---|---|
+| plan | 53 / 62 | 40 / 44 |
+| render | 1,733 / 1,976 | 5,033 / 5,155 |
+| normalize | 1 / 1 | 2 / 2 |
+| detection | 3,115 / 3,164 | 9,293 / 9,309 |
+| verify | 6 / 12 | 14 / 16 |
+| entailment | 0 / 0 | 0 / 0 |
+| repair | 0 / 0 | 0 / 0 |
+| composition | 3,151 / 3,176 | 3,166 / 3,405 |
+| commit | 83 / 125 | 100 / 277 |
+
+How to read it:
+
+- The wall time is close to the number of serial calls times 1.5 s. Three primaries make 11 serial calls, about 18 s, which is the expected order of ~20 s.
+- The stub's renders pass verification, so this run has no regenerations and no repairs. The real-model SocialGambit turn of 2026-11-28 regenerated about half its renders (16 calls for three speakers, #1101), so it sits above this baseline.
+- **Known gap (#1102):** `latency_ms_by_stage` times only the last primary's repair. Each earlier primary's repair runs inside the per-primary loop, outside `StageClock`. With repairs, the stage sum can fall further below the wall time than the ~0.4 s shown here.
+- Time to each delivery is a placeholder (`time_to_delivery_ms`) until progressive delivery exists (#1113, #1115).
+
+### Interactive against Full (#1109)
+
+**Run:** 2026-12-05, branch `m12r21/1109` over `1cde3b67`, the same host and scenario, the stub at **1.5 s per call**, 1 warm-up turn then 8 measured turns per scenario, both profiles in one run (`tests/perf/test_interactive_latency.py`; PR CI runs it at 0.3 s and 3 turns).
+
+```
+EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \
+EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_interactive_latency.py -s
+```
+
+The stub's default render declares no proposition, so every `say` and `do` beat is an incomplete parse that `gated` extraction reads. The run therefore plays two render variants: `complete`, where each character render declares a proposition canon holds on its `say` and `do` (as a render that follows the beat contract does), and the stub's default. `detection` per primary is the stage's mean ms divided by the primaries.
+
+| Renders | Primaries | Full: `detection` per primary (ms) | Interactive: `detection` per primary (ms) | Change | Full wall p50 (ms) | Interactive wall p50 (ms) |
+|---|---|---|---|---|---|---|
+| complete | 1 | 3,076 | 55 | −98 % | 11,319 | 8,254 |
+| complete | 3 | 3,107 | 54 | −98 % | 21,769 | 11,987 |
+| stub default | 1 | 3,068 | 1,562 | −49 % | 8,091 | 6,642 |
+| stub default | 3 | 3,069 | 1,564 | −49 % | 17,579 | 13,087 |
+
+- Full's detection stage makes two calls per primary (one `extraction_backstop`, one `salience_detection`). Interactive makes no `salience_detection` call in either variant (the renders declare salience or have no open reference). With complete renders gating calls no extraction in the detection stage; the one `extraction_backstop` left per turn is the composed message's, which is always read.
+- With the stub's default renders gating still reads every render (one call per primary), so only the salience call is saved: −49 %, just short of #1109's 50 %. The acceptance is asserted on the `complete` variant.
+- The `complete` variant adds 2 `belief_adjudication` calls per turn under both profiles (the declared location is testimony), which is why its wall times are above the default's.
+
+### Time to first delivery (P-12, #1130)
+
+**Run:** 2026-12-05, branch `m12r25/1130` over `69052e32`, on the same Mac, but the host was heavily loaded by other work during the run (load average 115–275 on 16 cores). The engine's own time is inflated, so read the wall-clock figures as an upper bound. The model-call counts are not affected by load. Interactive preset, the stub at **1.5 s per call**, 1 warm-up turn then 8 measured turns per scenario (`tests/perf/test_p_12.py::test_p_12__benchmark`; PR CI runs it at 1.0 s and 3 turns).
+
+```
+EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \
+EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k benchmark -s
+```
+
+| Renders | Primaries | Delivery | First delivery p50 / p90 (ms) | Gap between speakers, mean (ms) | Total p50 (ms) | Phase 0 (Full, whole) p50 (ms) |
+|---|---|---|---|---|---|---|
+| complete | 1 | whole | 10,791 / 11,483 | — | 11,134 | 8,540 |
+| complete | 1 | progressive | 4,171 / 4,504 | — | 9,477 | 8,540 |
+| complete | 3 | whole | 15,336 / 18,861 | — | 15,577 | 17,983 |
+| complete | 3 | progressive | **2,810** / 3,245 | 2,373 | 12,282 | 17,983 |
+| incomplete | 3 | progressive | 4,665 / 5,044 | 5,683 | 16,982 | 17,983 |
+
+- NFR-PERF-9: a three-primary progressive turn delivers its first speaker at a p50 of 2.8 s, under the 3.5 s bound, against 18 s for the Phase 0 whole turn. The first delivery waits on exactly one model call, the first speaker's render, on every turn. The test asserts that count on any host. It asserts the wall-clock bound only on the reference host.
+- With `incomplete` renders (a `say` that declares no proposition), gated extraction reads each render before its speaker settles. The first delivery then waits on two calls (render and `extraction_backstop`), and the gaps double.
+- Under `whole` the first delivery is the finished response. The one-primary rows sit above Phase 0 because of the host load. On the CI-default run on the same host (1.0 s per call, 3 turns), the same rows were 7.8 s (`whole`) and 2.5 s (`progressive`), and the three-primary progressive first delivery was 2.6 s.
+- The paid run on `claude-haiku-5-5` (`test_p_12__haiku`, `live_model`) is reported on #1130.
+<!-- stub-latency-baseline:end -->
+
 ## History
 
 One row per run, oldest first.

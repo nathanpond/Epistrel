@@ -24,6 +24,7 @@ import json
 import math
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,6 +35,7 @@ from epistrel.orchestrator import directives
 from epistrel.orchestrator.compose import compose
 from epistrel.orchestrator.compose.compose import MIN_POLISH_TOKENS, POLISH_CHARS_PER_TOKEN
 from epistrel.orchestrator.models.adapter import ModelParams
+from epistrel.orchestrator.structured import pipeline, prompt
 from tests import model_call_support as support
 
 
@@ -127,9 +129,20 @@ ASSEMBLY = (
     "epistrel.orchestrator.directives.steering_line",
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
+    "epistrel.orchestrator.structured.pipeline._fixed_steering",
+    "epistrel.orchestrator.commit.directed.decision",
+    "epistrel.orchestrator.structured.prompt.working_line",
+    "epistrel.orchestrator.structured.render.length_line",
+    "epistrel.orchestrator.structured.render.cast_remedy",
+    "epistrel.orchestrator.structured.render._steps_structure",
+    "epistrel.orchestrator.structured.render.AgeMatch.correction",
+    "epistrel.orchestrator.structured.stopping.stop_line",
+    "epistrel.orchestrator.structured.stopping.due_lines",
+    "epistrel.orchestrator.structured.staged.lines",
 )
-"""#1064 item 2: the functions that join steering text, and the beat validator whose correction
-a retry sends."""
+"""#1064 item 2: the functions that join steering text, the beat validators whose correction a
+retry sends, and (round 19's sweep) the other functions that build prompt lines from
+literals."""
 
 
 def test_model_facing_constants_are_guarded() -> None:
@@ -177,3 +190,22 @@ def test_a_prompt_assembly_change_fails_the_guard(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(AssertionError, match="bump MODEL_CALL_REVISION") as caught:
         support.check_snapshot()
     assert f"source:{ASSEMBLY[0]}" in str(caught.value)
+
+
+def _fixed_steering_swapped(read: Any, *, establish_time: bool = False) -> tuple[str, str, str]:
+    """``pipeline._fixed_steering`` with the time steering put in the knowledge steer's place."""
+    return (
+        prompt.RESOLUTION_STEERING if read.deferred else "",
+        prompt.TIME_STEERING if establish_time else "",
+        prompt.KNOWLEDGE_STEERING if read.flagged else "",
+    )
+
+
+def test_a_time_steering_change_fails_the_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1064 item 2 (round 19's sweep): reordering the narrator's time steering, with no
+    constant changed, fails the guard and names the function (since #1122,
+    ``_fixed_steering`` holds it)."""
+    monkeypatch.setattr(pipeline, "_fixed_steering", _fixed_steering_swapped)
+    with pytest.raises(AssertionError, match="bump MODEL_CALL_REVISION") as caught:
+        support.check_snapshot()
+    assert "source:epistrel.orchestrator.structured.pipeline._fixed_steering" in str(caught.value)

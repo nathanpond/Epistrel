@@ -845,6 +845,11 @@
       "why": "#681: the operations read's list, filterable by label (staged_turn, genesis, …)"
     },
     {
+      "method": "GET",
+      "path": "/operations/{operation_id}/stream",
+      "why": "#1115: the operations read as server-sent events, a progressive turn's speakers as they commit"
+    },
+    {
       "method": "POST",
       "path": "/catalog/characters/{character_id}/unarchive",
       "why": "FR-CAT-3: archiving's undo"
@@ -1497,6 +1502,16 @@
       "requirement": "FR-CLOCK-13"
     },
     {
+      "method": "POST",
+      "path": "/stories/{story_id}/places",
+      "requirement": "FR-ADMIN-1"
+    },
+    {
+      "method": "PUT",
+      "path": "/stories/{story_id}/characters/{character_id}/placement",
+      "requirement": "FR-ADMIN-1"
+    },
+    {
       "method": "PATCH",
       "path": "/stories/{story_id}/clock",
       "requirement": "FR-CLOCK-5"
@@ -1595,6 +1610,11 @@
       "method": "GET",
       "path": "/admin/evals/extraction-shadow",
       "requirement": "FR-OBS-4"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/evals/salience-shadow",
+      "requirement": "FR-COMMIT-3"
     },
     {
       "method": "GET",

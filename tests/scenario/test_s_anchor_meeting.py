@@ -218,7 +218,9 @@ async def test_s_anchor_meeting(
         regenerated = es.regenerations(stub)
         assert len(regenerated) == 1
         assert "Time pauses at" in regenerated[0]
-        assert "Jenni's meeting" not in regenerated[0]
+        # #1107: the regeneration carries Jenni's own ``## Your sense of time`` (her schedule,
+        # as her render had it); the pause's repair lines name no event.
+        assert "Jenni's meeting" not in regenerated[0].split("## Repair", 1)[1]
         no_due_line(stub)
         texts = [b["text"] for b in found["beats"] if b["kind"] in ("beat_do", "beat_say")]
         assert SENTINEL not in " ".join(texts)

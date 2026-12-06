@@ -19,7 +19,7 @@ import os
 import time
 import types
 import typing
-from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Any, Literal, Protocol, overload
 
@@ -32,6 +32,7 @@ from epistrel.core import backfill as core_backfill
 from epistrel.core import (
     bundles,
     config_vocabulary,
+    delivery,
     deployment,
     feedback,
     feedback_export,
@@ -44,6 +45,7 @@ from epistrel.core import (
     offboarding,
     operation_view,
     ownership,
+    places,
     principals,
     projections,
     ratings,
@@ -77,6 +79,7 @@ from epistrel.core.catalog import search as catalog_search
 from epistrel.core.catalog import service as catalog_service
 from epistrel.core.catalog.report import ValidationResult
 from epistrel.core.commit import lifecycle as commitment
+from epistrel.core.commit import salience_shadow as salience_samples
 from epistrel.core.concurrency import check_expected_revision
 from epistrel.core.config_changes import read_section
 from epistrel.core.context import SYSTEM_PRINCIPAL, RequestContext, requesting_principal
@@ -110,6 +113,7 @@ from epistrel.core.errors import (
     SubjectsNotAllowed,
     SubjectsRequired,
     ViewpointProtectedContent,
+    ViewpointUnresolved,
     refuse_nul,
 )
 from epistrel.core.genesis import create as genesis
@@ -174,6 +178,7 @@ from epistrel.core.states import external as external_states
 from epistrel.core.states import proposals as state_proposals
 from epistrel.core.tables import characters as characters_table
 from epistrel.core.tables import events
+from epistrel.core.tables import operations as operations_table
 from epistrel.core.tables import stories as stories_table
 from epistrel.core.tables.images import ImageJobKind
 from epistrel.core.tables.media import MediaKind, MediaSource, MediaState
@@ -382,6 +387,9 @@ CODECS: dict[str, ResultCodec[Any]] = {
     "reactivate_character": ResultCodec.of(stories.BenchChanged),
     # #832: a benched character's mode switched (an inter-turn slot operation).
     "set_bench_mode": ResultCodec.of(stories.BenchChanged),
+    # #943: a place added and a character placed (story-scoped inter-turn slot operations).
+    "create_place": ResultCodec.of(places.PlaceCreated, status=201),
+    "set_placement": ResultCodec.of(places.PlacementSet),
     # #193: the world clock moved forward between turns, and its settings changed.
     "advance_clock": ResultCodec.of(clock_service.ClockMoved),
     "update_clock": ResultCodec.of(clock_service.ClockSettingsWrite, revision_field=_CONFIG),
@@ -1886,7 +1894,13 @@ class Engine:
 
     @refuses_nul()
     async def get_operation(
-        self, ctx: RequestContext, operation_id: str, *, viewpoint: str | None = None
+        self,
+        ctx: RequestContext,
+        operation_id: str,
+        *,
+        viewpoint: str | None = None,
+        wait: int | None = None,
+        since_delivered: int | None = None,
     ) -> operation_view.OperationView:
         """One operation through the history API (FR-CONC-6): kind, status, position, the
         story's revision once it committed, attempts, origin and, within the result window,
@@ -1898,15 +1912,109 @@ class Engine:
         that story (#333): its stored result may carry what the pending erasure removes. So is
         one whose
         deployment-scoped stored result, or creation report, a pending catalog-scope erasure
-        reaches (#346)."""
+        reaches (#346).
+
+        #1115 (ADR-242): a progressive turn's view carries ``delivered``, its delivered parts
+        for the read's viewpoint (``viewpoint``, else the turn's own output viewpoint). With
+        ``wait`` (1 to 30 seconds) the read is a long poll: it answers once the turn delivered
+        a part after the ``since_delivered``-th (default: as many as when the read began) or
+        ended, or when the wait ends, with ``delivered`` set for any turn; 503
+        ``too_many_waiters`` when this process already holds ``delivery.MAX_WAITERS``."""
         ctx = with_requested(ctx, viewpoint, field="query.viewpoint")
+        delivery.check_wait(wait)
+        delivered: delivery.Delivery | None = None
+        if wait is not None:
+            story_id = await self._delivery_gate(operation_id)
+            seen = await self._delivery_viewpoint(story_id, ctx.viewpoint) if story_id else None
+            delivered = await delivery.long_poll(
+                self.db, operation_id, seen, wait=wait, since=since_delivered
+            )
         view = await operation_view.read_operation(self.db, operation_id, viewpoint=ctx.viewpoint)
         if view.story_id is not None:
             await self._erasure_gate(view.story_id)
         if (block := await self._catalog_block()) is not None:
             async with self.db.connect() as conn:
                 block.check_records(await catalog_block.operation_records(conn, operation_id))
+        if delivered is None and view.story_id is not None and view.staged:
+            # A staged turn may be progressive (its ``delivered``); a read whose viewpoint is
+            # not the story's reads the operation as before, without it.
+            with contextlib.suppress(ViewpointUnresolved):
+                seen = await self._delivery_viewpoint(view.story_id, ctx.viewpoint)
+                delivered = await delivery.read(self.db, operation_id, seen)
+        if delivered is not None and (wait is not None or delivered.progressive):
+            view = dataclasses.replace(view, delivered=list(delivered.parts))
         return view
+
+    @refuses_nul()
+    async def stream_operation(
+        self,
+        ctx: RequestContext,
+        operation_id: str,
+        *,
+        viewpoint: str | None = None,
+        last_event_id: str | None = None,
+    ) -> AsyncIterator[delivery.Event]:
+        """#1115 (ADR-236, ADR-242): the operation's delivery as server-sent events
+        (``core.delivery.stream``): a progressive turn's ``speaker_delivered`` parts for the
+        viewpoint (``viewpoint``, else the turn's own output viewpoint; FR-RESP-12,13), then
+        ``turn_settled`` or ``turn_incomplete``; a reconnect's ``last_event_id`` skips what the
+        client holds. Every check runs before the stream starts: 404 for an unknown operation,
+        422 for a viewpoint outside the story's cast or a malformed ``Last-Event-ID``, 503
+        ``erasure_pending`` like every read of a blocked story, 503 ``too_many_waiters``."""
+        ctx = with_requested(ctx, viewpoint, field="query.viewpoint")
+        after = delivery.parse_last_event_id(last_event_id)
+        story_id = await self._delivery_gate(operation_id)
+        seen = await self._delivery_viewpoint(story_id, ctx.viewpoint) if story_id else None
+        if delivery.waiters.count >= delivery.MAX_WAITERS:
+            raise delivery.TooManyWaiters(
+                "too many delivery streams and long polls are waiting",
+                {"limit": delivery.MAX_WAITERS},
+            )
+        return delivery.stream(self.db, operation_id, seen, after=after)
+
+    async def _delivery_gate(self, operation_id: str) -> str | None:
+        """#1115: the operation's story (404 for an unknown operation), past the erasure and
+        catalog gates every operation read passes (#333, #346)."""
+        async with self.db.connect() as conn:
+            found = (
+                await conn.execute(
+                    select(operations_table.c.story_id).where(
+                        operations_table.c.operation_id == operation_id
+                    )
+                )
+            ).one_or_none()
+        if found is None:
+            raise operation_view.OperationNotFound(
+                f"operation {operation_id} does not exist", {"operation_id": operation_id}
+            )
+        story_id = None if found.story_id is None else str(found.story_id)
+        if story_id is not None:
+            await self._erasure_gate(story_id)
+        if (block := await self._catalog_block()) is not None:
+            async with self.db.connect() as conn:
+                block.check_records(await catalog_block.operation_records(conn, operation_id))
+        return story_id
+
+    async def _delivery_viewpoint(self, story_id: str, requested: str | None) -> str | None:
+        """#1115: the viewpoint a delivery read names, resolved against the story's cast
+        (``omniscient`` or ``character:<id>``; 422 ``viewpoint_unresolved`` otherwise); ``None``
+        when it names none (the turn's own output viewpoint)."""
+        if requested is None:
+            return None
+        async with self.db.connect() as conn:
+            cast_ids = {
+                str(i)
+                for i in await conn.scalars(
+                    select(characters_table.c.id).where(characters_table.c.story_id == story_id)
+                )
+            }
+        return resolve_viewpoint(
+            requested,
+            actor_character_id=None,
+            story_default=None,
+            cast_ids=cast_ids,
+            field="query.viewpoint",
+        )
 
     @refuses_nul()
     async def list_operations(
@@ -2204,6 +2312,7 @@ class Engine:
                     queue_turn=queue_turn,
                     lexical=lexical_backend(self.settings.lexical_backend),
                     providers=self.in_process_providers,
+                    respond_async=respond_async,
                 )
             return await lite.respond(
                 self.db,
@@ -3795,6 +3904,68 @@ class Engine:
         settings. 404 for an unknown story."""
         return await clock_service.read_clock(self.db, story_id)
 
+    async def create_place(
+        self, ctx: RequestContext, story_id: str, request: places.PlaceSpec
+    ) -> places.PlaceCreated:
+        """Add a place entity to the story (#943), with no model call: an inter-turn slot
+        operation after the head turn that records ``place_defined`` and bumps the revision.
+        404 for an unknown story; 409 ``story_archived``, ``story_paused`` or
+        ``revision_conflict``; 422 ``validation_error`` (``reason: duplicate``) for a name a
+        place or a character of the story has. Answers the new place's id."""
+        principal = self.require_principal(ctx)
+
+        async def run(ctx: RequestContext) -> places.PlaceCreated:
+            await self.check_expected_revision(ctx, story_id)
+            return await places.create_place(
+                self.db,
+                story_id,
+                request,
+                principal=principal,
+                idempotency_key=ctx.idempotency_key,
+            )
+
+        return await self._keyed(
+            ctx,
+            "create_place",
+            run,
+            story_id=story_id,
+            material={"story_id": story_id, "body": _body(request)},
+        )
+
+    async def set_placement(
+        self,
+        ctx: RequestContext,
+        story_id: str,
+        character_id: str,
+        request: places.PlacementRequest,
+    ) -> places.PlacementSet:
+        """Place a story character at one of the story's places from the next turn on (#943),
+        with no model call: an author ``located_at`` fact written by an inter-turn slot
+        operation at the slot's position, so the previous placement is closed from there only.
+        404 for an unknown story or a character not in the cast; 422 ``validation_error``
+        (``unknown_place``, ``not_a_place``); 409 ``module_off`` for a Lite story,
+        ``story_archived``, ``story_paused`` or ``revision_conflict``."""
+        principal = self.require_principal(ctx)
+
+        async def run(ctx: RequestContext) -> places.PlacementSet:
+            await self.check_expected_revision(ctx, story_id)
+            return await places.set_placement(
+                self.db,
+                story_id,
+                character_id,
+                request,
+                principal=principal,
+                idempotency_key=ctx.idempotency_key,
+            )
+
+        return await self._keyed(
+            ctx,
+            "set_placement",
+            run,
+            story_id=story_id,
+            material={"story_id": story_id, "character_id": character_id, "body": _body(request)},
+        )
+
     async def advance_clock(
         self, ctx: RequestContext, story_id: str, request: clock_service.ClockAdvanceRequest
     ) -> clock_service.ClockMoved:
@@ -4742,7 +4913,14 @@ class Engine:
                 },
             )
         self.warmup.changed()
+        await self._config_written()
         return written
+
+    async def _config_written(self) -> None:
+        """#1120: re-read the model configuration now, so a ``reasoning`` param set for an
+        endpoint without a mapping is warned about at write time (``ConfigCache`` warns once
+        per revision), not at the next call."""
+        await self.models.cache.rows(self.db)
 
     async def _probe_embedding_change(
         self, purpose: str, body: model_config.ConfigReplacement
@@ -4796,6 +4974,26 @@ class Engine:
                 story_id=story_id,
                 limit=limit,
                 after=after,
+            )
+
+    # -- declared salience's shadow sample (#1108, ADR-233) ------------------------------------
+
+    @refuses_nul()
+    async def salience_shadow_report(
+        self,
+        ctx: RequestContext,
+        *,
+        window_from: datetime | None = None,
+        window_to: datetime | None = None,
+        story_id: str | None = None,
+    ) -> salience_samples.SalienceShadowReport:
+        """What ``commitment.salience = declared`` renders' declarations missed over a window
+        (30 days by default; one story or every one), with the declarations counted beside it
+        (``core.commit.salience_shadow``)."""
+        del ctx
+        async with self.db.connect() as conn:
+            return await salience_samples.report(
+                conn, window_from=window_from, window_to=window_to, story_id=story_id
             )
 
     # -- escalation yield and gate tightening (FR-OBS-2,4, NFR-PERF-5; #155) -------------------
@@ -4887,6 +5085,7 @@ class Engine:
             material={"purpose": purpose},
         )
         self.warmup.changed()
+        await self._config_written()
         return written
 
     async def set_model_api_key(
@@ -4988,7 +5187,7 @@ class Engine:
         (one retry, then 422 ``output_policy_violation`` with no output). 404 for an unknown
         name or version, 410 ``purpose_archived``, 422 for inputs that do not fit or a template
         that does not render (``template_render_error``), 502 ``model_output_invalid``, 503
-        ``model_unavailable`` (``reason: deadline`` once ``deadline_ms`` passes). The
+        ``model_unavailable``, 504 ``turn_deadline_exceeded`` once ``deadline_ms`` passes. The
         ``Idempotency-Key`` (``ctx``) answers a repeat from the first result, with no model
         call; a refusal is never stored."""
         principal = self.require_principal(ctx)

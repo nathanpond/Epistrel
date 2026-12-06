@@ -526,10 +526,13 @@ def _story_settings(cast: list[str]) -> st.SearchStrategy[dict[str, Any]]:
         "simultaneous_tie_break": st.none()
         | st.sampled_from(["request_order", "director", f"state:{TIE_BREAK_STATE}"]),
         "reactive_interjections": st.booleans(),
+        "primary_selection": st.sampled_from(["requested", "addressed"]),  # #1110
         "player_view": st.sampled_from(["character", "story"]),  # #177
         "player_authority": st.sampled_from(["own_character", "co_author"]),  # #180
         "co_author_knowledge": st.sampled_from(["confirm", "free"]),  # #598
         "directive_support": st.sampled_from(["support", "selfonly"]),  # #1060
+        "delivery": st.sampled_from(["whole", "progressive"]),  # #1112
+        "speculate": st.sampled_from(["off", "on"]),  # #1117
         "ambiguous_retcon_timing": st.sampled_from(["include_if_possible", "ask_author"]),  # #240
         "backfill_conflict_policy": st.sampled_from(  # #230
             ["last_mention", "first_mention", "ask"]
@@ -544,7 +547,15 @@ def _story_settings(cast: list[str]) -> st.SearchStrategy[dict[str, Any]]:
             name: explicit[name] if name in explicit else _bounded(name, info)
             for name, info in StorySettings.model_fields.items()
         }
-    )
+    ).map(_sequential_progressive)
+
+
+def _sequential_progressive(drawn: dict[str, Any]) -> dict[str, Any]:
+    """#1112 (ADR-236): ``progressive`` delivery is valid only with a sequential interaction
+    mode (``simultaneous`` is 422), so a draw of both keeps ``whole``."""
+    if drawn.get("delivery") == "progressive" and drawn.get("interaction_mode") == "simultaneous":
+        return {**drawn, "delivery": "whole"}
+    return drawn
 
 
 TIE_BREAK_STATE = "initiative"

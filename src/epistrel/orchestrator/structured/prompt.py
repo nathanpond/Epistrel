@@ -110,6 +110,9 @@ class RenderSections:
     illustrate_instruction: str = ""
     """#265 (FR-IMG-6): automatic illustration's fixed instruction, set only when the story is
     ``auto``, an image adapter is configured and its cap is above 0."""
+    salience_instruction: str = ""
+    """#1108: the render's salience instruction (``render.SALIENCE_INSTRUCTION``), set only when
+    the story's ``commitment.salience`` is ``declared``."""
     belief_steps: bool = False
     """#168 (FR-TURN-12): the rendering character keeps its own beliefs, so its prompt carries
     ``## How to change your mind`` (the step contract and the ``think`` cite instruction)."""
@@ -272,6 +275,7 @@ def character_inputs(
         resolution_steering=s.resolution_steering,
         length_target=s.length_target,
         illustrate_instruction=s.illustrate_instruction,
+        salience_instruction=s.salience_instruction,
         belief_steps=s.belief_steps,
         clock_contract=s.clock_contract,
         player_input=_perceived_player(actor, context),
@@ -408,6 +412,7 @@ def narrator_inputs(
         policy_constraints=list(s.constraints),
         resolution_steering=s.resolution_steering,
         illustrate_instruction=s.illustrate_instruction,
+        salience_instruction=s.salience_instruction,
         player_input=_player(actor, say, do),
         scene=s.scene,
         working_memory=list(s.working_memory),

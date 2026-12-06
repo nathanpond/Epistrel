@@ -87,7 +87,7 @@ from epistrel.core.enums import (
 )
 from epistrel.core.epistemic import modeling
 from epistrel.core.erasure import ledger as erasure_ledger
-from epistrel.core.erasure.index import drop_many, reindex_story
+from epistrel.core.erasure.index import drop_many, reindex_story_subjects
 from epistrel.core.erasure.records import character_record, idempotency_id, index_rows, story_record
 from epistrel.core.errors import (
     AlreadyBenched,
@@ -111,6 +111,7 @@ from epistrel.core.events.types import (
     CharacterDefined,
     CharacterReactivated,
     CharacterWeightSet,
+    GenesisPlace,
     ScenarioOrigin,
     StoryArchivedEvent,
     StoryCreated,
@@ -124,6 +125,13 @@ from epistrel.core.media.assets import assert_referenceable
 from epistrel.core.membership import Position
 from epistrel.core.memory.story_partitions import claim, schedule_drop, story_partition
 from epistrel.core.ownership import Owner, RelationFilter
+from epistrel.core.places import (
+    GENESIS_PLACES_MAX,
+    PlaceRef,
+    PlaceSpec,
+    add_places,
+    check_genesis_places,
+)
 from epistrel.core.profiles import store as profiles
 from epistrel.core.profiles.effective import ProfileVersionRef, StoryProfileRef
 from epistrel.core.profiles.impact import ImpactReport
@@ -615,6 +623,14 @@ class StorySpec(BaseModel):
         "`{provider: {external_ids}}`, each provider registered and each binding giving every "
         "`{binding.<key>}` its manifest uses (422 `binding_incomplete`).",
     )
+    places: list[PlaceSpec] = Field(
+        default_factory=list,
+        max_length=GENESIS_PLACES_MAX,
+        description="#943: places to create at genesis, each a `place` entity with no model "
+        "call: `{name, descriptors?}`. The response answers their ids in request order. A name "
+        "repeated among the places, or a cast member's, is 422 `validation_error` "
+        "(`reason: duplicate`), ignoring case.",
+    )
 
 
 # -- results --------------------------------------------------------------------------------
@@ -651,6 +667,9 @@ class CreatedStory:
     engine_profile: ProfileVersionRef | None = None
     report: CreationReport | None = None
     impact: ImpactReport | None = None
+    places: tuple[PlaceRef, ...] | None = None
+    """#943: a blank story's places (``StorySpec.places``), request order; ``None`` for a story
+    created from a scenario."""
     applied: Literal[True] = True
     replayed: bool = False
     """``True`` when an ``Idempotency-Key`` retry returned this stored result (#61)."""
@@ -802,6 +821,7 @@ async def create_story_from(
     deployment's ``max_story_cast`` is 422 ``cast_max`` (FR-MULTI-12). The story's memories
     partition is made first, in a short transaction of its own (#784, ADR-187)."""
     _check_unique_names(spec.characters)
+    check_genesis_places(spec.places, (c.name for c in spec.characters))
     story_id = story_id or new_ulid()
     async with story_partition(db, story_id):
         return await _create_story_from(db, spec, principal=principal, story_id=story_id)
@@ -811,6 +831,7 @@ async def _create_story_from(
     db: Database, spec: StorySpec, *, principal: str, story_id: str
 ) -> CreatedStory:
     cast = [(new_ulid(), character) for character in spec.characters]
+    places = [(new_ulid(), place) for place in spec.places]
     settings = _stored_settings(spec, cast)
     document, columns = split_settings(settings)
     async with _transaction(db) as conn:
@@ -870,6 +891,8 @@ async def _create_story_from(
             [character_spec(character_id, character.name) for character_id, character in cast],
             operation_id=op.operation_id,
         )
+        # #943: the places the request names, each a ``place`` entity (no model call).
+        await add_places(conn, story_id, places, operation_id=op.operation_id)
         # The story row after its cast (#123): a name that mentions a character needs the
         # character to exist when the row is scanned.
         await index_rows(conn, stories, stories.c.id == story_id, story_record)
@@ -903,6 +926,7 @@ async def _create_story_from(
                     settings=settings,
                     content_rating_id=rating.id,
                     rating_version_id=rating.version_id,
+                    places=[GenesisPlace(id=pid, name=p.name) for pid, p in places],
                 ),
             )
             op.add_commit_step(insert_cast)
@@ -923,6 +947,7 @@ async def _create_story_from(
         characters=tuple(CharacterRef(id=cid, name=c.name) for cid, c in cast),
         timeline_revision=op.timeline_revision,
         content_rating=rating,
+        places=tuple(PlaceRef(id=pid, name=p.name) for pid, p in places),
     )
 
 
@@ -1235,14 +1260,15 @@ async def add_story_character(
             )
         )
         # The character's entity (FR-PROP-6; #139), then the new name may already be in the
-        # story's records: they are scanned again (FR-ADMIN-6; #123), the new rows with them.
+        # story's records: the records it (or a name whose parts it changes) touches are
+        # scanned again (FR-ADMIN-6; #123; #976: not the whole story), the new rows with them.
         await add_entities(
             conn,
             story_id,
             [character_spec(character_id, request.name)],
             operation_id=op.operation_id,
         )
-        await reindex_story(conn, story_id)
+        await reindex_story_subjects(conn, story_id, [character_id])
 
     async with op:
         op.append(
@@ -1517,7 +1543,7 @@ async def model_entity(
             )
         made.append(found)
         await write_character_facts(conn, op, [(found.character_id, request.true_age, 0)])
-        await reindex_story(conn, story_id)
+        await reindex_story_subjects(conn, story_id, [found.character_id])
 
     async with op:
         op.add_commit_step(model)

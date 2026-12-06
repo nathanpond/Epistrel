@@ -63,7 +63,9 @@ from tests.summary_support import run_due_jobs, segment_rows
 
 pytestmark = pytest.mark.integration
 
-INDEXERS = frozenset({"index_references", "index_records", "index_rows", "reindex_story"})
+INDEXERS = frozenset(
+    {"index_references", "index_records", "index_rows", "reindex_story", "reindex_story_subjects"}
+)
 """The calls that write a record's rows (``core.erasure.index`` and ``records.index_rows``)."""
 HAND_LISTED = frozenset(
     {"config_changes", "idempotency_keys", "personas", "media_assets", "media_upload_sessions"}

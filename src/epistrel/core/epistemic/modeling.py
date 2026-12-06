@@ -21,6 +21,14 @@ appearance (a mention in narration, a jogger seen running past):
   scriptable), a render introduces it (#150's ``introduces``: the character is modeled at
   creation), or the author directs it (``POST /stories/{id}/entities/{eid}/model``).
 
+**A name word is its person** (#1091). A phrase that names a person (by a canonical name or alias,
+or, failing that, by one word of a person's multi-word name: "Avery" for Avery Quill, the
+resolver's ``implicit_token`` rule) is that person, so a first name never models a new "the
+Avery". A name word two or more people share ("Alex" for Alex Kim and Alex Reyes) is none of
+them and is never modeled as someone new either (``Party.shared_name``): never a guess.
+``addressed`` (#1110) reads the player's input with the same resolution, its vocatives and its
+interaction verbs, for the characters the input addresses (``primary_selection = addressed``).
+
 ``maybe_model(entity, trigger)`` is the one gate: an ``appearance`` trigger, an entity already
 modeled (its ``entities.character_id`` is set), the player or a story that refuses new arrivals
 (``allow_new_arrivals = false``) models nothing. Modeling creates the ``characters`` row (its
@@ -76,7 +84,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from epistrel.core import turn_memo
 from epistrel.core.enums import Authority, CharacterWeight, Provenance
 from epistrel.core.erasure import guard
-from epistrel.core.erasure.index import index_records, reindex_story
+from epistrel.core.erasure.index import index_records, reindex_story_subjects
 from epistrel.core.erasure.records import character_record, entity_record, event_record
 from epistrel.core.errors import InvalidRequest
 from epistrel.core.events.registry import EventPayload, lookup, validate
@@ -85,11 +93,19 @@ from epistrel.core.ids import new_ulid
 from epistrel.core.membership import Position, step_of
 from epistrel.core.profiles.capabilities import module_on
 from epistrel.core.profiles.schema import ProfileSettings
-from epistrel.core.resolution.entities import EntitySpec, add_entities, descriptors_of
+from epistrel.core.resolution.entities import (
+    EntitySpec,
+    add_entities,
+    descriptors_of,
+    normalize,
+    words_of,
+)
+from epistrel.core.resolution.entities import lexicon as resolver_lexicon
 from epistrel.core.resolution.types import Mention
 from epistrel.core.settings_schema import DEFAULT_MINOR_HOT_BUDGET_FRACTION
 from epistrel.core.tables import characters, entities, entity_aliases, events
 from epistrel.core.tables.characters import TRUE_AGE_MAX, TRUE_AGE_MIN
+from epistrel.core.verify.other_agent import sentences
 
 log = logging.getLogger(__name__)
 
@@ -233,6 +249,9 @@ class Party:
     uncertain_of: tuple[str, ...] = ()
     """#171: the entities an ambiguous mention of the phrase had as candidates (a description
     that uncertainly matched existing ones); empty otherwise."""
+    shared_name: tuple[str, ...] = ()
+    """#1091: the people a name word two or more of them share names ("Alex" for Alex Kim and
+    Alex Reyes): never a guess, and never a new person either."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,29 +283,80 @@ def _mention_at(mentions: Sequence[Mention], start: int, *, end: bool = False) -
     return None
 
 
+def _span_of(folded: str, pos: int, key: str, *, ending: bool) -> tuple[int, int] | None:
+    """Where ``key`` stands as whole words starting at ``pos`` (or ending there) in ``folded``."""
+    start = pos - len(key) if ending else pos
+    stop = start + len(key)
+    if start < 0 or folded[start:stop] != key:
+        return None
+    if (start > 0 and folded[start - 1].isalnum()) or (
+        stop < len(folded) and folded[stop].isalnum()
+    ):
+        return None
+    return start, stop
+
+
+def _name_words(info: EntityInfo) -> set[str]:
+    """#1091: the words of a person's multi-word names a single word names them by ("Avery" of
+    "Avery Quill"), as the resolver's ``implicit_token`` reads them: never a stopword or an
+    honorific."""
+    if info.kind != "person":
+        return set()
+    lex = resolver_lexicon()
+    found: set[str] = set()
+    for name in {info.name, *info.names}:
+        words = words_of(name)
+        if len(words) > 1:
+            found.update(w for w in words if w not in lex.stopwords and w not in lex.honorifics)
+    return found
+
+
 def _name_at(
     text: str, pos: int, entities: Mapping[str, EntityInfo], *, ending: bool = False
 ) -> Party | None:
     """An entity named (by a canonical name or alias, whole words, longest first) starting at
-    ``pos`` (or ending there, ``ending``)."""
+    ``pos`` (or ending there, ``ending``). Failing that (#1091), one word of a person's
+    multi-word name ("Avery" for Avery Quill) is that person; a word several people's names
+    share is none of them (``shared_name``: never a guess, never a new person)."""
     best: tuple[int, Party] | None = None
     folded = text.casefold()
     for info in entities.values():
         for name in {info.name, *info.names}:
             key = name.strip().casefold()
-            if not key:
-                continue
-            start = pos - len(key) if ending else pos
-            if start < 0 or folded[start : start + len(key)] != key:
-                continue
-            stop = start + len(key)
-            if (start > 0 and folded[start - 1].isalnum()) or (
-                stop < len(folded) and folded[stop].isalnum()
-            ):
+            span = _span_of(folded, pos, key, ending=ending) if key else None
+            if span is None:
                 continue
             if best is None or len(key) > best[0]:
-                best = (len(key), Party(info.id, text[start:stop], (start, stop)))
-    return None if best is None else best[1]
+                best = (len(key), Party(info.id, text[span[0] : span[1]], span))
+    if best is not None:
+        return best[1]
+    word = _word_at(text, pos, ending=ending)
+    if word is None:
+        return None
+    key = normalize(text[word[0] : word[1]])
+    owners = sorted(i for i, info in entities.items() if key in _name_words(info))
+    if not owners:
+        return None
+    phrase = text[word[0] : word[1]]
+    if len(owners) == 1:
+        return Party(owners[0], phrase, word)
+    return Party(None, phrase, word, shared_name=tuple(owners))
+
+
+def _word_at(text: str, pos: int, *, ending: bool) -> tuple[int, int] | None:
+    """The span of the one word starting at ``pos`` (or ending there, ``ending``)."""
+    if ending:
+        found = [m for m in _WORD.finditer(text, 0, pos) if m.end() == pos]
+        hit = found[-1] if found else None
+        if hit is not None and hit.start() > 0 and text[hit.start() - 1].isalnum():
+            return None
+    else:
+        hit = _WORD.match(text, pos)
+        if hit is not None and pos > 0 and text[pos - 1].isalnum():
+            return None
+    if hit is None or (hit.end() < len(text) and text[hit.end()].isalnum()):
+        return None
+    return hit.start(), hit.end()
 
 
 def _description_at(text: str, pos: int, lex: Lexicon, *, bare: bool = False) -> Party | None:
@@ -523,6 +593,73 @@ def interactions(
     return []
 
 
+_SENTENCE_END = ".!?\n"
+
+
+def _sentence_initial(text: str, pos: int) -> bool:
+    """Whether ``pos`` opens a sentence (only spaces and opening quotes after the text's start
+    or a sentence end), where a capital letter says nothing about a name."""
+    i = pos - 1
+    while i >= 0 and (text[i] in " \t" or text[i] in _OPEN_QUOTES):
+        i -= 1
+    return i < 0 or text[i] in _SENTENCE_END
+
+
+def addressed(
+    say: str | None,
+    do: str | None,
+    entities: Mapping[str, EntityInfo],
+    *,
+    speaker: str | None = None,
+) -> list[str]:
+    """#1110 (ADR-232): the entities a player's input names or addresses, in first-mention
+    order, by this module's name resolution (#1091: a canonical name or alias, else one word of
+    a person's multi-word name; a word several names share is none of them). Deterministic, no
+    model call. Four forms:
+
+    - a vocative opening or closing one sentence of the ``say`` ("Maren, what do you think?");
+    - a party of an interaction verb in the ``do`` ("I turn to Maren");
+    - ``@name`` anywhere, in any case;
+    - the name in the text, not opening a sentence.
+
+    A vocative or a name in the text counts only written with its capital, and a capital opening
+    a sentence only as a vocative, so a name that is also an ordinary word ("Will you…", "I
+    hope…", "hope, maybe" of Will and Hope) is never taken for one; ``@name`` is explicit.
+
+    ``speaker`` (the player's character) is never among them."""
+    lex = lexicon()
+    hits: list[tuple[int, Party | None]] = []
+    offset = 0
+    for kind, text in (("say", say or ""), ("do", do or "")):
+        if kind == "say":
+            for start, end in sentences(text):
+                hits.extend(
+                    (offset + start + v.object.span[0], v.object)
+                    for v in _vocatives(text[start:end], (), entities, lex, speaker)
+                    if v.object.phrase[:1].isupper()
+                )
+        else:
+            for v in _verb_interactions(text, (), entities, lex, speaker):
+                hits.extend(
+                    (offset + p.span[0], p)
+                    for p in (v.object, v.subject)
+                    if p is not None and p.phrase[:1].isupper()
+                )
+        for word in _WORD.finditer(text):
+            pos = word.start()
+            tagged = pos > 0 and text[pos - 1] == "@"
+            if tagged or (text[pos].isupper() and not _sentence_initial(text, pos)):
+                hits.append((offset + pos, _name_at(text, pos, entities)))
+        offset += len(text) + 1
+    found: list[str] = []
+    for _, party in sorted(hits, key=lambda h: h[0]):
+        if party is None or party.entity_id is None or party.entity_id == speaker:
+            continue
+        if party.entity_id not in found:
+            found.append(party.entity_id)
+    return found
+
+
 def is_interaction(kind: str, text: str) -> bool:
     """Whether a beat's text states an interaction at all: an interaction verb in a ``do`` or
     narration, a vocative in a ``say`` (the memory sink's test for a minor its mentions name)."""
@@ -576,8 +713,8 @@ class Candidate:
 
 
 def _unmodeled_person(party: Party | None, entities: Mapping[str, EntityInfo]) -> bool:
-    if party is None:
-        return False
+    if party is None or party.shared_name:
+        return False  # #1091: a name word people share is one of them, never someone new
     if party.entity_id is None:
         return bool(party.phrase.strip())
     info = entities.get(party.entity_id)
@@ -1017,7 +1154,7 @@ async def model_all(
         if found is not None:
             made.append(found)
     if made and operation.story_id is not None:
-        await reindex_story(conn, operation.story_id)
+        await reindex_story_subjects(conn, operation.story_id, [m.character_id for m in made])
         # #171: a minted character that uncertainly matched an existing one may be it: an
         # identity proposal per pair, never a merge (M7's amendments merge).
         from epistrel.core.propositions.registry import file_identity_proposal
@@ -1141,6 +1278,7 @@ __all__ = [
     "ModelingPlan",
     "Party",
     "Trigger",
+    "addressed",
     "candidates",
     "holds_memory",
     "interactions",

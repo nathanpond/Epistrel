@@ -50,6 +50,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 from epistrel.core import latency
 from epistrel.core.context import CONTROL_CHARACTERS as _CONTROLS
@@ -259,6 +260,33 @@ bear on passes; ``selfonly``: only such a claim about the actor itself
 (``orchestrator.verify.licensed``)."""
 DEFAULT_DIRECTIVE_SUPPORT: DirectiveSupport = "support"
 DEFAULT_INTERACTION_MODE: InteractionMode = "sequential"
+PrimarySelection = Literal["requested", "addressed"]
+"""#1110 (FR-MULTI-6,9; ADR-232): which of a turn's requested characters render as primaries.
+``requested``: every one (the behaviour before #1110); ``addressed``: those the player's input
+names or addresses, plus the turn actor, the rest reacting through reactive narration."""
+DEFAULT_PRIMARY_SELECTION: PrimarySelection = "requested"
+Delivery = Literal["whole", "progressive"]
+"""#1112 (ADR-236): how a structured turn is delivered. ``whole``: one finished message (the
+behaviour before ADR-236); ``progressive``: each primary's beats are final when it settles, so
+they can be delivered then (no polish; the message is the deterministic assembly of the parts)."""
+DEFAULT_DELIVERY: Delivery = "whole"
+PROGRESSIVE_DELIVERY: Delivery = "progressive"
+DELIVERY_MODE_CONFLICT = "delivery_mode_conflict"
+"""#1112 (ADR-236): the 422 reason for ``delivery = progressive`` with ``interaction_mode =
+simultaneous``, whose tie-break can rewrite any primary after all of them rendered."""
+DELIVERY_EFFECTS_CONFLICT = "delivery_effects_conflict"
+"""#1113 (ADR-239): the 422 reason for a progressive turn on a story with a ``synchronous``
+write-capable provider's State, whose effects make a turn staged on its own (FR-EXT-16)."""
+Speculate = Literal["off", "on"]
+"""#1117 (ADR-240): next-speaker speculation in a sequential turn with several primaries.
+``off``: each primary renders after the one before it settles (the behaviour before ADR-240);
+``on``: the next primary's render starts while the one before it is checked, and is kept only
+when its prompt, rebuilt once that primary settles, is byte-identical."""
+DEFAULT_SPECULATE: Speculate = "off"
+SPECULATE_ON: Speculate = "on"
+MAX_PRIMARIES_LIMIT = 6
+"""The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
+the highest ``max_primaries``."""
 IllustrationMode = Literal["on_request", "auto"]
 """FR-IMG-6 (#265): whether a story's images are made only when the consumer asks
 (``on_request``) or also automatically at the points a render marks (``auto``)."""
@@ -456,6 +484,46 @@ class StorySettings(BaseModel):
     reactive character's narrated speech escalates it to a primary render instead (FR-MULTI-10).
     A request overrides it. Prospective."""
 
+    primary_selection: Annotated[PrimarySelection, PROSPECTIVE] = DEFAULT_PRIMARY_SELECTION
+    """Which of a per-character turn's requested characters render as primaries (#1110,
+    ADR-232; FR-MULTI-9,10): ``requested`` (the default) renders every one; ``addressed``
+    renders those the player's input names or addresses (a vocative, ``@name``, or the name in
+    the text) plus the turn actor, in request order, and the first requested one when it
+    addresses nobody. The others react through attributed reactive narration and escalate as
+    any reactive character does. Deterministic: no model call. No effect under ``combined``
+    renders or Lite. Genesis keeps the scenario's value inactive until the story runs
+    per-character renders. Prospective."""
+
+    max_primaries: Annotated[StrictInt | None, PROSPECTIVE] = Field(
+        default=None, ge=1, le=MAX_PRIMARIES_LIMIT
+    )
+    """The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the
+    default): every selected one. Applied after ``primary_selection``, keeping the earliest in
+    request order; the rest react. A fixed ``primary`` or a request's ``primary`` role
+    override is never cut. No effect under ``combined`` renders or Lite. Prospective."""
+
+    delivery: Annotated[Delivery, PROSPECTIVE] = DEFAULT_DELIVERY
+    """How a structured turn is delivered (#1112, ADR-236; FR-RESP-1, FR-MULTI-11): ``whole``
+    (the default) answers one finished message, as before; under ``progressive`` each
+    primary's beats are final when it settles (its repair, State settlement, perception
+    validation and due-event cut run over its own beats then, and a later beat that conflicts
+    with a settled one is the one repaired), the audience filter is forward-only, there is no
+    polish, and the message is the deterministic assembly of the settled parts. Valid only with
+    ``interaction_mode = sequential``: with ``simultaneous`` (the story's, a scenario value kept
+    ``inactive``, or a request's) it is 422 ``validation_error`` (``reason:
+    delivery_mode_conflict``). No effect under Lite. Prospective."""
+
+    speculate: Annotated[Speculate, PROSPECTIVE] = DEFAULT_SPECULATE
+    """Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a
+    ``sequential`` turn with several primaries, the next primary's render and first output
+    check start while the one before it is being checked, against that one's unchecked beats,
+    paid only from what no reservation holds (the least important optional work). Once the
+    earlier primary settles, the next one's prompt is rebuilt: the early render is kept only
+    when the prompt is byte-identical (the call the sequential path would have made), and is
+    discarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)
+    renders each primary after the one before it settles. No effect in a ``simultaneous``
+    turn, with one primary, or under Lite. Prospective."""
+
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the
     owner's round-two decision): ``character`` (the default) applies the audience filter, so a
@@ -534,6 +602,17 @@ class StorySettings(BaseModel):
     setting, not an accounting limit (the image limits are the deployment's and the catalog
     entries', #262); 0 turns automatic illustration off. Prospective."""
 
+    @model_validator(mode="after")
+    def _progressive_is_sequential(self) -> StorySettings:
+        """#1112 (ADR-236): ``progressive`` delivery refuses a ``simultaneous`` interaction
+        mode, the story's own or the scenario's kept ``inactive``."""
+        if self.delivery == PROGRESSIVE_DELIVERY and simultaneous_mode(self):
+            raise PydanticCustomError(
+                DELIVERY_MODE_CONFLICT,
+                "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        return self
+
     @field_validator("default_output_viewpoint")
     @classmethod
     def _never_omniscient(cls, value: str | None) -> str | None:
@@ -549,6 +628,16 @@ class StorySettings(BaseModel):
         document = dict(value or {})
         document.update({k: v for k, v in columns.items() if k in COLUMN_SETTINGS})
         return cls.model_validate(document)
+
+
+def simultaneous_mode(story: StorySettings) -> bool:
+    """#1112: whether ``story``'s interaction mode is ``simultaneous``: its own setting, else
+    the scenario's genesis kept ``inactive`` (#122, read by a per-character turn, #181)."""
+    if story.interaction_mode is not None:
+        return story.interaction_mode == "simultaneous"
+    kept = (story.model_extra or {}).get("inactive")
+    entry = kept.get("interaction_mode") if isinstance(kept, Mapping) else None
+    return isinstance(entry, Mapping) and entry.get("value") == "simultaneous"
 
 
 class CharacterParticipation(BaseModel):
@@ -1493,6 +1582,7 @@ ENTAILMENT_MAX_RECORDS_LIMIT = 200
 
 
 DEFAULT_EXTRACTION_SHADOW_SAMPLE_RATE = 0.1
+DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE = 0.1
 DEFAULT_PROTECTED_INDEX_MAX = 5_000
 PROTECTED_INDEX_MAX_LIMIT = 100_000
 
@@ -1509,7 +1599,8 @@ class VerifySettings(BaseModel):
     ``deployment_state.settings``: the most rows one ``fact_neighborhood`` returns
     (``neighborhood_max_facts``) and the most holder records one entailment request carries
     (``entailment_max_records``), claim detection's shadow sample rate and protected-index
-    cap (#148), and the neighborhood size above which a repair is a ``cascade``
+    cap (#148), declared salience's shadow sample rate (#1108), and the neighborhood size
+    above which a repair is a ``cascade``
     (``cascade_threshold``, #151), and when a shadowed gate tightening may be promoted
     (``gate_promotion_min_cases`` escalations of the shape in its shadow window, of which a
     share of at least ``gate_promotion_min_agreement`` agreed with the model; #155). The gate,
@@ -1530,6 +1621,13 @@ class VerifySettings(BaseModel):
     )
     """The share of ``gated`` renders whose extraction still runs after the turn commits, to
     record what gating missed (FR-OBS-4; #148). Not quality-relevant: it changes no render."""
+    salience_shadow_sample_rate: Annotated[StrictFloat, PROSPECTIVE] = Field(
+        default=DEFAULT_SALIENCE_SHADOW_SAMPLE_RATE, ge=0.0, le=1.0
+    )
+    """The share of ``commitment.salience = declared`` turns whose model salience still runs
+    after the turn commits, to record the salient spans the render's declarations missed
+    (#1108, ADR-233; ``GET /admin/evals/salience-shadow``). Not quality-relevant: it changes no
+    render."""
     protected_index_max: Annotated[StrictInt, PROSPECTIVE] = Field(
         default=DEFAULT_PROTECTED_INDEX_MAX, ge=1, le=PROTECTED_INDEX_MAX_LIMIT
     )

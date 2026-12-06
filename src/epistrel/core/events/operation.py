@@ -917,13 +917,21 @@ class Operation:
         self._require_in_flight("record a stage of")
         self._stages.append({"stage": name, "status": status, "at": clock.now().isoformat()})
 
-    def stage_turn(self, name: str, status: str = "done") -> None:
+    def stage_turn(self, name: str, status: str = "done", **extra: Any) -> None:
         """#212: record one stage of a staged turn, ``{stage, status, at, revision}``; the
-        commit fills ``revision`` with the story's revision it leaves."""
+        commit fills ``revision`` with the story's revision it leaves. ``extra`` (#1113): ids
+        and counts a progressive turn's ``speaker`` stage carries (its ``character_id`` and
+        ``part``)."""
         self._require_in_flight("record a stage of")
         self.drop_turn_stages(name)
         self._stages.append(
-            {"stage": name, "status": status, "at": clock.now().isoformat(), "revision": None}
+            {
+                "stage": name,
+                "status": status,
+                "at": clock.now().isoformat(),
+                "revision": None,
+                **extra,
+            }
         )
 
     def drop_turn_stages(self, name: str | None = None) -> None:
@@ -968,7 +976,12 @@ class Operation:
                     await set_lock_timeout(conn)
                     await self._write(conn, decide)
         except RevalidationRequired:
-            self._reset_position()
+            if self._continuing:
+                # #1113 (ADR-236): a progressive turn's later stage keeps the turn's position
+                # (its earlier stages committed) and stays in flight, to regenerate from here.
+                self._keep_continued()
+            else:
+                self._reset_position()
             await self._record_attempts()
             raise
         except BaseException as exc:
@@ -1044,6 +1057,16 @@ class Operation:
         else:
             await self._finish(_failure_status(error), error)
 
+    def drop_continuation(self) -> None:
+        """#1114 (ADR-241): give up the stage ``reopen`` began (a progressive turn's settlement
+        that failed): nothing staged for it is written and the operation stays committed as its
+        previous stage left it. A no-op when no continuation is open."""
+        if self._continuing:
+            self._staged.clear()
+            self._commit_steps.clear()
+            self._stages = []
+            self._restore_continued()
+
     def _restore_continued(self) -> None:
         """#212: a continuation that did not commit leaves the operation committed as it was."""
         (
@@ -1057,6 +1080,19 @@ class Operation:
         ) = self._continued
         self._continuing = False
         self.status = OperationStatus.COMMITTED
+
+    def _keep_continued(self) -> None:
+        """#1113: a continuation the revalidation refused keeps the turn's committed position
+        and stays in flight (``restart`` then regenerates the stage)."""
+        (
+            self.narrative_turn,
+            self.turn_variant,
+            self.parent_variant,
+            self.tx_time,
+            self.timeline_revision,
+            self.seqs,
+            _,
+        ) = self._continued
 
     def _reset_position(self) -> None:
         self.narrative_turn = self.turn_variant = self.parent_variant = self.tx_time = None
@@ -1793,6 +1829,8 @@ class Operation:
         self._wake()
 
     def _wake(self) -> None:
-        """Wake this process's waiters and drainer for the story (#63)."""
+        """Wake this process's waiters and drainer for the story (#63), and (#1115) the
+        delivery streams and long polls of this operation."""
         if self.story_id is not None and (self.holds_turn_slot or self.queued):
             turn_gate.wakeups.wake(self.story_id)
+        turn_gate.progress.wake(self.operation_id)

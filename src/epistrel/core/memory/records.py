@@ -1178,6 +1178,8 @@ async def write_consolidated(
     ids = tuple(str(r["id"]) for r in written)
     inputs = sorted(set(covered))
     if inputs:
+        # #1124: the rows' locks in id order first, the order every memory writer takes them.
+        await lock_in_id_order(conn, story_id, inputs)
         await conn.execute(
             update(memories)
             .where(memories.c.story_id == story_id, memories.c.id.in_(inputs))
@@ -1672,6 +1674,33 @@ class HistoryBeat:
     moves: tuple[tuple[str, str | None], ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Preview:
+    """#1117 (ADR-240): beats of turn ``turn`` not committed yet, read by ``working_memory`` as
+    though they were (a speculative render of a ``progressive`` turn reads the earlier
+    primary's beats as its stage commit will leave them: after the turn's committed beats, in
+    beat order, routed with the turn's). A beat the turn has committed meanwhile is read once,
+    as stored."""
+
+    turn: int
+    beats: tuple[HistoryBeat, ...] = ()
+
+    def kept_for(self, character_id: str | None, have: set[int]) -> list[WorkingBeat]:
+        """The unrouted window's preview beats: those not committed yet (``have``: the turn's
+        committed beat numbers), filtered as ``_committed_memory`` filters stored beats (a
+        ``latent`` and another character's ``think`` are not perceived)."""
+        return [
+            h.beat
+            for h in self.beats
+            if h.beat.beat not in have
+            and (
+                character_id is None
+                or h.beat.kind in ("say", "do", "narration")
+                or (h.beat.kind == "think" and h.beat.character_id == character_id)
+            )
+        ]
+
+
 def _route_kind(kind: BeatKind) -> perception.RouteKind:
     return kind
 
@@ -1757,6 +1786,7 @@ async def _routed_memory(
     n: int,
     level: perception.Level,
     scene_loader: SceneLoader | None,
+    preview: Preview | None = None,
 ) -> list[WorkingBeat]:
     """``working_memory``'s viewpoint-filtered window (see the module docstring)."""
     if scene_loader is None:
@@ -1781,7 +1811,11 @@ async def _routed_memory(
     names = await _names(conn, story_id)
     places = await _place_names(conn, story_id)
     window: list[WorkingBeat] = []
-    for turn in [int(t) for t in found_turns]:
+    scanned = [int(t) for t in found_turns]
+    if preview is not None and preview.beats and preview.turn not in scanned:
+        # #1117: the turn in progress is the newest, as its stage commit will make it.
+        scanned = [preview.turn, *scanned][: max(1, SCAN_TURNS_PER_BEAT * n)]
+    for turn in scanned:
         rows = await conn.execute(
             select(
                 e.c.id,
@@ -1801,6 +1835,10 @@ async def _routed_memory(
         for row in rows:
             stored = perception.Qualifiers.of((row.payload or {}).get("perception"))
             beats += [HistoryBeat(b, stored) for b in _working(row)]
+        if preview is not None and turn == preview.turn:
+            have = {int(h.beat.beat or 0) for h in beats}
+            beats += [h for h in preview.beats if int(h.beat.beat or 0) not in have]
+            beats.sort(key=lambda h: int(h.beat.beat or 0))
         for index, item in enumerate(beats):
             last = index == len(beats) - 1 or beats[index + 1].beat.beat != item.beat.beat
             committed = moves.get(int(item.beat.beat or 0))
@@ -1829,13 +1867,15 @@ async def working_memory(
     level: perception.Level = perception.NONE,
     scene_loader: SceneLoader | None = None,
     stage: StagedWindow | None = None,
+    preview: Preview | None = None,
 ) -> list[WorkingBeat]:
     """The last ``n`` beats of the active timeline at or before ``through_position`` (the head
     when ``None``), oldest first, as ``character_id`` perceives them at perception ``level``
     (see the module docstring: ``none`` and ``character_id=None`` read as M4 did; above it, the
     window is re-routed). Read from ``events``; nothing is stored. ``stage`` (#174): the turn's
     staged beats as the character perceived them (routed over the turn's scene) follow the
-    window, flagged ``staged`` and not counted in ``n``."""
+    window, flagged ``staged`` and not counted in ``n``. ``preview`` (#1117): beats of the turn
+    in progress read as committed (``Preview``)."""
     window = await _committed_memory(
         conn,
         story_id,
@@ -1844,6 +1884,7 @@ async def working_memory(
         n,
         level=level,
         scene_loader=scene_loader,
+        preview=preview,
     )
     if stage is None or character_id is None:
         return window
@@ -1872,12 +1913,13 @@ async def _committed_memory(
     *,
     level: perception.Level,
     scene_loader: SceneLoader | None,
+    preview: Preview | None = None,
 ) -> list[WorkingBeat]:
     if n < 1:
         return []
     if character_id is not None and level != perception.NONE:
         return await _routed_memory(
-            conn, story_id, character_id, through_position, n, level, scene_loader
+            conn, story_id, character_id, through_position, n, level, scene_loader, preview
         )
     e, o = events, operations
     where = _beat_where(story_id, through_position)
@@ -1904,6 +1946,10 @@ async def _committed_memory(
         .limit(n)
     )
     beats = [b for row in reversed(found.all()) for b in _working(row)]
+    if preview is not None:
+        # #1117: the preview's beats are the newest (the turn in progress), after its stored.
+        have = {int(b.beat or 0) for b in beats if b.narrative_turn == preview.turn}
+        beats += preview.kept_for(character_id, have)
     return beats[-n:]
 
 
@@ -1983,6 +2029,21 @@ async def has_unscored(conn: AsyncConnection, story_id: str) -> bool:
         )
     )
     return bool(found)
+
+
+async def lock_in_id_order(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> None:
+    """#1124: take the row locks of the memories ``ids`` in id order (``SELECT … ORDER BY id
+    FOR UPDATE``) before a multi-row ``UPDATE … WHERE id IN (…)``, whose own lock order is the
+    plan's scan order. Every memory writer locks in id order (``set_importance`` and the vector
+    writes go row by row in id order), and a retrieval's touch never waits on a lock, so two
+    of them cannot deadlock on the same rows."""
+    if ids:
+        await conn.execute(
+            select(memories.c.id)
+            .where(memories.c.story_id == story_id, memories.c.id.in_(sorted(set(ids))))
+            .order_by(memories.c.id)
+            .with_for_update()
+        )
 
 
 async def set_importance(conn: AsyncConnection, story_id: str, scores: Mapping[str, float]) -> int:
@@ -2135,6 +2196,7 @@ __all__ = [
     "MemoryHook",
     "MemoryOperation",
     "Position",
+    "Preview",
     "SceneLoader",
     "SeedMemory",
     "StagedWindow",
@@ -2148,6 +2210,7 @@ __all__ = [
     "follow_messages",
     "half_life_turns",
     "has_unscored",
+    "lock_in_id_order",
     "memories_by_id",
     "memories_linked",
     "memories_through",

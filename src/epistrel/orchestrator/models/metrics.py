@@ -9,7 +9,7 @@ Every model call attempt the Model Access Layer makes is recorded once, by
   the endpoint reports no usage), ``epistrel_model_cost_total{purpose,model}`` (USD, only when
   the endpoint reports ``usage.cost``), and ``epistrel_model_latency_seconds{purpose}``.
 - **A ``model_call`` span** (#74), a child of the current span, with purpose, model, attempt and
-  outcome.
+  outcome, and ``epistrel.reasoning_tokens`` when the provider reported a count (#1120).
 - **The call log of the operation in progress** (``recording()``): a list of ``ModelCall``
   entries the turn's response returns as ``model_calls``. #57's ``respond`` and #69's turn
   report read the same log.
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
@@ -101,8 +101,10 @@ class ModelCall(BaseModel):
         "`render` (a character's render), `narrator` (the narrator's render), `extraction`, "
         "`composed` (the composed message's claim detection), `guardrail`, `salience`, "
         "`entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, "
-        "`director_tiebreak`, `age_repair`, or the call's purpose for a call no stage "
-        "names. Absent for a call made outside a turn's budget.",
+        "`director_tiebreak`, `age_repair`, `speculation` (#1117: a discarded next-speaker "
+        "speculation's call, or an adopted one's context call; no part of the turn), or the "
+        "call's purpose for a call no stage names. Absent for a call made outside a turn's "
+        "budget.",
     )
     probe: bool = Field(
         default=False,
@@ -142,6 +144,23 @@ def recording() -> Iterator[CallLog]:
         yield log
     finally:
         CALL_LOG.reset(token)
+
+
+def merge(logs: Iterable[CallLog]) -> None:
+    """#1116: add the calls of concurrent branches' own logs (each ran in its own
+    ``recording()``) to the current operation's log, branch by branch in the order given, not
+    the order the calls finished in, so ``model_calls`` keeps its documented order. The
+    operation's first call is the earliest of theirs and its own. Nothing outside
+    ``recording()``."""
+    outer = CALL_LOG.get()
+    if outer is None:
+        return
+    for log in logs:
+        if log.first_started is not None and (
+            outer.first_started is None or log.first_started < outer.first_started
+        ):
+            outer.first_started = log.first_started
+        outer.calls.extend(log.calls)
 
 
 def calls_so_far() -> int:
@@ -190,8 +209,10 @@ def outcome_of(error: BaseException) -> Outcome:
     return "cancelled"
 
 
-def record(call: ModelCall) -> None:
-    """Count ``call`` in the metrics and append it to the operation's log, if one is open."""
+def record(call: ModelCall, *, reasoning_tokens: int | None = None) -> None:
+    """Count ``call`` in the metrics and append it to the operation's log, if one is open.
+    ``reasoning_tokens`` (#1120: the provider's hidden-reasoning share of ``tokens_out``, when it
+    reports one) goes on the span only, as a number."""
     model = model_label(call.model)
     purpose = purpose_label(call.purpose)
     MODEL_CALLS.labels(purpose, model, call.outcome).inc()
@@ -200,17 +221,16 @@ def record(call: ModelCall) -> None:
     if call.cost is not None and call.cost >= 0:
         MODEL_COST.labels(purpose, model).inc(call.cost)
     MODEL_LATENCY.labels(purpose).observe(call.latency_ms / 1000)
-    # A child span of whatever is current (the turn, the job): identifiers only (#74).
-    tracing.finished_span(
-        "model_call",
-        call.latency_ms / 1000,
-        {
-            "epistrel.purpose": purpose,
-            "epistrel.model": model,
-            "epistrel.attempt": call.attempt,
-            "epistrel.outcome": call.outcome,
-        },
-    )
+    # A child span of whatever is current (the turn, the job): identifiers and counts only (#74).
+    attributes: dict[str, str | int] = {
+        "epistrel.purpose": purpose,
+        "epistrel.model": model,
+        "epistrel.attempt": call.attempt,
+        "epistrel.outcome": call.outcome,
+    }
+    if reasoning_tokens is not None:
+        attributes["epistrel.reasoning_tokens"] = int(reasoning_tokens)
+    tracing.finished_span("model_call", call.latency_ms / 1000, attributes)
     log = CALL_LOG.get()
     if log is not None:
         log.calls.append(call)
@@ -234,6 +254,7 @@ __all__ = [
     "Outcome",
     "call_started",
     "calls_so_far",
+    "merge",
     "model_label",
     "model_seconds_since",
     "outcome_of",

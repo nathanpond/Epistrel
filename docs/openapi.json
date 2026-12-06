@@ -5460,6 +5460,67 @@
         "title": "CharacterPatch",
         "type": "object"
       },
+      "CharacterPlacementBody": {
+        "description": "The placement: the character, the place, the ``located_at`` fact written\n(``fact_id``), the fact versions it closed (``superseded``: the previous placement), the\nslot operation and its ``position``, and the story's revision.",
+        "properties": {
+          "character_id": {
+            "title": "Character Id",
+            "type": "string"
+          },
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "place_id": {
+            "title": "Place Id",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Position",
+            "type": "object"
+          },
+          "superseded": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Superseded",
+            "type": "array"
+          },
+          "timeline_revision": {
+            "title": "Timeline Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeline_revision",
+          "character_id",
+          "place_id",
+          "fact_id",
+          "superseded",
+          "operation_id",
+          "position"
+        ],
+        "title": "CharacterPlacementBody",
+        "type": "object"
+      },
       "CharacterPublicCard": {
         "additionalProperties": false,
         "description": "What a player browsing the catalog may see (FR-CAT-2): the name, a public description\n(never seeded into a story) and the images.",
@@ -7364,6 +7425,25 @@
         "title": "CreatedCharacterBody",
         "type": "object"
       },
+      "CreatedPlaceBody": {
+        "description": "A place a blank story was created with (#943): its entity id and name.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CreatedPlaceBody",
+        "type": "object"
+      },
       "CreationCounts": {
         "additionalProperties": false,
         "description": "How many errors, merge ``conflicts`` (always 0 under Lite, which detects none: FR-SCN-7;\na structured creation's ``merge_conflict`` entries, #149) and warnings the creation found,\nand what it deferred and left inactive, by field class and capability (#122). A structured\ncreation adds ``materialized``: its entries by outcome (absent under Lite).",
@@ -7626,6 +7706,16 @@
             "description": "The viewpoint a read or respond falls back to when the request names none and has no\nactor (FR-RESP-12): ``character:<id>``, never ``omniscient`` (#59 resolves it).\nInterpretive: a Lite turn depends on it (#64).",
             "title": "Default Output Viewpoint"
           },
+          "delivery": {
+            "default": "whole",
+            "description": "How a structured turn is delivered (#1112, ADR-236; FR-RESP-1, FR-MULTI-11): ``whole``\n(the default) answers one finished message, as before; under ``progressive`` each\nprimary's beats are final when it settles (its repair, State settlement, perception\nvalidation and due-event cut run over its own beats then, and a later beat that conflicts\nwith a settled one is the one repaired), the audience filter is forward-only, there is no\npolish, and the message is the deterministic assembly of the settled parts. Valid only with\n``interaction_mode = sequential``: with ``simultaneous`` (the story's, a scenario value kept\n``inactive``, or a request's) it is 422 ``validation_error`` (``reason:\ndelivery_mode_conflict``). No effect under Lite. Prospective.",
+            "enum": [
+              "whole",
+              "progressive"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
           "directive_support": {
             "default": "support",
             "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off. Genesis copies the scenario's\n``story_settings_defaults.directive_support``.",
@@ -7686,6 +7776,21 @@
             "title": "Max Auto Images Per Turn",
             "type": "integer"
           },
+          "max_primaries": {
+            "anyOf": [
+              {
+                "maximum": 6,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the\ndefault): every selected one. Applied after ``primary_selection``, keeping the earliest in\nrequest order; the rest react. A fixed ``primary`` or a request's ``primary`` role\noverride is never cut. No effect under ``combined`` renders or Lite. Prospective.",
+            "title": "Max Primaries"
+          },
           "player_authority": {
             "default": "own_character",
             "description": "The player's authority over the other characters (FR-RESP-11; #180; the owner's default\n``own_character``): under ``own_character`` player input describing another character's\nactions, speech or thoughts is a request that character's render resolves (it may comply or\nrefuse), and nothing of theirs is recorded from the input; under ``co_author`` the player\nmay narrate their observable actions, recorded as theirs and checked against their\nviewpoint where partitions are on, and never their ``think``. Lite: an instruction in the\nprompt only. Genesis copies the scenario's ``story_settings_defaults.player_authority``.\nInterpretive: a structured turn's handling of its input depends on it (#64).",
@@ -7704,6 +7809,16 @@
               "story"
             ],
             "title": "Player View",
+            "type": "string"
+          },
+          "primary_selection": {
+            "default": "requested",
+            "description": "Which of a per-character turn's requested characters render as primaries (#1110,\nADR-232; FR-MULTI-9,10): ``requested`` (the default) renders every one; ``addressed``\nrenders those the player's input names or addresses (a vocative, ``@name``, or the name in\nthe text) plus the turn actor, in request order, and the first requested one when it\naddresses nobody. The others react through attributed reactive narration and escalate as\nany reactive character does. Deterministic: no model call. No effect under ``combined``\nrenders or Lite. Genesis keeps the scenario's value inactive until the story runs\nper-character renders. Prospective.",
+            "enum": [
+              "requested",
+              "addressed"
+            ],
+            "title": "Primary Selection",
             "type": "string"
           },
           "prune_policy": {
@@ -7762,6 +7877,16 @@
             "default": null,
             "description": "How a ``simultaneous`` turn settles two primaries' conflicting actions on one object\n(FR-MULTI-8; #175): ``request_order`` (the earlier-named primary's action stands),\n``director`` (one optional narrator call chooses the winner; request order when it cannot\nbe made) or ``state:<name>`` (a numeric State of the story; #188).\n``None``: ``request_order``. The loser's action is repaired in character as an attempt. A\nrequest overrides it. Prospective.",
             "title": "Simultaneous Tie Break"
+          },
+          "speculate": {
+            "default": "off",
+            "description": "Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a\n``sequential`` turn with several primaries, the next primary's render and first output\ncheck start while the one before it is being checked, against that one's unchecked beats,\npaid only from what no reservation holds (the least important optional work). Once the\nearlier primary settles, the next one's prompt is rebuilt: the early render is kept only\nwhen the prompt is byte-identical (the call the sequential path would have made), and is\ndiscarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)\nrenders each primary after the one before it settles. No effect in a ``simultaneous``\nturn, with one primary, or under Lite. Prospective.",
+            "enum": [
+              "off",
+              "on"
+            ],
+            "title": "Speculate",
+            "type": "string"
           },
           "turn_concurrency": {
             "default": "reject",
@@ -8069,6 +8194,59 @@
           "cause"
         ],
         "title": "DegradationBody",
+        "type": "object"
+      },
+      "DeliveredPartBody": {
+        "description": "#1115 (ADR-236, ADR-242): one delivered part of a progressive turn (a\n``speaker_delivered`` event's data): the primary whose speaker stage committed it (null: the\nfollow-up narrator's part), its beats for the viewpoint (FR-RESP-13: a beat the viewpoint\ndid not perceive is absent, an envelope is itself), their deterministic assembly and the\nstory's timeline revision once the stage committed.",
+        "properties": {
+          "beats": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OmniscientHistoryItemModel"
+                },
+                {
+                  "$ref": "#/components/schemas/HistoryItemModel"
+                }
+              ]
+            },
+            "title": "Beats",
+            "type": "array"
+          },
+          "character_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character Id"
+          },
+          "message_part": {
+            "title": "Message Part",
+            "type": "string"
+          },
+          "timeline_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeline Revision"
+          }
+        },
+        "required": [
+          "character_id",
+          "beats",
+          "message_part",
+          "timeline_revision"
+        ],
+        "title": "DeliveredPartBody",
         "type": "object"
       },
       "Depicted": {
@@ -9055,9 +9233,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -9818,9 +9998,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -10864,9 +11046,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -17929,9 +18113,11 @@
                             "anyOf": [
                               {
                                 "default": "rules",
+                                "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                                 "enum": [
                                   "rules",
-                                  "rules_and_model"
+                                  "rules_and_model",
+                                  "declared"
                                 ],
                                 "title": "Salience",
                                 "type": "string"
@@ -20788,9 +20974,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -23007,7 +23195,7 @@
                 "type": "null"
               }
             ],
-            "description": "The turn stage the call's budget charged it to (#456), from the budget's per-kind accounting (`turn_report.budget.used_by_kind` counts the same keys): `render` (a character's render), `narrator` (the narrator's render), `extraction`, `composed` (the composed message's claim detection), `guardrail`, `salience`, `entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, `director_tiebreak`, `age_repair`, or the call's purpose for a call no stage names. Absent for a call made outside a turn's budget.",
+            "description": "The turn stage the call's budget charged it to (#456), from the budget's per-kind accounting (`turn_report.budget.used_by_kind` counts the same keys): `render` (a character's render), `narrator` (the narrator's render), `extraction`, `composed` (the composed message's claim detection), `guardrail`, `salience`, `entailment`, `testimony`, `repair`, `polish`, `follow_up`, `director_order`, `director_tiebreak`, `age_repair`, `speculation` (#1117: a discarded next-speaker speculation's call, or an adopted one's context call; no part of the turn), or the call's purpose for a call no stage names. Absent for a call made outside a turn's budget.",
             "title": "Stage"
           },
           "tokens_in": {
@@ -23426,6 +23614,17 @@
               }
             ],
             "title": "Max Tokens"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reasoning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's hidden reasoning (#1120): `off`, `low`, `medium` or `high`; `null` keeps the endpoint's default (api.anthropic.com: off). Sent to api.anthropic.com and api.deepseek.com (`off` only) and openrouter.ai (`off` and the levels); any other endpoint is sent nothing for it, and the configuration logs a warning."
           },
           "seed": {
             "anyOf": [
@@ -24549,6 +24748,19 @@
             ],
             "title": "Batch Operation Ids"
           },
+          "budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's budget report (`max_calls`, `reserved`, `used`, `used_by_kind`, ...). Null until the turn's report is written, and for any other operation.",
+            "title": "Budget"
+          },
           "committed_at": {
             "anyOf": [
               {
@@ -24582,6 +24794,48 @@
                 "type": "null"
               }
             ]
+          },
+          "degradation": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's final degradation steps (codes; a progressive turn's once its settlement ran, `settlement_incomplete` when it failed). Null until the turn's report is written, and for any other operation.",
+            "title": "Degradation"
+          },
+          "delivered": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeliveredPartBody"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1115: a progressive turn's delivered parts for the read's viewpoint, and on a long poll (`wait`) any turn's (`[]` for a `whole` turn); absent otherwise.",
+            "title": "Delivered"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's elapsed time, its settlement included. Null until the turn's report is written, and for any other operation.",
+            "title": "Elapsed Ms"
           },
           "eval_hooks": {
             "anyOf": [
@@ -24645,6 +24899,22 @@
             ],
             "description": "#698 (FR-PROF-18): the deferred genesis content the operation materialized (a backfill's operation, or a configuration change's control operation): to a read naming `omniscient`, the full report (`counts` by capability, `by_outcome`, `conflicts`, and `entries`: each item's `field_ref`, `location` and `outcomes`, a merge loser's `winner`, `loser` and `rule`); to any other read, its card (`counts`, `by_outcome`, `conflicts`). Absent for any other operation.",
             "title": "Materialization"
+          },
+          "model_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1114: a committed turn's model calls, as its response reports them (`purpose`, `model`, `attempt`, `outcome`, `latency_ms`, tokens, `stage`). Null until the turn's report is written, and for any other operation.",
+            "title": "Model Calls"
           },
           "narrative_turn": {
             "anyOf": [
@@ -25442,9 +25712,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -27026,6 +27298,90 @@
         "title": "PinnedMemoriesWritten",
         "type": "object"
       },
+      "PlaceCreatedBody": {
+        "description": "The new place: its entity ``id`` and ``name``, the slot operation that created it and\nits ``position`` (``{turn, variant, slot_k, beat, step}``), and the story's revision.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Position",
+            "type": "object"
+          },
+          "timeline_revision": {
+            "title": "Timeline Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeline_revision",
+          "id",
+          "name",
+          "operation_id",
+          "position"
+        ],
+        "title": "PlaceCreatedBody",
+        "type": "object"
+      },
+      "PlaceSpec": {
+        "additionalProperties": false,
+        "description": "A place to create: its ``name`` (its canonical name and an alias) and optional\n``descriptors``, the words a description of it matches (\"hut\", \"beach\"); the name's own\nwords are descriptors already.",
+        "examples": [
+          {
+            "descriptors": [
+              "camp",
+              "beach"
+            ],
+            "name": "Reef Camp"
+          }
+        ],
+        "properties": {
+          "descriptors": {
+            "items": {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Descriptors",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PlaceSpec",
+        "type": "object"
+      },
       "PlacementBody": {
         "description": "Where the entity is: at a ``location`` (with the places that contain it, nearest\nfirst, ``within``) or in a ``container`` (the entity holding it); the valid-time bounds and,\nfor ``omniscient``, the canon fact behind it.",
         "properties": {
@@ -27099,6 +27455,27 @@
           "source_fact_id"
         ],
         "title": "PlacementBody",
+        "type": "object"
+      },
+      "PlacementRequest": {
+        "additionalProperties": false,
+        "description": "``PUT /stories/{id}/characters/{cid}/placement``: the place the character is at from the\nnext turn on (a ``place`` entity of the story).",
+        "examples": [
+          {
+            "place_id": "01J9Z8Q4N5V6W7X8Y9Z0A1B2C9"
+          }
+        ],
+        "properties": {
+          "place_id": {
+            "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+            "title": "Place Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place_id"
+        ],
+        "title": "PlacementRequest",
         "type": "object"
       },
       "PlannedReveal": {
@@ -28434,9 +28811,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -29311,9 +29690,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -30385,9 +30766,11 @@
                         "anyOf": [
                           {
                             "default": "rules",
+                            "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                             "enum": [
                               "rules",
-                              "rules_and_model"
+                              "rules_and_model",
+                              "declared"
                             ],
                             "title": "Salience",
                             "type": "string"
@@ -31779,9 +32162,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -32607,9 +32992,11 @@
                       },
                       "salience": {
                         "default": "rules",
+                        "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                         "enum": [
                           "rules",
-                          "rules_and_model"
+                          "rules_and_model",
+                          "declared"
                         ],
                         "title": "Salience",
                         "type": "string"
@@ -35092,7 +35479,7 @@
           },
           "deadline_ms": {
             "default": 60000,
-            "description": "The call's deadline, from its start, the input gate included (default 60 000, at most 300 000). Once it passes, the call is 503 `model_unavailable` with `details.reason: deadline`.",
+            "description": "The call's deadline, from its start, the input gate included (default 60 000, at most 300 000). Once it passes, the call is 504 `turn_deadline_exceeded` with `details.elapsed_ms`, `model_calls`, `deadline_s` and `stage`.",
             "maximum": 300000.0,
             "minimum": 1.0,
             "title": "Deadline Ms",
@@ -36642,6 +37029,17 @@
         "title": "ReadSetBody",
         "type": "object"
       },
+      "Reasoning": {
+        "description": "A model's hidden-reasoning setting on a model-config row (#1120, ADR-224): `off` turns reasoning off where the endpoint supports it; `low`, `medium` and `high` ask for that effort where it does; unset keeps the endpoint's default behaviour.",
+        "enum": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "Reasoning",
+        "type": "string"
+      },
       "RebuildQueuedResponse": {
         "description": "The ``rebuild_projections`` job a large story's rebuild was handed to (202), with the\nstory's revision when it was queued.",
         "properties": {
@@ -37448,6 +37846,16 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "incomplete": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnIncompleteBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "interaction_mode": {
             "anyOf": [
@@ -38646,6 +39054,16 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "incomplete": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnIncompleteBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "interaction_mode": {
             "anyOf": [
@@ -40156,6 +40574,113 @@
           "duration_s"
         ],
         "title": "RunEstimate",
+        "type": "object"
+      },
+      "SalienceShadowBody": {
+        "additionalProperties": false,
+        "description": "What declared salience missed, and the declarations counted beside it.",
+        "properties": {
+          "backstop_beats": {
+            "description": "Beats the `salience_detection` backstop read.",
+            "title": "Backstop Beats",
+            "type": "integer"
+          },
+          "backstop_calls": {
+            "description": "Renders that called the backstop.",
+            "title": "Backstop Calls",
+            "type": "integer"
+          },
+          "declared": {
+            "description": "The spans their renders declared, located in the beats.",
+            "title": "Declared",
+            "type": "integer"
+          },
+          "declared_turns": {
+            "description": "Turns under `declared` salience in the window.",
+            "title": "Declared Turns",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Samples whose `salience_detection` call failed.",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "miss_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Missed spans over the model's salient spans; `null` when it found none.",
+            "title": "Miss Rate"
+          },
+          "missed": {
+            "description": "Those no span the sampled turn took covered.",
+            "title": "Missed",
+            "type": "integer"
+          },
+          "model_salient": {
+            "description": "The salient spans the samples' model salience found.",
+            "title": "Model Salient",
+            "type": "integer"
+          },
+          "pending": {
+            "description": "Samples enqueued and not yet run.",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "samples": {
+            "description": "Sampled `declared` turns whose model salience ran.",
+            "title": "Samples",
+            "type": "integer"
+          },
+          "story_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Id"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "unlocated": {
+            "description": "Declared spans not found in their beat (dropped).",
+            "title": "Unlocated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "story_id",
+          "samples",
+          "failed",
+          "pending",
+          "model_salient",
+          "missed",
+          "miss_rate",
+          "declared_turns",
+          "declared",
+          "unlocated",
+          "backstop_beats",
+          "backstop_calls"
+        ],
+        "title": "SalienceShadowBody",
         "type": "object"
       },
       "SanitizeRequest": {
@@ -44060,9 +44585,11 @@
                   },
                   "salience": {
                     "default": "rules",
+                    "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                     "enum": [
                       "rules",
-                      "rules_and_model"
+                      "rules_and_model",
+                      "declared"
                     ],
                     "title": "Salience",
                     "type": "string"
@@ -44810,6 +45337,13 @@
             "minimum": 0.0,
             "title": "Rewrite Stale Retries",
             "type": "integer"
+          },
+          "salience_shadow_sample_rate": {
+            "default": 0.1,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Salience Shadow Sample Rate",
+            "type": "number"
           },
           "staging_ttl": {
             "default": 3600,
@@ -45923,9 +46457,11 @@
                       },
                       "salience": {
                         "default": "rules",
+                        "description": "How salient references are found (FR-COMMIT-3; #146): ``rules`` (open-slot claims only, no\nmodel call), ``rules_and_model`` (plus one ``salience_detection`` call per render) or\n``declared`` (#1108, ADR-233: the render declares its salient spans; ``salience_detection``\nis a backstop called only for a beat with an open reference that declared nothing).",
                         "enum": [
                           "rules",
-                          "rules_and_model"
+                          "rules_and_model",
+                          "declared"
                         ],
                         "title": "Salience",
                         "type": "string"
@@ -46764,6 +47300,17 @@
               }
             ],
             "title": "Rewrite Stale Retries"
+          },
+          "salience_shadow_sample_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salience Shadow Sample Rate"
           },
           "staging_ttl": {
             "anyOf": [
@@ -53942,6 +54489,20 @@
               }
             ]
           },
+          "places": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CreatedPlaceBody"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Places"
+          },
           "report": {
             "anyOf": [
               {
@@ -55388,7 +55949,7 @@
         "properties": {
           "deadline_ms": {
             "default": 60000,
-            "description": "The call's deadline, from its start, the input gate and the viewpoint included (default 60 000, at most 300 000). Once it passes, the call is 503 `model_unavailable` with `details.reason: deadline`.",
+            "description": "The call's deadline, from its start, the input gate and the viewpoint included (default 60 000, at most 300 000). Once it passes, the call is 504 `turn_deadline_exceeded` with `details.elapsed_ms`, `model_calls`, `deadline_s` and `stage`.",
             "maximum": 300000.0,
             "minimum": 1.0,
             "title": "Deadline Ms",
@@ -55779,6 +56340,21 @@
             ],
             "title": "Default Output Viewpoint"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "whole",
+                  "progressive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery"
+          },
           "directive_support": {
             "anyOf": [
               {
@@ -55837,6 +56413,19 @@
             ],
             "title": "Max Auto Images Per Turn"
           },
+          "max_primaries": {
+            "anyOf": [
+              {
+                "maximum": 6.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Primaries"
+          },
           "player_authority": {
             "anyOf": [
               {
@@ -55874,6 +56463,21 @@
             "maxItems": 50,
             "title": "Policies",
             "type": "array"
+          },
+          "primary_selection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "addressed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Selection"
           },
           "reactive_interjections": {
             "anyOf": [
@@ -55921,6 +56525,21 @@
               }
             ],
             "title": "Simultaneous Tie Break"
+          },
+          "speculate": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speculate"
           },
           "turn_concurrency": {
             "anyOf": [
@@ -56044,6 +56663,23 @@
             "description": "The viewpoint a read or respond falls back to when the request names none and has no\nactor (FR-RESP-12): ``character:<id>``, never ``omniscient`` (#59 resolves it).\nInterpretive: a Lite turn depends on it (#64).",
             "title": "Default Output Viewpoint"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "whole",
+                  "progressive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How a structured turn is delivered (#1112, ADR-236; FR-RESP-1, FR-MULTI-11): ``whole``\n(the default) answers one finished message, as before; under ``progressive`` each\nprimary's beats are final when it settles (its repair, State settlement, perception\nvalidation and due-event cut run over its own beats then, and a later beat that conflicts\nwith a settled one is the one repaired), the audience filter is forward-only, there is no\npolish, and the message is the deterministic assembly of the settled parts. Valid only with\n``interaction_mode = sequential``: with ``simultaneous`` (the story's, a scenario value kept\n``inactive``, or a request's) it is 422 ``validation_error`` (``reason:\ndelivery_mode_conflict``). No effect under Lite. Prospective.",
+            "title": "Delivery"
+          },
           "directive_support": {
             "anyOf": [
               {
@@ -56125,6 +56761,21 @@
             "description": "How many illustration points of one turn are queued under ``illustration_mode = auto``\n(FR-IMG-6; #265), 0 to 4, default 1: the first in beat order, the rest dropped. A story\nsetting, not an accounting limit (the image limits are the deployment's and the catalog\nentries', #262); 0 turns automatic illustration off. Prospective.",
             "title": "Max Auto Images Per Turn"
           },
+          "max_primaries": {
+            "anyOf": [
+              {
+                "maximum": 6,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the\ndefault): every selected one. Applied after ``primary_selection``, keeping the earliest in\nrequest order; the rest react. A fixed ``primary`` or a request's ``primary`` role\noverride is never cut. No effect under ``combined`` renders or Lite. Prospective.",
+            "title": "Max Primaries"
+          },
           "player_authority": {
             "anyOf": [
               {
@@ -56174,6 +56825,23 @@
             "default": null,
             "description": "Upserts the story's own policies (never relaxing).",
             "title": "Policies"
+          },
+          "primary_selection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "addressed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Which of a per-character turn's requested characters render as primaries (#1110,\nADR-232; FR-MULTI-9,10): ``requested`` (the default) renders every one; ``addressed``\nrenders those the player's input names or addresses (a vocative, ``@name``, or the name in\nthe text) plus the turn actor, in request order, and the first requested one when it\naddresses nobody. The others react through attributed reactive narration and escalate as\nany reactive character does. Deterministic: no model call. No effect under ``combined``\nrenders or Lite. Genesis keeps the scenario's value inactive until the story runs\nper-character renders. Prospective.",
+            "title": "Primary Selection"
           },
           "prune_policy": {
             "anyOf": [
@@ -56245,6 +56913,23 @@
             "default": null,
             "description": "How a ``simultaneous`` turn settles two primaries' conflicting actions on one object\n(FR-MULTI-8; #175): ``request_order`` (the earlier-named primary's action stands),\n``director`` (one optional narrator call chooses the winner; request order when it cannot\nbe made) or ``state:<name>`` (a numeric State of the story; #188).\n``None``: ``request_order``. The loser's action is repaired in character as an attempt. A\nrequest overrides it. Prospective.",
             "title": "Simultaneous Tie Break"
+          },
+          "speculate": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Next-speaker speculation (#1117, ADR-240; FR-MULTI-11): under ``on``, in a\n``sequential`` turn with several primaries, the next primary's render and first output\ncheck start while the one before it is being checked, against that one's unchecked beats,\npaid only from what no reservation holds (the least important optional work). Once the\nearlier primary settles, the next one's prompt is rebuilt: the early render is kept only\nwhen the prompt is byte-identical (the call the sequential path would have made), and is\ndiscarded otherwise, the primary then rendering as under ``off``. ``off`` (the default)\nrenders each primary after the one before it settles. No effect in a ``simultaneous``\nturn, with one primary, or under Lite. Prospective.",
+            "title": "Speculate"
           },
           "turn_concurrency": {
             "anyOf": [
@@ -56416,6 +57101,15 @@
             "default": null,
             "description": "The story's owner principal (default: the requesting principal; never `system`). Recorded, never interpreted.",
             "title": "Owner"
+          },
+          "places": {
+            "description": "#943: places to create at genesis, each a `place` entity with no model call: `{name, descriptors?}`. The response answers their ids in request order. A name repeated among the places, or a cast member's, is 422 `validation_error` (`reason: duplicate`), ignoring case.",
+            "items": {
+              "$ref": "#/components/schemas/PlaceSpec"
+            },
+            "maxItems": 200,
+            "title": "Places",
+            "type": "array"
           },
           "provider_bindings": {
             "description": "The story's ids at its external-data providers (#204): `{provider: {external_ids}}`, each provider registered and each binding giving every `{binding.<key>}` its manifest uses (422 `binding_incomplete`).",
@@ -57578,6 +58272,50 @@
         "title": "TurnClockBody",
         "type": "object"
       },
+      "TurnIncompleteBody": {
+        "description": "#1113 (ADR-236): why a progressive turn ended ``incomplete`` (a code, never content)\nand the primaries whose speaker stages committed, in order.",
+        "properties": {
+          "delivered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Delivered",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "delivered"
+        ],
+        "title": "TurnIncompleteBody",
+        "type": "object"
+      },
+      "TurnIncompleteEvent": {
+        "description": "#1115: a ``turn_incomplete`` event's data: why the turn ended without completing (a\ncode: ``deadline``, ``budget``, ``interrupted``, ``timeline_changed``, ``abandoned``, or the\nfailure's error code) and the primaries whose speaker stages committed, in order.",
+        "properties": {
+          "delivered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Delivered",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "delivered"
+        ],
+        "title": "TurnIncompleteEvent",
+        "type": "object"
+      },
       "TurnMessageModel": {
         "description": "A turn's reply: its transcript row id and text.",
         "properties": {
@@ -57614,6 +58352,69 @@
           "to_turn"
         ],
         "title": "TurnRange",
+        "type": "object"
+      },
+      "TurnSettledEvent": {
+        "description": "#1115: a ``turn_settled`` event's data: the turn's final counters, from its turn report\nonce its slot was given back (a counter the report lacks is ``[]`` or null).",
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "degradation": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Degradation",
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Ms"
+          },
+          "model_calls": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Model Calls",
+            "type": "array"
+          },
+          "time_to_first_delivery_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Delivery Ms"
+          }
+        },
+        "required": [
+          "degradation",
+          "model_calls",
+          "budget",
+          "elapsed_ms",
+          "time_to_first_delivery_ms"
+        ],
+        "title": "TurnSettledEvent",
         "type": "object"
       },
       "TurnSpan": {
@@ -60594,6 +61395,7 @@
                           "rewrite_max_open_sessions",
                           "rewrite_session_ttl_minutes",
                           "rewrite_stale_retries",
+                          "salience_shadow_sample_rate",
                           "staging_ttl",
                           "structured_retry_budget",
                           "thunks_max_open",
@@ -62372,6 +63174,136 @@
           }
         ],
         "summary": "Read an eval run",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/evals/salience-shadow": {
+      "get": {
+        "operationId": "salience_shadow_report",
+        "parameters": [
+          {
+            "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+              "title": "From"
+            }
+          },
+          {
+            "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An ISO 8601 date-time with its offset (`2026-10-17T12:00:00Z`).",
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "story_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Story Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalienceShadowBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read declared salience's shadow report",
         "tags": [
           "admin"
         ]
@@ -78490,7 +79422,7 @@
             }
           },
           {
-            "description": "Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227) or only the other profiles (`false`).",
+            "description": "Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227, and Interactive, #1109) or only the other profiles (`false`).",
             "in": "query",
             "name": "preset",
             "required": false,
@@ -78503,7 +79435,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227) or only the other profiles (`false`).",
+              "description": "Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227, and Interactive, #1109) or only the other profiles (`false`).",
               "title": "Preset"
             }
           },
@@ -84239,7 +85171,7 @@
     },
     "/operations/{operation_id}": {
       "get": {
-        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. Every other operation has a null `label` and no stages.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
+        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` (a speaker stage's beats for the read's viewpoint, or the turn's own output viewpoint when the read names none; the follow-up narrator's part, once the turn completed, has `character_id` null), the same parts `GET /operations/{id}/stream` sends. With `wait` (1 to 30 seconds) the read is a long poll: it answers as soon as the turn delivers a part after the `since_delivered`-th (default: as many as when the read began) or ends, or when the wait ends, with `delivered` set for any turn (`[]` for a `whole` turn). 422 `validation_error` for a `wait` outside the range; 503 `too_many_waiters` when this process already holds 200 long polls and streams.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
         "operationId": "get_operation",
         "parameters": [
           {
@@ -84255,6 +85187,43 @@
               "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
               "title": "Operation Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "#1115: seconds to wait, 1 to 30, for the turn's next delivered part or its end.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "#1115: seconds to wait, 1 to 30, for the turn's next delivered part or its end.",
+              "title": "Wait"
+            }
+          },
+          {
+            "description": "#1115: with `wait`, answer once a part after this many has been delivered (default: as many as when the read began).",
+            "in": "query",
+            "name": "since_delivered",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "#1115: with `wait`, answer once a part after this many has been delivered (default: as many as when the read began).",
+              "title": "Since Delivered"
             }
           },
           {
@@ -84337,7 +85306,7 @@
                 }
               }
             },
-            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`.",
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `too_many_waiters`.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -84354,6 +85323,160 @@
           }
         ],
         "summary": "Read one operation (the reference of an idempotent retry)",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
+    "/operations/{operation_id}/stream": {
+      "get": {
+        "description": "#1115 (ADR-236, ADR-242): a turn's delivery as server-sent events (`text/event-stream`). A progressive turn (`delivery: progressive`) commits each primary as a speaker stage, and each one is sent as it commits: `event: speaker_delivered`, its data a `DeliveredPartBody` (`{character_id, beats, message_part, timeline_revision}`: the stage's beats filtered for the viewpoint, FR-RESP-13, forward-only, so a later beat never re-filters an earlier part). Once the turn completed, the follow-up narrator's beats, if any, are one more part with `character_id` null. Then one ending, after which the stream closes: `event: turn_settled` (a `TurnSettledEvent`: the final `degradation`, `model_calls`, `budget`, `elapsed_ms` and `time_to_first_delivery_ms`, once the turn's slot was given back) or `event: turn_incomplete` (a `TurnIncompleteEvent`: `{reason, delivered}`, for a turn that ended without completing, or an operation that failed). A `whole` turn sends only its ending.\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. A part the viewpoint perceived nothing of is not sent.\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every event is read from committed storage, so reconnecting with `Last-Event-ID` sends the events after that id and then continues live, and a stream opened after the turn ended sends every event and closes. A comment line (`: keep-alive`) is sent after 15 quiet seconds; a stream closes after 600 seconds (reconnect with `Last-Event-ID`). It needs the service credential (invariant 4). 404 for an unknown operation; 503 `too_many_waiters` when this process already holds 200 streams and long polls.",
+        "operationId": "stream_operation",
+        "parameters": [
+          {
+            "description": "The operation's id (a ULID).",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "The operation's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C4"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Operation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the last event the client holds: the events after it are sent.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the last event the client holds: the events after it are sent.",
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "description": "The output viewpoint: `character:<id>` of the cast or `omniscient` (FR-RESP-12).",
+            "in": "query",
+            "name": "viewpoint",
+            "required": false,
+            "schema": {
+              "examples": [
+                "omniscient"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "One server-sent event: its `id` (an ordinal), its `event` name and its `data`, a JSON document: a `DeliveredPartBody` for `speaker_delivered`, a `TurnSettledEvent` for `turn_settled`, a `TurnIncompleteEvent` for `turn_incomplete`.",
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "type": "string"
+                    },
+                    "event": {
+                      "enum": [
+                        "speaker_delivered",
+                        "turn_settled",
+                        "turn_incomplete"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "event",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The event stream."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`, `viewpoint_unresolved`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `too_many_waiters`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream a turn's delivered speakers (server-sent events)",
         "tags": [
           "operations"
         ]
@@ -86017,7 +87140,7 @@
     },
     "/purposes/{name}/calls": {
       "post": {
-        "description": "Render the purpose's templates with `inputs` and call its model (routed by the purpose's own model configuration, else `generation`'s), and answer the output, valid against the purpose's output schema (FR-MODEL-15). Every string in `inputs` passes the input gate under `content_rating` (default: the deployment's default rating) first: a violation is 422 `guardrail_violation` and the purpose's model is not called. `depicted` declares the people the call depicts with their true ages, so the minors policy applies when one is a minor. Every string of the output passes the output gate under the same rating: a violation is retried once, then refused with 422 `output_policy_violation`, with no part of the output. 404 for an unknown purpose or version (`version_not_found`), 410 `purpose_archived`, 422 `template_render_error` when the template does not render for `inputs`, 502 `model_output_invalid` when no answer matches the schema, 503 `model_unavailable` (`details.reason: deadline` once `deadline_ms` passes).",
+        "description": "Render the purpose's templates with `inputs` and call its model (routed by the purpose's own model configuration, else `generation`'s), and answer the output, valid against the purpose's output schema (FR-MODEL-15). Every string in `inputs` passes the input gate under `content_rating` (default: the deployment's default rating) first: a violation is 422 `guardrail_violation` and the purpose's model is not called. `depicted` declares the people the call depicts with their true ages, so the minors policy applies when one is a minor. Every string of the output passes the output gate under the same rating: a violation is retried once, then refused with 422 `output_policy_violation`, with no part of the output. 404 for an unknown purpose or version (`version_not_found`), 410 `purpose_archived`, 422 `template_render_error` when the template does not render for `inputs`, 502 `model_output_invalid` when no answer matches the schema, 503 `model_unavailable` when the model cannot be reached, and 504 `turn_deadline_exceeded` once `deadline_ms` passes (#1104).",
         "operationId": "call_purpose",
         "parameters": [
           {
@@ -86188,6 +87311,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -86340,7 +87473,7 @@
         ]
       },
       "post": {
-        "description": "Create a story, blank or from a scenario, in one operation; answers 201 with `Location`.\n\n**Blank** (`StorySpec`): its cast (each character with a required `true_age`), its content rating (default: the deployment's) and its settings. Every character `definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}`.\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): the scenario (and a published version; default the latest), who fills each NPC role (`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and default roles kept as pre-filled need none), each player's principal and persona (`players`, saved or ad hoc, in the scenario's player role), permitted `overrides`, an optional rating, engine profile and `max_characters_at_start`, and `strict`. The story is created in one transaction: one genesis operation, full snapshots of the scenario and of each catalog character (`catalog_id@version`), story settings and policies, a `player` relation per player principal, and the opening narration as turn 1. A refusal writes nothing: one 422 whose code is the first present of `creation_conflicts` (under `strict`), `slot_required`, `locked_slot_reassigned`, `player_role_fixed`, `persona_required`, `entry_archived`, `not_published`, `override_not_allowed`, `eligibility_failed`, `cast_limit_exceeded`, `rating_check_failed`, then the input gate's `guardrail_violation`, then, for a story whose profile runs the `structured` pipeline, `seed_unnormalizable` (a canon seed naming an entity the cast and world lack), with the full creation report in `details.report`. A structured story's knowledge seeds, story rules, places and entities are materialized in the same transaction (#149): the report lists each item's outcome under `materialized` and the merge conflicts it dropped. A scenario rating mismatch is a warning (FR-RATE-5). Owners and listing statuses are never checked (FR-AUTH-8). A cast, every filled role and the player included, larger than the deployment's `max_story_cast` (FR-MULTI-12) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}` on its own, without a report. When the engine profile leaves a capability the scenario recommends unmet, the answer is 200 with `applied: false` and the reports, unless the request sets `ignore_warnings` (FR-PROF-7).",
+        "description": "Create a story, blank or from a scenario, in one operation; answers 201 with `Location`.\n\n**Blank** (`StorySpec`): its cast (each character with a required `true_age`), its content rating (default: the deployment's) and its settings. Every character `definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}`. Optional `places` (`[{name, descriptors?}]`, #943) become `place` entities at genesis with no model call, answered in `places` (`[{id, name}]`, request order); a name repeated among them, or a cast member's, is 422 `validation_error` (`reason: duplicate`).\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): the scenario (and a published version; default the latest), who fills each NPC role (`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and default roles kept as pre-filled need none), each player's principal and persona (`players`, saved or ad hoc, in the scenario's player role), permitted `overrides`, an optional rating, engine profile and `max_characters_at_start`, and `strict`. The story is created in one transaction: one genesis operation, full snapshots of the scenario and of each catalog character (`catalog_id@version`), story settings and policies, a `player` relation per player principal, and the opening narration as turn 1. A refusal writes nothing: one 422 whose code is the first present of `creation_conflicts` (under `strict`), `slot_required`, `locked_slot_reassigned`, `player_role_fixed`, `persona_required`, `entry_archived`, `not_published`, `override_not_allowed`, `eligibility_failed`, `cast_limit_exceeded`, `rating_check_failed`, then the input gate's `guardrail_violation`, then, for a story whose profile runs the `structured` pipeline, `seed_unnormalizable` (a canon seed naming an entity the cast and world lack), with the full creation report in `details.report`. A structured story's knowledge seeds, story rules, places and entities are materialized in the same transaction (#149): the report lists each item's outcome under `materialized` and the merge conflicts it dropped. A scenario rating mismatch is a warning (FR-RATE-5). Owners and listing statuses are never checked (FR-AUTH-8). A cast, every filled role and the player included, larger than the deployment's `max_story_cast` (FR-MULTI-12) is 422 `validation_error` with `{cap: \"cast_max\", limit, actual}` on its own, without a report. When the engine profile leaves a capability the scenario recommends unmet, the answer is 200 with `applied: false` and the reports, unless the request sets `ignore_warnings` (FR-PROF-7).",
         "operationId": "create_story",
         "parameters": [
           {
@@ -86508,6 +87641,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -88942,6 +90085,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -89582,6 +90735,215 @@
           }
         ],
         "summary": "Set a story character's participation role",
+        "tags": [
+          "stories"
+        ]
+      }
+    },
+    "/stories/{story_id}/characters/{character_id}/placement": {
+      "put": {
+        "description": "Say where a character is (#943): an author `located_at` fact (`provenance = authority = author`, `objective`) from the character to `place_id`, written **at the slot's position**. It supersedes the character's previous placement (`superseded`) from that position only: a read through an earlier turn (a history read of it, the scene as of it) still finds the old place, and perception routing (`co_location`, `full`) starts the next turn at the new one. A position-less fact from `POST /admin/stories/{id}/facts` closes the old placement at every position instead. No author memory is written. Placing a character where it is already writes a new version all the same. An inter-turn slot operation after the head turn (`N⁺k`, FR-STORE-31) under the story lock: it bumps the story's `timeline_revision`, so a turn generating meanwhile revalidates. No model call is made. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured. Records a `character_placed` event beside the fact's `fact_committed`. 404 for an unknown story or a character not in the cast; 422 `validation_error` with `reason: unknown_place` (no entity of the story) or `not_a_place` (an entity of another kind); 409 `module_off` for a Lite story (it keeps no canon), `story_archived` or `story_paused`.",
+        "operationId": "set_placement",
+        "parameters": [
+          {
+            "description": "The story's id (a ULID).",
+            "in": "path",
+            "name": "story_id",
+            "required": true,
+            "schema": {
+              "description": "The story's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C3"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Story Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of one of the story's characters (a ULID), as `GET /stories/{id}` lists them.",
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "description": "The id of one of the story's characters (a ULID), as `GET /stories/{id}` lists them.",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2CA"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Character Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opaque requesting principal (FR-AUTH-4): required on every mutation (400 `principal_required` when missing, blank, longer than 256 characters, holding a control character, or the reserved `system`), recorded for attribution and never interpreted. Surrounding spaces and tabs are trimmed.",
+            "in": "header",
+            "name": "X-Epistrel-Principal",
+            "required": true,
+            "schema": {
+              "pattern": "^[\\t ]*[^\\x00-\\x1f\\x7f-\\x9f]{1,256}[\\t ]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes the call idempotent (FR-CONC-6): a retry with the same key and request returns the stored response; generated when absent and echoed either way.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The story revision the call expects; a stale one is 409 `revision_conflict` with nothing written (FR-RESP-6).",
+            "in": "header",
+            "name": "X-Epistrel-Expected-Revision",
+            "required": false,
+            "schema": {
+              "pattern": "^\\s*[+-]?[0-9]+\\s*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterPlacementBody"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotency-Key": {
+                "description": "The request's key, echoed (generated if absent).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replay": {
+                "description": "`true` when this is a stored response replayed for a retry.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad request: `principal_required`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict; nothing was written: `erased_subject_referenced`, `idempotency_conflict`, `module_off`, `revision_conflict`, `story_archived`, `story_importing`, `story_paused`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "423": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The story is busy: `story_busy`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `original_in_flight_timeout`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Place a story character",
         "tags": [
           "stories"
         ]
@@ -90751,6 +92113,7 @@
                           "co_author_knowledge",
                           "content_rating_id",
                           "default_output_viewpoint",
+                          "delivery",
                           "directive_support",
                           "engine_profile_id",
                           "engine_profile_version_pin",
@@ -90766,8 +92129,10 @@
                           "lite_window_messages",
                           "max_auto_images_per_turn",
                           "max_model_calls_per_turn",
+                          "max_primaries",
                           "player_authority",
                           "player_view",
+                          "primary_selection",
                           "profile_overrides",
                           "profile_overrides.budgets",
                           "profile_overrides.budgets.deadline_ms",
@@ -90859,6 +92224,7 @@
                           "required_providers",
                           "sequence_order",
                           "simultaneous_tie_break",
+                          "speculate",
                           "turn_concurrency",
                           "turn_deadline",
                           "turn_queue_max"
@@ -91569,6 +92935,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -91870,6 +93246,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -91885,7 +93271,7 @@
     },
     "/stories/{story_id}/directives": {
       "post": {
-        "description": "An author's direction (FR-DIRECT-1,2): **ephemeral** guidance for the next reply (\"make this scene tense\": `steer_queued`, carried by the next turn's renders and consumed by its commit; nothing else is written) or a **durable** change to the world (\"it starts raining\", \"the next morning, 08:00\", \"Bobby believes he graduated from Florida\"), applied at the next inter-turn slot with the author's authority: facts, State sets, a clock advance and beliefs (`applied`, its `position` `N⁺k`; the revision moves by one). A change to the past is routed into a rewrite session of kind `directive` under `resolution_mode` and `preview` (202, `routed_to_rewrite`). `kind` overrides the classification. Authority comes from this route, never from text claiming it (FR-DIRECT-6). On a Lite story (FR-LITE-8, #244) the same request is a **nudge** (an author note in the next Lite prompt only) or a **lasting author fact** (the author's text recorded at the next slot and in every later Lite prompt, following timeline membership: `applied.author_fact {id, position, text}`); one about the past opens a Lite rewrite session (#245, 202 `routed_to_rewrite`). 422 `guardrail_violation` (nothing written), `directive_unparseable`, `directive_no_changes`, `directive_split_required` (a clock, State or scheduled-event change to now mixed with a change to the past), `directive_ambiguous`, `state_constraint_violation`, `clock_backward`; 409 `story_paused`, `revision_conflict`, `steer_budget_exceeded` (the queued steers would pass 500 tokens); 423 `story_busy`. Scheduled events are created, rescheduled and cancelled with the author as owner; standing guidance answers `hints: [use_custom_instructions]`. An omniscient call: 403 `omniscient_required` for a character.",
+        "description": "An author's direction (FR-DIRECT-1,2): **ephemeral** guidance for the next reply (\"make this scene tense\": `steer_queued`, carried by the next turn's renders and consumed by its commit; nothing else is written) or a **durable** change to the world (\"it starts raining\", \"the next morning, 08:00\", \"Bobby believes he graduated from Florida\"), applied at the next inter-turn slot with the author's authority: facts, State sets, a clock advance and beliefs (`applied`, its `position` `N⁺k`; the revision moves by one). A change to the past is routed into a rewrite session of kind `directive` under `resolution_mode` and `preview` (202, `routed_to_rewrite`). `kind` overrides the classification. Authority comes from this route, never from text claiming it (FR-DIRECT-6). On a Lite story (FR-LITE-8, #244) the same request is a **nudge** (an author note in the next Lite prompt only) or a **lasting author fact** (the author's text recorded at the next slot and in every later Lite prompt, following timeline membership: `applied.author_fact {id, position, text}`); one about the past opens a Lite rewrite session (#245, 202 `routed_to_rewrite`). 422 `guardrail_violation` (nothing written), `directive_unparseable`, `directive_no_changes`, `directive_split_required` (a clock, State or scheduled-event change to now mixed with a change to the past), `directive_ambiguous`, `state_constraint_violation`, `clock_backward`, `steer_too_long` (#1122: on a structured story, an ephemeral steer longer than its renders' steering line can ever hold, 1288 characters; `details.limit` and `details.length`; several queued steers that fit one at a time but not together are cut at the next turn, oldest kept whole, and its `degradation` lists `steers_cut`); 409 `story_paused`, `revision_conflict`, `steer_budget_exceeded` (the queued steers would pass 500 tokens); 423 `story_busy`. Scheduled events are created, rescheduled and cancelled with the author as owner; standing guidance answers `hints: [use_custom_instructions]`. An omniscient call: 403 `omniscient_required` for a character.",
         "operationId": "apply_directive",
         "parameters": [
           {
@@ -92079,7 +93465,7 @@
                 }
               }
             },
-            "description": "Invalid request; nothing was written: `budget_below_safety_minimum`, `clock_backward`, `clock_external`, `clock_unanchored`, `directive_ambiguous`, `directive_no_changes`, `directive_split_required`, `directive_unparseable`, `external_value_not_overridable`, `guardrail_violation`, `rewrite_noop`, `rewrite_unparseable`, `state_constraint_violation`, `state_derived`, `state_unpermitted`, `validation_error`, `viewpoint_unresolved`."
+            "description": "Invalid request; nothing was written: `budget_below_safety_minimum`, `clock_backward`, `clock_external`, `clock_unanchored`, `directive_ambiguous`, `directive_no_changes`, `directive_split_required`, `directive_unparseable`, `external_value_not_overridable`, `guardrail_violation`, `rewrite_noop`, `rewrite_unparseable`, `state_constraint_violation`, `state_derived`, `state_unpermitted`, `steer_too_long`, `validation_error`, `viewpoint_unresolved`."
           },
           "423": {
             "content": {
@@ -92116,6 +93502,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -94784,6 +96180,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -97577,6 +98983,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -97585,6 +99001,200 @@
           }
         ],
         "summary": "Replace the story's pinned memories",
+        "tags": [
+          "stories"
+        ]
+      }
+    },
+    "/stories/{story_id}/places": {
+      "post": {
+        "description": "Create a `place` entity in the story (#943): `name` (1 to 200 characters) is its canonical name and an alias, and its words and the optional `descriptors` (at most 20 words or short phrases) are the words a description of it matches, so the mention resolver finds it by name (\"Reef Camp\", \"the camp\") and a turn never mints a new place for it. Use its id as `place_id` in `PUT /stories/{id}/characters/{cid}/placement`. The place exists on every profile; only a structured story places characters. An entity has no timeline membership, so a truncation keeps the place. An inter-turn slot operation after the head turn (`N⁺k`, FR-STORE-31) under the story lock: it bumps the story's `timeline_revision`, so a turn generating meanwhile revalidates. No model call is made. `Idempotency-Key` and `X-Epistrel-Expected-Revision` are honoured. Records a `place_defined` event. 404 for an unknown story; 409 `story_archived` or `story_paused`; 422 `validation_error` with `reason: duplicate` when a place or a character of the story has the name (ignoring case). Answers 201 with the new place's id.",
+        "operationId": "create_place",
+        "parameters": [
+          {
+            "description": "The story's id (a ULID).",
+            "in": "path",
+            "name": "story_id",
+            "required": true,
+            "schema": {
+              "description": "The story's id (a ULID).",
+              "examples": [
+                "01J9Z8Q4N5V6W7X8Y9Z0A1B2C3"
+              ],
+              "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
+              "title": "Story Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opaque requesting principal (FR-AUTH-4): required on every mutation (400 `principal_required` when missing, blank, longer than 256 characters, holding a control character, or the reserved `system`), recorded for attribution and never interpreted. Surrounding spaces and tabs are trimmed.",
+            "in": "header",
+            "name": "X-Epistrel-Principal",
+            "required": true,
+            "schema": {
+              "pattern": "^[\\t ]*[^\\x00-\\x1f\\x7f-\\x9f]{1,256}[\\t ]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes the call idempotent (FR-CONC-6): a retry with the same key and request returns the stored response; generated when absent and echoed either way.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The story revision the call expects; a stale one is 409 `revision_conflict` with nothing written (FR-RESP-6).",
+            "in": "header",
+            "name": "X-Epistrel-Expected-Revision",
+            "required": false,
+            "schema": {
+              "pattern": "^\\s*[+-]?[0-9]+\\s*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceCreatedBody"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotency-Key": {
+                "description": "The request's key, echoed (generated if absent).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replay": {
+                "description": "`true` when this is a stored response replayed for a retry.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad request: `principal_required`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No valid service credential: `unauthenticated`.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not found: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict; nothing was written: `erased_subject_referenced`, `idempotency_conflict`, `revision_conflict`, `story_archived`, `story_importing`, `story_paused`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid request; nothing was written: `validation_error`."
+          },
+          "423": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The story is busy: `story_busy`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unavailable; nothing was written: `database_unavailable`, `erasure_pending`, `ledger_unavailable`, `original_in_flight_timeout`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a place to a story",
         "tags": [
           "stories"
         ]
@@ -99295,6 +100905,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -100261,6 +101881,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -100811,7 +102441,7 @@
     },
     "/stories/{story_id}/respond": {
       "post": {
-        "description": "Play one turn of a story. The request names the acting character (any character of the story; who acts as whom is your decision), what they say and/or do (`player_input`, the turn's first beat and only ever the actor's own words), who answers (`render_character_ids`: default every other character, voiced in the order given and composed into one message), the output viewpoint (`character:<id>` or `omniscient`; default the actor, then the story's default; echoed as `output_viewpoint`, and `beats` are produced for it; where perception is on, both the message and `beats` hold only what that character perceived, unless `player_view` is `story`: FR-RESP-13), prompt parameters (`length`, `temperature`, `top_p`) and optional scene context.\n\nThe consumer does no retrieval or memory work: the prompt is assembled from the story's own records. Scene context is checked against the cast and then ignored: it is never stored and never placed in the model's context.\n\nThe response is the **finished** reply: under the `lite` profile it is generated in one model call (plus one `guardrail_check` per model-assisted output policy) and none of its claims is checked against the story's facts. Before it is released the reply is checked against the story's output policies: a reply that breaks one is generated again with the policy's message as a constraint, up to the story's polish budget (its configuration's `repair.polish.max_regenerations`; none with the polish pass off), and then the character's safe fallback line is returned instead (`guardrail.fallback_used`, `degradation: [\"safe_fallback\"]`). Rejected drafts are audit records only. Several characters are voiced in one generation, and their knowledge is kept apart only by instructions in that shared prompt.\n\nEvery turn runs under a model-call budget and a deadline from the story's effective configuration (`GET /stories/{id}/effective-config`): `budgets.model_calls` (`null`, Lite's: `9 + G`, where G is one call per model-assisted input policy plus one per model-assisted output policy) and `budgets.deadline_ms`, or a smaller `budget: {max_calls, deadline_s}` in the request (above the story's is 422). A budget below one generation plus G is refused with 422 `budget_below_safety_minimum` (`details.minimum_required`) before any model call. A structured turn whose request sends `budget.deadline_s` below the time its safety-minimum calls take at the deployment's `purpose_latency_estimates` (less the time already spent on the request) is refused with 422 `deadline_below_safety_minimum` (`details.estimated_minimum_s`, `deadline_s`, `spent_s`, `slots`) before any model call; a profile's own deadline is never refused. The response reports `model_calls` (every attempt, failed ones included), `call_counts` by purpose, `elapsed_ms`, `budget` `{max_calls, reserved, used}` and each `degradation` step with its cause; a 503 carries `model_calls` and `elapsed_ms` in `details`. `queued_ms` is how long the turn waited in the story's turn queue (null when it never queued) and `first_call_offset_ms` the delay from the turn reaching the front (a queued turn starting, else the request arriving) to its first model call; `elapsed_ms` starts at that same moment.\n\nThe turn captures the story's configuration when it starts and runs under it to the end: the deployment's profile defaults, then the story's engine profile at its latest version, then the story's overrides (FR-PROF-5,6). The generation settings come from it, then from the request's prompt parameters (FR-LITE-4). Every response states that configuration (FR-PROF-16): the engine `profile` (`{id, version}`) and the story's `config_revision` then, its `fingerprint` (`sha256:` over the profile version, each purpose's model and every quality-relevant setting, prompt templates included), the `capabilities` it enables, and its `quality_status` (`uncertified` until a certification matches the fingerprint, which no M3 configuration can have).\n\nOptional headers: `Idempotency-Key` (a retry returns the identical response) and `X-Epistrel-Expected-Revision` (a stale revision is refused with 409 and nothing written).\n\nWhile another turn of the story runs, a story with `turn_concurrency: reject` (the default) answers 423 `story_busy` with `Retry-After`, and one with `queue` queues the turn and plays the queued turns in order, each after the previous one finished. The request waits for its queued turn up to the story's turn deadline (`budgets.deadline_ms`), then answers 202 `{operation_id, position}` with `Location: /operations/{id}` while the turn stays queued; `Prefer: respond-async` answers 202 at once. A retry under the same `Idempotency-Key` waits for the same turn. A full queue (`turn_queue_max`) is 423.",
+        "description": "Play one turn of a story. The request names the acting character (any character of the story; who acts as whom is your decision), what they say and/or do (`player_input`, the turn's first beat and only ever the actor's own words), who answers (`render_character_ids`: default every other character, voiced in the order given and composed into one message), the output viewpoint (`character:<id>` or `omniscient`; default the actor, then the story's default; echoed as `output_viewpoint`, and `beats` are produced for it; where perception is on, both the message and `beats` hold only what that character perceived, unless `player_view` is `story`: FR-RESP-13), prompt parameters (`length`, `temperature`, `top_p`) and optional scene context.\n\nThe consumer does no retrieval or memory work: the prompt is assembled from the story's own records. Scene context is checked against the cast and then ignored: it is never stored and never placed in the model's context.\n\nThe response is the **finished** reply: under the `lite` profile it is generated in one model call (plus one `guardrail_check` per model-assisted output policy) and none of its claims is checked against the story's facts. Before it is released the reply is checked against the story's output policies: a reply that breaks one is generated again with the policy's message as a constraint, up to the story's polish budget (its configuration's `repair.polish.max_regenerations`; none with the polish pass off), and then the character's safe fallback line is returned instead (`guardrail.fallback_used`, `degradation: [\"safe_fallback\"]`). Rejected drafts are audit records only. Several characters are voiced in one generation, and their knowledge is kept apart only by instructions in that shared prompt.\n\nEvery turn runs under a model-call budget and a deadline from the story's effective configuration (`GET /stories/{id}/effective-config`): `budgets.model_calls` (`null`, Lite's: `9 + G`, where G is one call per model-assisted input policy plus one per model-assisted output policy) and `budgets.deadline_ms`, or a smaller `budget: {max_calls, deadline_s}` in the request (above the story's is 422). A budget below one generation plus G is refused with 422 `budget_below_safety_minimum` (`details.minimum_required`) before any model call. A structured turn whose request sends `budget.deadline_s` below the time its safety-minimum calls take at the deployment's `purpose_latency_estimates` (less the time already spent on the request) is refused with 422 `deadline_below_safety_minimum` (`details.estimated_minimum_s`, `deadline_s`, `spent_s`, `slots`) before any model call; a profile's own deadline is never refused. The response reports `model_calls` (every attempt, failed ones included), `call_counts` by purpose, `elapsed_ms`, `budget` `{max_calls, reserved, used}` and each `degradation` step with its cause. A failed turn carries `model_calls` and `elapsed_ms` in `details`: 503 `model_unavailable` when the provider failed, and 504 `turn_deadline_exceeded` (#1104) when the turn ran out of its deadline with nothing it may release, whose `details` also name `deadline_s` and the `stage` that was running. `queued_ms` is how long the turn waited in the story's turn queue (null when it never queued) and `first_call_offset_ms` the delay from the turn reaching the front (a queued turn starting, else the request arriving) to its first model call; `elapsed_ms` starts at that same moment.\n\nThe turn captures the story's configuration when it starts and runs under it to the end: the deployment's profile defaults, then the story's engine profile at its latest version, then the story's overrides (FR-PROF-5,6). The generation settings come from it, then from the request's prompt parameters (FR-LITE-4). Every response states that configuration (FR-PROF-16): the engine `profile` (`{id, version}`) and the story's `config_revision` then, its `fingerprint` (`sha256:` over the profile version, each purpose's model and every quality-relevant setting, prompt templates included), the `capabilities` it enables, and its `quality_status` (`uncertified` until a certification matches the fingerprint, which no M3 configuration can have).\n\nOptional headers: `Idempotency-Key` (a retry returns the identical response) and `X-Epistrel-Expected-Revision` (a stale revision is refused with 409 and nothing written).\n\nWhile another turn of the story runs, a story with `turn_concurrency: reject` (the default) answers 423 `story_busy` with `Retry-After`, and one with `queue` queues the turn and plays the queued turns in order, each after the previous one finished. The request waits for its queued turn up to the story's turn deadline (`budgets.deadline_ms`), then answers 202 `{operation_id, position}` with `Location: /operations/{id}` while the turn stays queued; `Prefer: respond-async` answers 202 at once. A retry under the same `Idempotency-Key` waits for the same turn. A full queue (`turn_queue_max`) is 423.",
         "operationId": "respond",
         "parameters": [
           {
@@ -101046,6 +102676,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -101635,6 +103275,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -102015,6 +103665,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -102247,6 +103907,16 @@
                 }
               }
             }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The deadline passed before an answer; nothing was written: `turn_deadline_exceeded`."
           }
         },
         "security": [
@@ -103448,7 +105118,7 @@
         ]
       },
       "patch": {
-        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority` and `co_author_knowledge` is prospective: it applies to requests that arrive after the write, never to a turn already running; those four are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
+        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `primary_selection` (`requested` | `addressed`: under per-character renders, whether every requested character renders, the default, or only those the player's input names or addresses, plus the turn actor, the first requested one when it addresses none; the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn renders, the rest reacting), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), `delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final when it settles, a later beat conflicting with a settled one is the one repaired, the audience filter is forward-only and the message is the unpolished assembly of the parts; default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, `reason: delivery_mode_conflict`), `speculate` (`off` | `on`: under `on` a sequential turn starts the next primary's render while the one before it is checked, and keeps it only when its prompt, rebuilt once that primary settles, is byte-identical; default `off`), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority` and `co_author_knowledge` is prospective: it applies to requests that arrive after the write, never to a turn already running; those four are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
         "operationId": "update_story_settings",
         "parameters": [
           {

@@ -31,6 +31,7 @@ from epistrel.core.enums import BeliefKind, OperationKind, Provenance
 from epistrel.core.epistemic import exposure, partitions
 from epistrel.core.events import Operation
 from epistrel.core.ids import ULID_LENGTH, new_ulid
+from epistrel.orchestrator.models import stub as stub_module
 from tests import canon_support as c
 from tests import exposure_support as xs
 from tests import partition_support as parts
@@ -360,6 +361,19 @@ async def test_a_lazy_resolution_costs_at_most_twenty_statements(
     from epistrel.core.db import make_sync_engine
     from epistrel.testing.fixtures import knowledge, scale
     from tests.perf.scale_support import scale_database
+
+    # The stub draws each render's beats and claims from the request's digest, so a change to
+    # a prompt template's wording reshuffled this fixture's turn and moved the measured cost
+    # (round 20: #1106's standing steer, a system-block section, took cap 0 from 118 to 73
+    # statements with no commit-side change). The digest here leaves out the system messages,
+    # so the measured turn stays the same across template edits (#1129 tracks how much the
+    # cost per resolution varies with the claim mix).
+    def template_stable_digest(purpose: str, messages: Any, params: Any) -> str:
+        kept = [m for m in messages if m.role != "system"]
+        return stub_digest(purpose, kept, params)
+
+    stub_digest = stub_module.canonical_digest
+    monkeypatch.setattr(stub_module, "canonical_digest", template_stable_digest)
 
     spec = scale.ScaleSpec.scaled(1_000)
     admin = make_sync_engine(pg_url, isolation_level="AUTOCOMMIT")

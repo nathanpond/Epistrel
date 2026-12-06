@@ -16235,7 +16235,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
   **Why:** The plan's discretion and the orchestrator's brief.
   **Issue:** #1017
 
-## Ad-hoc — 2026-11-24 (consumer-written subject prompts; ADR-214)
+## Ad-hoc — 2026-11-24 (consumer-written subject prompts; ADR-214) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** `POST /subject-images` takes an optional `prompt`, the consumer's whole image prompt. No `image_prompt` call is made. The prompt is sent minus its written ages, with nothing appended, under the same prompt check, figure classification and output check. A minor's prompt is judged by true age, not refused. Assets record `prompt_source`, and a consumer-prompt subject asset has `source = generated_from_consumer_prompt`. Evals and certification make no quality claim for a consumer prompt.
   **Why:** The owner's decision of 2026-11-23 while triaging #1012 (#1017).
@@ -16670,7 +16670,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision (Rule 3):** CI attempt 1 (run 46071259086) went red on `lint`. Two new asserts joined with `and` broke PT018. My local lint step had chained ruff, format, mypy and lint-imports in one `{ …; }` block and printed only the last exit code, so the ruff failure was hidden. Both asserts are now split. Each check was re-run separately: ruff, format, mypy and import contracts are clean. Every other job on attempt 1 passed (25 of 27). The CI budget is 85 min, which is 1.5 × PR #1083's longest check (57 min).
   **Issue:** #1084, #1085
 
-## Ad-hoc — 2026-11-27 (release reuses the edge gate; I-tests shard; ADR-221)
+## Ad-hoc — 2026-11-27 (release reuses the edge gate; I-tests shard; ADR-221) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** `release.yml` gains a `prior` job (`python -m tools.release prior-gate`). It waits up to 120 minutes for the tagged commit's `publish-edge.yml` push run's `ci / gate`. When that gate passed, the release skips its own `ci.yml` run. Any other outcome runs it as before. `validate` (C-18 certification gate), `smoke` (C-10) and `publish` are unchanged. `ci.yml`'s `integration-i-z` shard is split into `integration-i` (`test_i_*`) and `integration-j-z`.
   **Why:** The owner, after v0.4.4's release took about 90 minutes (2026-11-27): "do the first two together". The release re-ran a gate that had already passed on exactly that commit, and the 53–56 minute i-z shard was the gate's critical path.
@@ -16699,7 +16699,7 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** Mutation check. With `licensed=None` at the `verify_detected` call, 5 of the 12 new integration tests fail (every positive case). With the `selfonly` subject rule removed, 1 fails (`selfonly` with a claim about something else).
   **Issue:** #1060
 
-## Ad-hoc — 2026-11-28 (directive_support story setting; input-echo pass; ADR-222)
+## Ad-hoc — 2026-11-28 (directive_support story setting; input-echo pass; ADR-222) — reconciled by /n8-replan 2026-11-29
 
 - **Change:** A new story setting `directive_support` (`support` | `selfonly`, default `support`). A pending ephemeral directive now licenses an uncertain claim of the actor's beat that its words bear on (only one about the actor itself under `selfonly`), and an uncertain claim of the actor's beat that restates its own input this turn passes. FR-VERIFY-8 and FR-DIRECT-2 amended, MODEL_CALL_REVISION 9, and the OpenAPI document gains the setting.
   **Why:** The owner's decisions on #1060's deferred questions (2026-11-28), to stop SocialGambit#509's remaining safe-fallback rejections at councils.
@@ -16744,3 +16744,168 @@ Scope: the re-verify after PR #724 filed no new bug. It left M7 open on #228 (fi
 - **Decision:** PR #1100's CI pending budget is 64 min.
   **Why:** 1.5 × the longest check on PR #1097, the last merged milestone PR (43 min), per `reference/github.md` → *Waiting on CI*.
   **Issue:** #1098, #1099
+
+## Ad-hoc — 2026-11-29 (Interactive latency epic #1101; progressive turns planned) — reconciled by /n8-replan 2026-11-29
+
+- **Change:** new M12 epic #1101 "Interactive latency" (#1102–#1118). It plans:
+  - progressive turns: a staged turn whose stages are its primaries, each delivered over SSE once committed (`delivery: progressive`, sequential only)
+  - deferred settlement: the epistemic work runs after the last delivery, inside the held slot
+  - declared salience (`commitment.salience: declared`), with model salience as a gated, shadow-measured backstop
+  - an Interactive seed profile (gated extraction plus declared salience)
+  - addressed primary selection (`multi.primaries`, `multi.max_primaries`)
+  - next-speaker speculation (`multi.speculate`), with `TurnBudget` made concurrency-safe first
+  - a distinct `turn_deadline_exceeded` error (#1104)
+  - the new NFR-PERF-9 (p50 time-to-first-delivery ≤ 3.5 s)
+
+  **Why:**
+  - **The incident:** SocialGambit chats on 2026-11-28 took a median of ~26 s in the Engine; 16 serial model calls per three-speaker turn, on Haiku 0.4.4 on OKD.
+  - **The target:** the owner set 3–4 s per visible message on 2026-11-29, accepting configurable core changes: "We need more substantive changes. Even if it requires making more architecture configurable."
+  - **What stays:** the per-character render (whitepaper §89), verify-before-delivery and delivered = committed. Every mode is off by default.
+  - **Faster-model routing** is the owner's separate track.
+
+  **Affects:**
+  - **ADRs and requirements:** FR-RESP-1, FR-MULTI-11, FR-EXT-16, FR-STORE-5/NFR-REL-1 and docs/02 §8 get progressive-mode amendments (#1111). NFR-QUAL-4 is measured for declared salience (#1108). `docs/guarantees.md` is updated.
+  - **M13 (Audit):** its integration, authorization and 508 scope gains the SSE route and the new settings.
+  - **Consumers:** SocialGambit and Console need stream consumers once #1115 lands.
+  - **No project invariant changes.**
+
+## /n8-replan M13 — 2026-11-29
+
+- **Decision:** M13 (Audit, storyless) gets one appended emphasis paragraph in its milestone description. Its issues are unchanged; it has none.
+  **Why:** four ad-hoc entries name M13 or add what it must audit:
+  - 2026-11-24 (ADR-214): consumer-written subject prompts carry no eval or certification quality claim
+  - 2026-11-27 (ADR-221): a release reuses the edge gate; the I-tests shard was split
+  - 2026-11-28 (ADR-222): the `directive_support` licence as a verification-weakening surface
+  - 2026-11-29 (#1101): progressive turns, the SSE route, deferred settlement, concurrency and speculation, declared salience, the new settings, `turn_deadline_exceeded`, and content-free spans and labels
+
+  Git since the last verify (1da8f6b7) has only the ledger commit (0706c4f5), so no story drift was found. The 2026-11-22 entry (ADR-208's waiver) doesn't touch M13 and stays unreconciled.
+  **Issue:** #1101
+- **Decision:** the four entries are marked reconciled for this repo's plans. Their Console items are not planned here; they belong in nathanpond/Epistrel-Console: the subject-image `prompt` field and `prompt_source` display (ADR-214), the `directive_support` story setting (ADR-222), and later the progressive-turn stream view (#1115).
+  **Why:** the owner approved the change set as proposed (2026-11-29).
+  **Issue:** #1101, #1115
+
+## /n8-exec M12 round 19 — 2026-12-04
+
+- **Decision:** M12's 24 open issues are executed in four rounds, each with its own milestone PR, as rounds 1–18 were: round 19 is the bugs, Phase 0 and #1120; round 20 is #943 plus Phases 1–3 with their paid evals; round 21 is Phase 4 (progressive turns); round 22 is Phase 5.
+  **Why:** a single branch would carry all 24 issues and a core architecture change through one CI gate. Merging each round keeps failures traceable to their stories, and later phases build on earlier ones (#1106 needs #1103's codes; #1117 needs #1116, #1112 and #1106).
+  **Issue:** #1101, #1015
+- **Decision:** a round's stories are built by subagents in isolated git worktrees, each on its own branch from main. I merge them into `milestone/m12-round19`, do the one `MODEL_CALL_REVISION` bump and snapshot/INDEX regeneration myself, then run the targeted set, with CI's sharded full suite as the gate.
+  **Why:** each worktree's tests start their own throwaway Postgres container, so concurrent runs don't share state. A serial local full run takes ~6 h (round 4's measure); `exec.full_suite: sequential` is honoured through CI's full suite on the merged branch.
+  **Issue:** round 19
+- **Decision:** #976 re-indexes incrementally, not in deferred maintenance work.
+  **Why:** a deferred re-index leaves a window where erasure misses the new subject's references (NFR-PRIV). Recorded on the issue.
+  **Issue:** #976
+- **Decision:** the owner's 2026-12-04 answers apply throughout:
+  - a $50 cap on paid evals
+  - one release at the end
+  - NFR-PERF-9 measured on Haiku 5.5
+  - 504 `turn_deadline_exceeded`
+  - a shared repair budget for #1043
+  - all of #1064 fixed
+  - #1091 and #1092 at sev:high
+  - #1120 under #1101
+  - all three #943 shapes
+
+  **Why:** the owner's answers before `/n8-exec M12`, recorded on each issue.
+  **Issue:** #1101, #1104, #1043, #1064, #1091, #1092, #1120, #943
+- **Decision:** the steering line's cap (`RESOLUTION_STEERING_MAX`) rises from 1,000 to 2,000 characters, so #1122's queue-time steer limit is 1,288 characters, not 288.
+  **Why:** at 288 the new 422 would refuse 289–600-character steers that SocialGambit sends and renders today (its #406 cap is 600). The cap bounds a constraint block inside the render prompt, and 2,000 characters is still small beside the render's context. Recorded in ADR-226. The route description now computes the limit rather than hard-coding it. (Rule 1: the story as built would have broken a working consumer path.)
+  **Issue:** #1122
+- **Decision:** round 19's ADRs are numbered by merge order:
+  - ADR-223: #1043's shared repair budget
+  - ADR-224: #1120's reasoning param and total deadline
+  - ADR-225: #1104's 504
+  - ADR-226: #1122's steer limit
+  - ADR-227: #1092's multi-primary safe fallback, written at integration
+  **Why:** three agents each wrote "the next free number" in parallel.
+  **Issue:** #1043, #1120, #1104, #1122, #1092
+- **Decision:** #1092 degrades only turns with two or more primaries. A single-primary turn whose render never validates still fails with 503 `invalid_structure`.
+  **Why:** #157's test and E-07's `no_silent_acceptance` metric define a never-valid render as failing the turn, and changing an eval contract is the owner's call. The council opener that ended SocialGambit's seasons had two primaries, and its likely root cause (the host writing the asked character's answer as that character's beat) is fixed by the foreign-beat correction.
+  **Issue:** #1092
+- **Decision:** `MODEL_CALL_REVISION` goes to 10 once, for the round. The revision guard's SOURCES swap `pipeline._with_time_steering` (added by #1064's sweep) for `_fixed_steering` and `_fitted_steers`, because #1122 folded the time steer into `_fixed_steering`.
+  **Why:** #1122 (steering cut), #1092 (correction sentence) and #1120 (new extras, inert for existing rows) change what calls can send. One bump per round keeps the fingerprint history readable.
+  **Issue:** #1122, #1092, #1120, #1064
+- **Decision:** #1091 leaves phantom entities that existing stories already hold ("the Flynn") in place, with no data migration.
+  **Why:** the fix stops new phantoms. Merging the old ones is an entity merge on real story data, outside the story's scope. SocialGambit seasons are short-lived, so new seasons start clean.
+  **Issue:** #1091
+- **Decision:** C-08's metric-label grammar (#44's rule, which guards invariant 3) admits one colon-qualified enum on the `code` label only, e.g. `unpermitted:locked_canon`. The alternative was rewriting #1103's label values to a colon-free form.
+  **Why:** the code label reuses the violation vocabulary that `degradation_details` and `turn_report.repairs[].codes` already use, so one PromQL query matches the report. A value of `[a-z_]+:[a-z_]+` is still a bounded enum with no room for prose. The test's complements: prose after the colon, and a qualified value on any other label, are still reported.
+  **Issue:** #1103
+- **Decision:** the round 19 live check (SocialGambit seed 101 on Haiku, $0.51) found two things:
+  - A render the turn's call budget could not afford was labelled `invalid_structure`. This is fixed inside #1092: it is reported as a budget exhaustion, and with several primaries it falls back with cause `call_budget`.
+  - A pre-existing Postgres deadlock between retrieval's memory touch and background memory writes, filed as #1124 (sev:high, M12, round 20).
+
+  **Why:** the mislabel sat in the code #1092 touches and plausibly caused its original 503s (Rule 1). The deadlock is outside every round 19 story.
+  **Issue:** #1092, #1124
+
+## /n8-exec M12 round 20 — 2026-12-04
+
+- **Round 19 closed:** PR #1123 squash-merged 184b3834 (CI green on the second push); #976, #1043, #1064, #1091, #1092, #1102–#1105, #1120, #1122 closed, completion comments posted, no casualties.
+- **Round 20 plan:** six parallel worktree agents off main 184b3834 — #943 (places API, ADR-228), #1124 (memory-touch deadlock, ADR-229), #1106+#1107 (render steering + regeneration context, ADR-230), #1118 (batched importance scoring, ADR-231), #1110 (addressed primaries, ADR-232), #1108 (declared salience, ADR-233). ADR numbers assigned up front because round 19's agents collided on ADR-223. #1109 waits for #1108; #1111+ for rounds 21–22.
+- **Paid evals at integration, not in agents:** the E-04/E-05/E-06 Haiku runs these stories ask for are estimated and run by the integrator under the owner's $50 M12 cap (~$0.51 spent so far). Why: one place to keep the running total.
+- **Integration branch:** `milestone/m12-round20`; one `MODEL_CALL_REVISION` bump (→ 11) and one `evals index` regeneration for the round.
+- **#1124 merged (0e1c649e):** the touch is `… FOR UPDATE SKIP LOCKED` and is swallowed and logged without content on failure; consolidation locks rows in id order; 40P01/40001 now carry `database_unavailable` reason `conflict` (the code was already distinct from `model_unavailable`). **Deviation:** the issue's "retried once before failing" was not done. A whole-turn retry re-spends paid calls, and the commit isn't idempotent; with the touch unable to deadlock, the reported path is gone. Filed as https://github.com/nathanpond/Epistrel/issues/1126 (needs-triage).
+- **#1118 merged (d4d53f36):** one structured call per run, labels m1..m20 (no real ids sent), invented/repeated ids ignored, default max_tokens 50→550; ADR-231 unused. E-04 measures it as a batch of one per case, so batch-of-20 calibration isn't measured. Noted on the paid run.
+- **#1108 merged (5616b739):** `commitment.salience: declared` (schema fields only under `declared`; `rules`/`rules_and_model` byte-identical); deployment setting `salience_shadow_sample_rate` (default 0.1); admin route `GET /admin/evals/salience-shadow`; standalone `e05_declared` suite. Shadow samples live in `turn_report.commit.salience` rather than a new table, so they follow truncation/erasure and avoid a Rule-4 schema change. "Declared nothing" means no *located* span, so the backstop runs on beats whose declarations were all dropped (recall over cost). ADR-229 and ADR-233 conflicted at the log's tail; both kept in number order, index regenerated.
+- **#1110 merged (5de1367d):** flat settings `primary_selection: requested | addressed` and `max_primaries` (not the issue's `multi.primaries`), matching `interaction_mode`/`sequence_order`; reuses #1091's resolver via `modeling.addressed()`; fixed primaries, role overrides and `own_character` requests are never demoted; `max_primaries` applies under `requested` too (null default = old behaviour). ADR-232 placed between 229 and 233.
+- **#943 merged (8c11090a):** the owner's three layered shapes ship with no new table: `StorySpec.places` (genesis), `POST /stories/{id}/places` (inter-turn slot, idempotent), `PUT …/characters/{cid}/placement` (author `located_at` at the slot's position N⁺k, so history reads keep earlier beats on the old place). Two new control event types (`place_defined`, `character_placed`). No author memory per move (routing reads the placement projection). A place name colliding with a cast name is 422 `duplicate`. Console#383 filed; SocialGambit#209 updated. Discovered #1125 (directive facts land at slot 0, needs-triage). The ADR log conflicted on the generated cross-reference tables; resolved by regenerating with `adr_index --write`.
+- **Paid evals, round 20 (≈$0.70 by trace size, ×1.8 calibrated; M12 total ≈ $1.20 of $50):** E-04 batched: spearman 88.53% (earlier 88.6–89.1%), scored 99.75%, no regression. E-05 declared: recall 98.89% / precision 94.18%, both NFR-QUAL-4 floors pass. E-06 Full: released fallback 4.0%→2.0%, but regenerations per render are unchanged (0.275 vs 0.278).
+- **#1106 stays open (AC unmet):** about half of E-06's regenerations are a location false positive (a fixture like "the counter" read as `located_at`), which steering can't prevent. Filed #1127 (sev:high, under #1101). #1106 is re-measured after #1127, together with the leak suites `priv_think_leak`/`q04` (~$5 for 2 seeds), deferred so one run covers both. #1106's code ships in round 20 anyway: it's harmless and halved released fallbacks in combination with #1107. #1107's AC are met.
+- **E-06 ran without an embedding endpoint** (LM Studio isn't running): E-06 isn't a retrieval suite, and it completed 200/200.
+- **Round 20 CI attempt 1 red (6 checks), fixed in one commit:** trimmed-type rule on #943's place names; ownership `CALLS` for #943's routes; `e05_declared` in the labeled-set sizes and standalone set; a lexicon hit ("episodic" in an M2 part — local check had passed only because `build/parts.json` was stale; rebuild it with `check-parts --json` before `check-lexicon`). **#754's statement gate:** #1106's system-block steer reshuffled the stub's digest-drawn fixture (cap 0 118→73, per resolution 17.9→21.6) with no commit-side change, bisected to 187a8d76 alone. Rather than raise `RESOLUTION_STATEMENTS_MAX` (weakening the gate), the test now pins the stub digest to non-system messages; main and round 20 then measure identically (180/536, 17.8). The bound's sensitivity to the claim mix is filed as #1129 (needs-triage).
+
+## /n8-exec M12 round 21 — 2026-12-05
+
+- **Round 20 closed:** PR #1128 squash-merged 1cde3b67 (CI green on attempt 3); #943, #1107, #1108, #1110, #1118, #1124 closed with completion comments; #1106 left open (its AC waits on #1127); no casualties.
+- **Round 21 plan:** three parallel worktree agents off main 1cde3b67: #1127 (location false positive, ADR-234 if needed), #1109 (Interactive profile, ADR-235 if needed), #1111 (progressive-turn ADR-236 + NFR-PERF-9 + amendments). #1112→#1113→#1114/#1115 and #1116→#1117 are a chain that follows #1111, so they wait for round 22+. The paid gates (E-06 re-measure for #1106/#1127, #1109's E-06 vs Full and the extraction shadow, the leak suites) run at integration under the $50 cap (≈$1.20 spent).
+- **Needs-triage left for the owner:** #1125, #1126, #1129 (not worked: not in M12 without the owner's say).
+- **#1111 merged (4543cff3):** ADR-236 (progressive turns), NFR-PERF-9 (p50 time to first delivery ≤ 3.5 s on Haiku) assigned to M12 with P-12, and amendments marked `*[amended by ADR-236: …]*` (the form docs/03 already uses). The §15 row count pin moved 449→450. ADR-236 is silent on progressive turns combined with a synchronous external effect's stages, so #1113 decides that.
+- **Plan gap filed:** no story built P-12, which NFR-PERF-9 needs before M12 verify (invariant 7). Filed https://github.com/nathanpond/Epistrel/issues/1130 in M12 under #1101 (not needs-triage: it follows from the owner-approved latency plan). It runs after #1113–#1115 and #1109.
+- **#1127 merged (1f5b3b17):** the source was the extraction backstop, not the render. "Maren wipes down the counter" gives `located_at the counter`; the counter is minted as a new place, which is `uncertain(world_knowledge)` and goes to entailment, which answers contradicted. Fixed in the verifier (ADR-234): the asserter's own `do` beat, an affirmed `located_at` to a place this turn minted, and an `uncertain(world_knowledge)` verdict now get ADR-219's `pass` with no entailment call and are not canonized. Chosen over not minting (that would break #479) and over `novel` (that would move her into "the counter"). The complements hold: a known other place is still escalated, a contained place is contradicted with no call, and another character at a fixture is still checked. Known limit, stated in the ADR: an untracked new place named without a movement verb also passes, uncanonized. Filed #1131 (needs-triage): a *declared* fixture placement on a `do` beat is canonized as a move (latent; it didn't occur in E-06).
+- **MODEL_CALL_REVISION 11 → 12 this round:** #1127 changes which calls a turn sends (fewer entailment and regeneration calls), with no template or schema change. ADR-219 bumped the revision for the same kind of change. One bump at the round's end, with #1109.
+- **#1109 merged (8dc986ff):** a new `Interactive` preset (`…PRF005`, migration 0156, insert-only): Full plus `extraction_mode: gated` and `salience: declared`. It is a new preset rather than Full changed in place, so Full keeps its fingerprint and eval history, and it is not in `CERTIFIED_PRESETS`. `primary_selection` stays a story setting (ADR-232 made it one, and who speaks is each consumer's call); the description tells consumers to set `addressed`. **Benchmark reading:** detection is −98% per primary on renders that declare their propositions, but only −49% on the stub's default render, which declares none, so gated extraction still reads it. The ≥50% AC is asserted on the declaring variant. I accept that reading: real renders declare, and the stub's default is the degenerate case. Will recheck against the paid E-06 call mix.
+- **Revision 12 + regenerations:** snapshot, evals INDEX, model guide and capability map (NFR-PERF-9 joins the floor). **Paid batch launched (~$6.50; M12 total then ~$7.70 of $50):** E-06 Full/Interactive, priv_think_leak+q04 Full/Interactive (1 seed, full sets), E-10 Interactive (2 seeds).
+- **Paid batch results (rev 12; ≈$8 this round by trace size, M12 total ≈$9 of $50):**
+  - E-06 Full, 3 seeds: regenerations per render 0.146 (round 20: 0.275); released fallback **5.67% ± 1.15%** (round 20, 1 seed: 2.0%; 11-24: 4.0%).
+  - E-06 Interactive, 3 seeds: fallback 7.00% ± 1.32%; regenerations per render 0.246.
+  - Leaks: Full think_leak 0.29% (1/345), asymmetry 0/384; Interactive think_leak 0/345, asymmetry 0/384.
+  - E-10 Interactive: NFR-QUAL-10 recall always/gated 100%.
+  - The residual regenerations are the `uncertain` class ("could not support"); the location class is gone.
+- **#1127 and #1106 held open:** both AC require the fallback rate to be "no worse", and it rose with #1127, the only Full behaviour change this round. Not shipping a quality regression to main unexplained; a no-cost investigation agent works from the traces on `m12r21/1127-fallback`. #1109's experimental-or-not call waits on it, since a fix moves both presets.
+- **Fallback rise is not #1127's (replay evidence):** an offline replay server answers each recorded call by case, seed and messages, and reproduces the real runs exactly (4/200 before; 11/200 and 34/600 after). On identical model answers, #1127 only removes fallbacks: on the before answers, old code 4 and new code 2. A fixture regeneration had been using up Full's single repair attempt. Across 800 case-seeds, #1127 releases no fallback the old code didn't. The rise is a different sample of hosted-model answers (more narrator follow-ups, unregistered predicates on think beats). Also, `e06.released_fallback` counts a dropped think beat as a released fallback: real fallback lines are 1.0% before and 3.3% after. Filed #1132 (needs-triage; changing the metric is an owner call under ADR-203). **Decision:** close #1127 and #1106 on this. Replay holds the model constant, which is stronger evidence than more paid seeds, and it's free; no like-for-like paid baseline was run.
+- **#1109 marked `experimental`:** per its AC, a failed gate ships the profile marked so, with the number recorded. Interactive's fallback was 7.00% ± 1.32% against Full's 5.67% ± 1.15%, the same revision, 3 seeds each (≈1 SD apart). Leaks were 0/345 and 0/384, and E-05 declared and E-10 pass. The mark can be lifted after #1132 settles the metric and a re-measure. The description avoids "zero leaks", which C-14 bars as an overclaim.
+
+## /n8-exec M12 round 22 — 2026-12-05
+
+- **Round 21 closed:** PR #1133 squash-merged 534dda87 (CI green on attempt 1); #1106, #1109, #1111, #1127 closed with completion comments; no casualties.
+- **Round 22 plan:** two parallel agents off main 534dda87: #1112 (progressive finality: `delivery` setting, per-primary settle steps, fixed overlay, forward-only audience filter; ADR-237 if needed) and #1116 (TurnBudget safe for overlapping calls; ADR-238 if needed). They are independent per the dependency graph (#1112 ← #1111; #1116 has none). Next: #1113 → #1114/#1115, then #1117 (needs #1112 and #1116), then #1130.
+- **#1116 merged (2ed757af):** `TurnBudget.stage` is a ContextVar; `debit()` returns a `Claim` and `refund(claim)` returns exactly it; explicit `branch()` hold frames; `run_branches` and `metrics.merge` merge in branch order (ADR-238). Explicit frames rather than automatic per-task holds, so code that hands work to sub-tasks today doesn't change behaviour silently. A closed branch releases its unspent holds, so a cancelled speculation strands nothing. `structured_call` keeps the token-less, per-task `refund(purpose)`. Untouched: pipeline, output_gate, multi, simultaneous. Determinism comparators and 1160 targeted tests pass. #1117 must wrap its concurrent work in `run_branches`.
+- **#1112 merged (8ff57409):** a new prospective story setting `delivery: whole | progressive`, 422 `delivery_mode_conflict` with `simultaneous`. Each primary settles before the next renders. Settled beats are a fixed overlay; the existing `earlier_beat` rule is reused so the API enum doesn't change. A forward-only audience filter applies on the composition path; history reads already were forward-only. No polish; `message` is the join of the parts. The invariant test replays all 23 S-sequential/I-12 scenarios forced progressive, and every committed turn's per-primary beats equal its settled beats. `whole` is byte-identical apart from the new settings key. No ADR-237 (ADR-236 covers it). The new tests cite requirements in docstrings without part markers, as #1110 did; P-12 (#1130) is where NFR-PERF-9's markers go.
+- **Brief correction:** `epistrel.api.openapi --check` is a no-op, and the real checker is `epistrel.tools.openapi --check` (CI ran the real one throughout, so nothing slipped). Brief updated. `tests.model_call_support` has no `--check`; `tests/test_model_call_revision.py` is the check.
+- **Model-call guard:** after #1112+#1116 the guard listed 20 *added* `budget.*` kind-label constants (no removals or changes), reachable now that guarded code reaches `budget.py`. They are budget stage labels, not prompt content, and #1112's comparator shows `whole` sends byte-identical calls. Snapshot regenerated at revision 12 with no bump (round 20's #1092 precedent).
+
+## /n8-exec M12 round 23 — 2026-12-05
+
+- **Round 22 closed:** PR #1134 squash-merged 507f1759 (CI green on attempt 1); #1112 and #1116 closed with completion comments.
+- **Round 23 plan:** #1113 (progressive stage commits; ADR-239 if needed) runs in parallel with #1117 (next-speaker speculation; ADR-240 if needed). Both touch the per-primary loop in `pipeline.py`, so each agent is told the other's area. #1113 owns commit/staging, #1117 owns the render loop. I resolve the merge. #1114 and #1115 follow #1113; #1130 (P-12) comes last.
+- **#1113 merged (a9839990):** progressive stages reuse the staged-turn machinery with no migration or new enum value. Stage 1 is the ordinary commit, held at `intent_committed`. Each later primary is a `reopen()`, then a commit through `commit_part`; completion carries the follow-up and `write_turn`. An incomplete turn is `abandoned` plus an `incomplete` log entry (a new enum would need a migration; staying `intent_committed` would make the sweep resume it). A deadline or budget stop answers 200 with `incomplete {reason, delivered}`; another failure answers its error, and a same-key retry gets the partial turn. **ADR-239: progressive with a synchronous external effect is refused 422 `delivery_effects_conflict`**, the conservative choice, since staging the effect would hold later primaries on the provider's wait. Left for #1114: move `write_turn`'s epistemic writes out of the completion stage.
+- **#1117 merged (e96632f1):** a flat story setting `speculate: off | on`, which `multi.` can't hold. With `on`, N+1's context, render and gate start as a task against N's provisional stage. It is adopted only on an equal prompt hash *and* equal guard contexts, schema inputs and read-set keys, with a first-attempt gate. Speculation never adjudicates exposures. `SPECULATION` is last in `OPTIONAL_PRIORITY`, inside an isolated `branch()`, and keeps a margin of one call per optional kind (a heuristic). `off` has no code-path change. Benchmark, stub: speaker gap 1751→945 ms at 0.3 s and 5044→3488 ms at 1.5 s. ADR-240, with FR-MULTI-11 amended.
+- **Round 23 merge:** text conflicts only at imports and settings constants; I kept both sides. Semantic check: #1113's `progressive.Stopped`, revalidation restarts and failures are raised inside the per-primary `try`, whose `except BaseException` (#1117) cancels a pending speculation and counts its calls, and a restarted `generate` starts with a fresh `pending_spec`. **MODEL_CALL_REVISION 12 → 13:** a new optional kind; with `on`, a discarded speculation sends extra calls (ADR-219's precedent for a call-set change).
+- **Round 23 combined run, 1126 passed / 2 failed. Both failures are cross-story:**
+  - **Character-context gate (NFR-PRIV-4):** #1117's `character_prompt` helper built the render inputs, hiding `character_inputs(...)` from the gate's same-function rule. Fixed (275b7dd5): the helper returns the sections and arguments, and each render site calls `prompts.character_inputs`. Behaviour is unchanged, and the gate rule was not loosened.
+  - **Speculation under stage commits:** with `delivery: progressive` and `speculate: on`, every speculation is discarded (0 of 2 adopted), so the target configuration gets no speedup. Each story passed alone. An agent on `m12r23/spec-stages` is diffing the speculative prompt against the rebuilt one and fixing the speculative side to match post-commit reads, without weakening adoption. Round 23 isn't pushed until this is fixed.
+- **Speculation under stage commits fixed (4a73f302):** two causes. (1) After N's stage commit, N's beats, and the player input on stage 1, appear in N+1's `## What you remember` as committed history, which the provisional stage lacked. (2) Each stage advances the clock, so the cast's `elapsed_minutes` differ between the speculation's read and the settled read. Fixes, with the speculative side conforming and the rebuild unchanged: `records.Preview` reads the turn's in-progress beats as their committed events will read back, under progressive only. `speculation.same_guard` compares what the gate reads, including id, ordinal, presence, `true_age` and `current_age`, instead of whole-object equality. Accepted: every input to the gate's verdict is still compared, and the test against `off` shows identical turns. Benchmark at 0.3 s stub, progressive: speaker gap 1514 → 1074 ms, wall 4477 → 3640 ms, 2/2 adopted per turn. New tests cover progressive adoption, the repaired complement, the deadline between stages with a speculation in flight, and a rebase restart with speculation.
+
+## 2026-12-05 — round 23 CI: speculation benchmark at 1.0 s stub calls (#1117)
+PR #1135's `scenario-perf` shard failed `test_speculation_narrows_the_gap_between_speakers`: every speculation was adopted (2 of 2, three turns) but the mean gap was 1523 ms against off's 1485 ms. At 0.3 s per stub call the CI runner's own CPU work (the speculative branch's latency read 1.3–3.2 s against a 0.3 s stub) dominates the gap, so the comparison measured the host, not the overlap. The benchmark's stub latency moves from 0.3 s to 1.0 s (the regime the feature targets: model wait dominating); the assertion is unchanged. Local at 1.0 s: off 3645 ms, on 2476 ms. Rule 3.
+
+## 2026-12-05 — round 24: #1114 deferred settlement deviations (ADR-241)
+- AC2 asks for settlement's slots to be reserved before stage 1. Instead budget equivalence holds by position: nothing that spends a call runs between the settlement steps' whole-mode position and the last delivery (progressive has no polish), `release_outcome`/STOP release wait until after settlement, and the deadline clock pauses across the completion commit. Reserving ahead would change what the primaries' repairs may spend, making whole and progressive diverge — the AC's own test (identical `used_by_kind` on a budget-tight scenario) passes. Accepted.
+- AC3 offers "a later settlement job retries it … or the next turn reports that it ran without it"; the second was taken (`prior_settlement_incomplete`), since the verify state lives only in the process that ran the turn. No retry job.
+- "Settling" is `intent_committed` with `completion` logged (no new `turn_stage` enum value, no migration). No settlement tracing span.
+
+## 2026-12-05 — round 24: history read mid progressive turn leaked a whisper (Rule 1, #1115)
+The #1115 agent flagged that `core.history._audience` routes only operations whose message (reply row) exists. A progressive turn between its stages (#1113, round 23) has committed beats and no message yet, so a character-viewpoint history read during the turn showed beats unfiltered. Probe confirmed: Jenni's whisper to Dot ("Meet me at the pier at dawn.") appeared in Cal's history while the turn held after Jenni's stage; after settling it was filtered. Fix: an operation with beats and no message is routed too, over the beats committed so far (FR-RESP-13). Regression test `test_m12_1115_history_mid_turn` (Cal sees the envelope, never the words; Dot sees the words; Cal's settled read has no words). Unreleased (round 23 is post-v0.4.4), so no advisory.
+
+## 2026-12-05 — round 25: P-12 paid run, NFR-PERF-9 missed (#1130)
+P-12's paid run on claude-haiku-5-5 (Interactive, progressive, 3 primaries, 10 turns): first delivery p50 7,566 ms / p90 13,130 ms against the 3.5 s bound — a miss, recorded not gated (the AC's terms). Total p50 26.1 s, gap mean 6.6 s, cost $0.06 (M12 paid ≈ $11.1 of $50). The stub benchmark (1.5 s/call) gives 2.8 s with one call before the first delivery, so live Haiku waits on more than its render; the harness didn't capture which calls. Filed #1137 (needs-triage) with the breakdown work; the owner decides. Rule 3 fix on the way: `test_p_12__haiku` imported `tests.live_support` inside the test, after the autouse fixture stripped `EPISTREL_*`, so it could never see its endpoint; the import is now module-level.

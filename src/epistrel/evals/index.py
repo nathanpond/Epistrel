@@ -1,10 +1,10 @@
 """The **Presets** table of ``docs/evals/INDEX.md`` (NFR-QUAL-11, FR-PROF-16; #235).
 
-One row per shipped preset (Lite, Standard, Full, Max) and model it was certified on (the
-model of a record's ``generation`` purpose; #730: certifications on several models sit side by
-side), or one ``uncertified`` row for a preset with no record, from the committed certification
-records (``src/epistrel/core/seeds/certifications/*.json``, written by ``epistrel evals
-certify``) and the preset constants (#227, ``evals.presets.PRESETS``):
+One row per shipped preset (Lite, Standard, Full, Max, Interactive; #1109) and model it was
+certified on (the model of a record's ``generation`` purpose; #730: certifications on several
+models sit side by side), or one ``uncertified`` row for a preset with no record, from the
+committed certification records (``src/epistrel/core/seeds/certifications/*.json``, written by
+``epistrel evals certify``) and the preset constants (#227, ``evals.presets.PRESETS``):
 
 - **Fingerprint**: the preset's fingerprint now, recomputed from its constants and the models
   the row's newest record names (``current_fingerprint``); with no record, the reference model

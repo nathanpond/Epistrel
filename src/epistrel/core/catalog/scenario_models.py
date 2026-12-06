@@ -59,8 +59,10 @@ from pydantic import (
     StrictBool,
     StrictInt,
     field_validator,
+    model_validator,
 )
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 from epistrel.core.catalog.service import CardRating, Revision
 from epistrel.core.enums import (
@@ -81,13 +83,19 @@ from epistrel.core.settings_schema import (
     CAST_LIMIT_MAX,
     CAST_LIMIT_MIN,
     DEFAULT_MAX_CHARACTERS_AT_START,
+    DELIVERY_MODE_CONFLICT,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
+    MAX_PRIMARIES_LIMIT,
+    PROGRESSIVE_DELIVERY,
     TIE_BREAK_PATTERN,
+    Delivery,
     DeploymentSettings,
     DirectiveSupport,
     IllustrationMode,
     PlayerView,
+    PrimarySelection,
     SequenceOrder,
+    Speculate,
     TurnConcurrency,
 )
 
@@ -760,6 +768,17 @@ class StorySettingsDefaults(ScenarioModel):
     """Whether reactive narration may give a reactive character a brief interjection
     (FR-MULTI-9; #176). ``null`` leaves the story's default (off). Needs per-character renders
     (#181)."""
+    primary_selection: Annotated[
+        PrimarySelection | None, FieldClass.configuration, Use.story_setting
+    ] = None
+    """Which of a turn's requested characters render as primaries (#1110, ADR-232):
+    ``requested`` or ``addressed``. ``null`` leaves the story's default (``requested``). Needs
+    per-character renders (#181: kept ``inactive`` until the story runs them)."""
+    max_primaries: Annotated[StrictInt | None, FieldClass.configuration, Use.story_setting] = Field(
+        default=None, ge=1, le=MAX_PRIMARIES_LIMIT
+    )
+    """The most primaries a turn renders (#1110, ADR-232), 1 to 6. ``null`` leaves the story's
+    default (unbounded). Needs per-character renders (#181)."""
     turn_concurrency: Annotated[
         TurnConcurrency | None, FieldClass.configuration, Use.story_setting
     ] = None
@@ -779,6 +798,13 @@ class StorySettingsDefaults(ScenarioModel):
     """What a pending ephemeral directive licenses in a structured turn's verification (#1060,
     ADR-222): ``support`` or ``selfonly``. ``null`` leaves the story's default (``support``).
     No effect under Lite, so applied to every story."""
+    delivery: Annotated[Delivery | None, FieldClass.configuration, Use.story_setting] = None
+    """How a structured turn is delivered (#1112, ADR-236): ``whole`` or ``progressive``.
+    ``null`` leaves the story's default (``whole``). No effect under Lite, so applied to every
+    story. ``progressive`` with ``interaction_mode = simultaneous`` is refused."""
+    speculate: Annotated[Speculate | None, FieldClass.configuration, Use.story_setting] = None
+    """Next-speaker speculation (#1117, ADR-240): ``off`` or ``on``. ``null`` leaves the
+    story's default (``off``). No effect under Lite, so applied to every story."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None
@@ -820,6 +846,16 @@ class StorySettingsDefaults(ScenarioModel):
     @classmethod
     def _distinct(cls, value: list[str]) -> list[str]:
         return _unique(value)
+
+    @model_validator(mode="after")
+    def _progressive_is_sequential(self) -> StorySettingsDefaults:
+        """#1112 (ADR-236): ``progressive`` delivery refuses ``simultaneous``."""
+        if self.delivery == PROGRESSIVE_DELIVERY and self.interaction_mode == "simultaneous":
+            raise PydanticCustomError(
+                DELIVERY_MODE_CONFLICT,
+                "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        return self
 
 
 class ScenarioRecommendation(ScenarioModel):

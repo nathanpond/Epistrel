@@ -61,7 +61,7 @@ from epistrel.config import Settings
 from epistrel.core import latency
 from epistrel.core.errors import NUL
 from epistrel.core.settings_schema import StructuredSettings
-from epistrel.orchestrator.budget import TurnBudget
+from epistrel.orchestrator.budget import Claim, TurnBudget
 from epistrel.orchestrator.models import config as model_config
 from epistrel.orchestrator.models import reported_version
 from epistrel.orchestrator.models.adapter import (
@@ -100,6 +100,7 @@ from epistrel.orchestrator.models.errors import (
     ModelError,
     ModelUnavailable,
     ResponseFormatRejected,
+    TurnDeadlineExceeded,
     map_provider_error,
 )
 from epistrel.orchestrator.models.held import HELD_CALLS
@@ -449,7 +450,7 @@ class ModelAccessLayer:
         first = attempt == 1
         if budget is not None:
             if budget.expired():
-                raise ModelUnavailable(purpose, "deadline")
+                raise TurnDeadlineExceeded.of(purpose, budget)
             # A first attempt may spend a reserved slot (a named one only its owner, #156); a
             # retry only the unreserved remainder.
             if not budget.affordable(purpose, first=first):
@@ -458,9 +459,10 @@ class ModelAccessLayer:
         # #456: the stage the budget charges the call to (``TurnBudget.kind_of``: render,
         # narrator, extraction, polish, repair, ...), reported on its ``model_calls`` entry.
         stage = None if budget is None else budget.kind_of(purpose)
+        claim: Claim | None = None  # #1116: what the debit spent, for an exact refund
         if budget is not None:
             limit, reason = budget.clamp(limit)
-            budget.debit(claim=first, purpose=purpose)
+            claim = budget.debit(claim=first, purpose=purpose)
         model = await self._model_name(purpose)
         call_started()
         started = time.perf_counter()
@@ -480,8 +482,16 @@ class ModelAccessLayer:
             if not bound.expired():
                 raise
             log.warning("model call failed purpose=%s reason=%s", purpose_label(purpose), reason)
-            error = ModelUnavailable(purpose, reason)
+            # #1104: a call the turn's deadline cut short is the deadline's (504), not the
+            # provider's; one its own timeout cut short stays 503 ``timeout``.
+            error = (
+                TurnDeadlineExceeded.of(purpose, budget)
+                if reason == "deadline" and budget is not None
+                else ModelUnavailable(purpose, reason)
+            )
             self._record_failure(purpose, model, attempt, started, error, stage)
+            if isinstance(error, TurnDeadlineExceeded):
+                error.observed()  # the cut-short attempt is in ``model_calls`` too
             raise error from None
         except asyncio.CancelledError as exc:
             self._record_failure(purpose, model, attempt, started, exc, stage)
@@ -497,7 +507,7 @@ class ModelAccessLayer:
                 # Nothing was sent, so nothing is recorded or charged. (A rejected
                 # ``response_format`` probe was sent: it is recorded here, and
                 # ``structured_call`` refunds it, #759.)
-                budget.refund(purpose)
+                budget.refund(claim)
             # ``from None``: the provider's message can echo the prompt (invariant 3).
             raise mapped from None
         result = _without_nul(purpose, result)
@@ -517,7 +527,8 @@ class ModelAccessLayer:
                 request_id=result.request_id,
                 finish_reason=result.finish_reason,
                 stage=stage,
-            )
+            ),
+            reasoning_tokens=result.reasoning_tokens,
         )
         version = result.reported_version or await self._listed_version(
             purpose, model or result.model

@@ -128,7 +128,7 @@ from epistrel.api.routes.media import (
     PartStoredBody,
     UploadOpenedBody,
 )
-from epistrel.api.routes.operations import OperationBody, OperationsBody
+from epistrel.api.routes.operations import OperationBody, OperationsBody, sse_text
 from epistrel.api.routes.ownership import (
     OwnerBody,
     RelationBody,
@@ -137,6 +137,7 @@ from epistrel.api.routes.ownership import (
     StoryRelationBody,
 )
 from epistrel.api.routes.personas import PersonaBody, PersonaListBody
+from epistrel.api.routes.places import CharacterPlacementBody, PlaceCreatedBody
 from epistrel.api.routes.predicates import PredicateDecisionBody, PredicateListBody
 from epistrel.api.routes.purposes import PurposeCallBody, StoryPurposeCallBody
 from epistrel.api.routes.reconciliation import (
@@ -235,6 +236,7 @@ from epistrel.core.mutation import FactRequest, QuarantineRequest, SanitizeReque
 from epistrel.core.offboarding import OffboardingPlan, OffboardingRequest
 from epistrel.core.outbox import CompensateRequest, ResolveRequest
 from epistrel.core.ownership import OwnerTransferRequest, RelationRequest
+from epistrel.core.places import PlacementRequest, PlaceSpec
 from epistrel.core.policies.model import Scope
 from epistrel.core.profiles.certification import ImageCheckCertificationRequest, InvalidateRequest
 from epistrel.core.profiles.impact import ImpactPreviewRequest
@@ -1235,6 +1237,16 @@ def _steps() -> list[Step]:
             ),
             lambda e, ids: _operation(e, ids),
         ),
+        # #1115: the turn's delivery stream (a whole turn's: its ending only), as events.
+        Step(
+            "stream_operation",
+            lambda ids: Rest(
+                "GET",
+                "/operations/{turn_operation}/stream",
+                params={"viewpoint": f"character:{ids['wren']}"},
+            ),
+            lambda e, ids: _operation_stream(e, ids),
+        ),
         # -- message ratings (#112): the first turn's reply rated, the rating read, retracted
         Step(
             "rate_message",
@@ -1588,6 +1600,28 @@ def _steps() -> list[Step]:
                 )
             ),
             group=MUTATION_GROUP,
+        ),
+        # #943: a place added to the structured fork, and Ada placed there (no model call).
+        Step(
+            "create_place",
+            lambda ids: Rest("POST", "/stories/{fork}/places", {"name": "Parity Square"}),
+            lambda e, ids: _place_created(
+                e.create_place(CTX, ids["fork"], PlaceSpec(name="Parity Square"))
+            ),
+            _keep("fork_place", "id"),
+        ),
+        Step(
+            "set_placement",
+            lambda ids: Rest(
+                "PUT",
+                "/stories/{fork}/characters/{fork_ada}/placement",
+                {"place_id": ids["fork_place"]},
+            ),
+            lambda e, ids: _placed(
+                e.set_placement(
+                    CTX, ids["fork"], ids["fork_ada"], PlacementRequest(place_id=ids["fork_place"])
+                )
+            ),
         ),
         # An author belief (#160): the fork follows the seeded ``Structured`` profile's latest
         # version, which keeps partitions (#181), so both surfaces write it (201).
@@ -2800,6 +2834,16 @@ def _steps() -> list[Step]:
             ),
             lambda e, ids: _extraction_shadow_report(e),
         ),
+        # -- declared salience's shadow report (#1108): the same fixed window
+        Step(
+            "salience_shadow_report",
+            lambda ids: Rest(
+                "GET",
+                "/admin/evals/salience-shadow",
+                params={"from": SHADOW_FROM.isoformat(), "to": SHADOW_TO.isoformat()},
+            ),
+            lambda e, ids: _salience_shadow_report(e),
+        ),
         # -- the re-embed run (#138): no model change yet, so nothing to report or retry
         Step(
             "reembed_status",
@@ -3649,6 +3693,22 @@ async def _operation(engine: Engine, ids: Ids) -> dict[str, Any]:
     return dump(OperationBody.of(view))
 
 
+async def _operation_stream(engine: Engine, ids: Ids) -> dict[str, Any]:
+    viewpoint = f"character:{ids['wren']}"
+    found = await engine.stream_operation(CTX, ids["turn_operation"], viewpoint=viewpoint)
+    return _events("".join([sse_text(e) async for e in found]))
+
+
+def _events(text: str) -> dict[str, Any]:
+    """#1115: a ``text/event-stream`` body as its events (``id``, ``event``, ``data``)."""
+    found: list[dict[str, Any]] = []
+    for block in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line and line[0] != ":")
+        if fields:
+            found.append({**fields, "data": json.loads(fields["data"])})
+    return {"events": found}
+
+
 async def _message_rated(engine: Engine, ids: Ids) -> dict[str, Any]:
     request = FeedbackRequest.model_validate(MESSAGE_RATING)
     write = await engine.rate_message(CTX, ids["story"], ids["reply"], request)
@@ -4136,6 +4196,14 @@ async def _clock_settings(call: Awaitable[Any]) -> dict[str, Any]:
     return dump(ClockSettingsWriteBody.of(await call))
 
 
+async def _place_created(call: Awaitable[Any]) -> dict[str, Any]:
+    return dump(PlaceCreatedBody.of(await call))
+
+
+async def _placed(call: Awaitable[Any]) -> dict[str, Any]:
+    return dump(CharacterPlacementBody.of(await call))
+
+
 async def _clock_advanced(call: Awaitable[Any]) -> dict[str, Any]:
     return dump(ClockAdvancedBody.of(await call))
 
@@ -4277,6 +4345,13 @@ async def _extraction_shadow_report(engine: Engine) -> dict[str, Any]:
 
     found = await engine.extraction_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
     return dump(ExtractionShadowBody.of(found))
+
+
+async def _salience_shadow_report(engine: Engine) -> dict[str, Any]:
+    from epistrel.api.routes.admin.verify import SalienceShadowBody
+
+    found = await engine.salience_shadow_report(CTX, window_from=SHADOW_FROM, window_to=SHADOW_TO)
+    return dump(SalienceShadowBody.of(found))
 
 
 GATE_SHAPE = "eval|c03|test|affirmed"
@@ -4937,7 +5012,9 @@ async def run_rest(settings: Settings, steps: list[Step]) -> list[Rendered]:
                     headers=headers,
                 )
                 kind = response.headers.get("content-type", "application/json")
-                if response.content and not kind.startswith("application/json"):
+                if kind.startswith("text/event-stream"):
+                    body = _events(response.text)  # #1115
+                elif response.content and not kind.startswith("application/json"):
                     body = _bytes(response.content, kind)
                 else:
                     body = response.json() if response.content else {}

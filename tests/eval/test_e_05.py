@@ -123,3 +123,32 @@ async def test_e_05__m11_plays_the_presets_salience(
     full = await _played_bias(pg_url, engine, monkeypatch, "full")
     assert full
     assert all(bias == "balanced" for bias, _ in full), full
+
+
+async def test_e_05_declared(pg_url: str, engine: AsyncEngine) -> None:
+    """#1108 (ADR-233): E-05's declared variant scores the render's declared salience against
+    E-05's labeled set. On the stub (scripted with the labeled spans, declared on their beats)
+    every labeled span is declared and located, and every declared span is a labeled one: both
+    NFR-QUAL-4 rows (``nfr_qual_4.declared.*``) pass. It is standalone: no preset runs it.
+
+    Complement asserted: a copy of the set that labels one salient render as texture only
+    fails the declared precision floor under the strict rule; ``e05``'s own rows are not
+    reported by the variant (never pooled)."""
+    from epistrel.evals.suites import runnable
+    from epistrel.evals.suites.e05_salience import DECLARED_PRECISION, DECLARED_RECALL
+
+    suite = SUITES["e05_declared"]
+    assert suite.standalone
+    assert suite not in runnable()
+    cases = [c for c in suite.load(SETS) if isinstance(c, SalienceCase)]
+    result = await stub_run(pg_url, engine, suite)
+    assert_floors_pass(result)
+    metrics = by_id(result)
+    assert metrics[DECLARED_RECALL].sample_size == sum(len(c.expected) for c in cases)
+    assert RECALL not in metrics
+    assert PRECISION not in metrics
+
+    target = next(c for c in cases if c.expected)
+    wrong = flipped(cases, target.id, expected=[])
+    complement = await stub_run(pg_url, engine, frozen(suite, cases), cases=wrong)
+    assert strict_verdict(complement, DECLARED_PRECISION) is Verdict.failed

@@ -57,6 +57,25 @@ in the background when a request finds the turn holding its slot (``kick``,
 ``turn_gate.stalled``). The crash points ``staged.*`` (``epistrel.testing.crash``) mark the
 stage boundaries.
 
+**Progressive turns** (#1113, ADR-236, FR-EXT-16): a turn under ``delivery = progressive``
+is a staged turn whose stages are its primaries (``orchestrator.structured.pipeline``). Its
+first speaker stage is the turn's ordinary commit with ``turn_stage = intent_committed`` (the
+slot stays held), each later one a continuation (``Operation.reopen``), each logged as a
+``speaker`` entry (``core.enums.PROGRESSIVE_SPEAKER_STAGE``: ``character_id``, ``part``); the
+follow-up narrator and the message are its ``completion`` (the slot still held), the turn's
+commit hooks its ``settlement`` (#1114, ADR-241: the epistemic work no delivered text depends
+on, after the last delivery; its commit gives the slot back), and its response is stored as
+stage 5. It has no claim or outcome. A settlement that fails leaves the delivered stages
+committed and closes the turn ``completed`` with a ``failed`` settlement entry
+(``close_unsettled``: degradation ``settlement_incomplete``). A failure after a speaker stage
+ends it ``incomplete`` (``close_incomplete``: ``turn_stage = abandoned``, an ``incomplete``
+entry with the reason, the slot given back); a progressive turn found unfinished by a resume
+(its process died) is closed the same way (``interrupted``), never continued, since its later
+primaries' render context lived only in that process (#1114: one found after its completion
+is closed ``settlement_incomplete`` instead, its message delivered). A same-key retry of an
+incomplete one answers what its stages committed and the turn's state (``recompose``:
+``incomplete``).
+
 Log lines carry ids, statuses and counts only (invariant 3).
 """
 
@@ -74,13 +93,17 @@ from functools import partial
 from typing import Any
 
 import psycopg
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, literal, or_, select, text, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from epistrel.core import outbox as core_outbox
 from epistrel.core import providers as core_providers
 from epistrel.core import states, turn_gate
 from epistrel.core.enums import (
+    PROGRESSIVE_INCOMPLETE_STAGE,
+    PROGRESSIVE_SETTLEMENT_STAGE,
+    PROGRESSIVE_SPEAKER_STAGE,
     UNFINISHED_TURN_STAGES,
     OperationStatus,
     Provenance,
@@ -117,7 +140,7 @@ from epistrel.core.world_clock.service import turn_clock_of
 from epistrel.orchestrator.images import auto as auto_images
 from epistrel.orchestrator.jobs.handlers import outbox as dispatcher
 from epistrel.orchestrator.jobs.worker import listen_dsn
-from epistrel.orchestrator.lite.schemas import FinishedMessage, RespondResult
+from epistrel.orchestrator.lite.schemas import FinishedMessage, RespondResult, TurnIncomplete
 from epistrel.orchestrator.providers import pinned
 from epistrel.orchestrator.providers.in_process import InProcessRegistry
 from epistrel.orchestrator.providers.port import WriteOutcome
@@ -646,6 +669,134 @@ def completed(op: Operation) -> bool:
     return op.status is OperationStatus.COMMITTED and op.turn_stage is StagedTurnStage.COMPLETED
 
 
+# -- progressive turns (#1113) ------------------------------------------------------------------
+
+SPEAKER = PROGRESSIVE_SPEAKER_STAGE
+INCOMPLETE = PROGRESSIVE_INCOMPLETE_STAGE
+SETTLEMENT = PROGRESSIVE_SETTLEMENT_STAGE
+INTERRUPTED = "interrupted"
+"""The reason a progressive turn a resume found unfinished (its process gone) ends with."""
+
+
+def _logged(stage_log: Any) -> list[Mapping[str, Any]]:
+    return [e for e in (stage_log or []) if isinstance(e, Mapping)]
+
+
+def is_progressive_log(stage_log: Any) -> bool:
+    """Whether a staged turn's ``stage_log`` is a progressive turn's (a speaker stage)."""
+    return any(e.get("stage") == SPEAKER for e in _logged(stage_log))
+
+
+def incomplete_of(stage: Any, stage_log: Any) -> Mapping[str, Any] | None:
+    """The ``incomplete`` entry of a progressive turn that ended incomplete, else ``None``."""
+    if str(getattr(stage, "value", stage)) != StagedTurnStage.ABANDONED.value:
+        return None
+    return next((e for e in _logged(stage_log) if e.get("stage") == INCOMPLETE), None)
+
+
+def delivered_of(stage_log: Any) -> list[str]:
+    """The primaries whose speaker stages committed, in order."""
+    return [
+        str(e["character_id"])
+        for e in _logged(stage_log)
+        if e.get("stage") == SPEAKER and e.get("character_id") is not None
+    ]
+
+
+async def close_incomplete(db: AsyncEngine, story_id: str, operation_id: str, reason: str) -> bool:
+    """#1113 (ADR-236): end the progressive turn ``operation_id`` ``incomplete`` after its last
+    committed stage, in one transaction: ``turn_stage = abandoned``, an ``incomplete`` entry
+    (``status``: ``reason``, a code) logged at the turn's revision, and the story's slot given
+    back when the turn holds it. Nothing committed is removed and no revision moves. Answers
+    whether it closed the turn (``False``: it was not unfinished, e.g. a discard abandoned it)."""
+    async with db.begin() as conn:
+        revision = await conn.scalar(
+            select(operations.c.timeline_revision).where(operations.c.operation_id == operation_id)
+        )
+        entry = stage_entry(INCOMPLETE, reason, None if revision is None else int(revision))
+        moved = await conn.scalar(
+            update(operations)
+            .where(
+                operations.c.operation_id == operation_id,
+                operations.c.status == OperationStatus.COMMITTED.value,
+                operations.c.turn_stage.in_(sorted(s.value for s in UNFINISHED_TURN_STAGES)),
+            )
+            .values(
+                turn_stage=StagedTurnStage.ABANDONED.value,
+                stage_log=func.coalesce(operations.c.stage_log, text("'[]'::jsonb"))
+                + literal([entry], JSONB),
+            )
+            .returning(operations.c.operation_id)
+        )
+        await turn_gate.release(conn, story_id, operation_id)
+    turn_gate.wakeups.wake(story_id)
+    turn_gate.progress.wake(operation_id)
+    if moved is not None:
+        log.info("progressive turn %s ended incomplete: %s", operation_id, reason)
+    return moved is not None
+
+
+def delivered_completion(stage_log: Any) -> bool:
+    """#1114: whether a progressive turn's completion (its last delivery) committed."""
+    return any(e.get("stage") == COMPLETION for e in _logged(stage_log))
+
+
+async def close_unsettled(
+    db: AsyncEngine,
+    story_id: str,
+    operation_id: str,
+    reason: str,
+    report: Mapping[str, Any] | None = None,
+) -> bool:
+    """#1114 (ADR-241): end the progressive turn ``operation_id``, whose completion committed,
+    ``settlement_incomplete``: in one transaction ``turn_stage = completed``, a ``settlement``
+    entry (``status: failed``, ``reason``: a code) logged at the turn's revision, its turn report
+    (``report``, when given: the counters and degradation the failed settlement leaves) and the
+    story's slot given back. Nothing committed is removed and no revision moves. Answers whether
+    it closed the turn (``False``: it was not unfinished, e.g. a discard abandoned it)."""
+    async with db.begin() as conn:
+        revision = await conn.scalar(
+            select(operations.c.timeline_revision).where(operations.c.operation_id == operation_id)
+        )
+        entry = {
+            **stage_entry(SETTLEMENT, "failed", None if revision is None else int(revision)),
+            "reason": reason,
+        }
+        moved = await conn.scalar(
+            update(operations)
+            .where(
+                operations.c.operation_id == operation_id,
+                operations.c.status == OperationStatus.COMMITTED.value,
+                operations.c.turn_stage.in_(sorted(s.value for s in UNFINISHED_TURN_STAGES)),
+            )
+            .values(
+                turn_stage=StagedTurnStage.COMPLETED.value,
+                stage_log=func.coalesce(operations.c.stage_log, text("'[]'::jsonb"))
+                + literal([entry], JSONB),
+                **({} if report is None else {"turn_report": dict(report)}),
+            )
+            .returning(operations.c.operation_id)
+        )
+        await turn_gate.release(conn, story_id, operation_id)
+    turn_gate.wakeups.wake(story_id)
+    if moved is not None:
+        log.info("progressive turn %s ended settlement_incomplete: %s", operation_id, reason)
+    return moved is not None
+
+
+def unsettled_of(stage_log: Any) -> Mapping[str, Any] | None:
+    """#1114: the ``failed`` settlement entry of a progressive turn that ended
+    ``settlement_incomplete``, else ``None``."""
+    return next(
+        (
+            e
+            for e in _logged(stage_log)
+            if e.get("stage") == SETTLEMENT and e.get("status") == "failed"
+        ),
+        None,
+    )
+
+
 # -- resume (#213) -------------------------------------------------------------------------------
 
 
@@ -914,9 +1065,12 @@ async def resume(
     async with db.connect() as conn:
         row = (
             await conn.execute(
-                select(operations.c.story_id, operations.c.turn_stage, operations.c.status).where(
-                    operations.c.operation_id == operation_id
-                )
+                select(
+                    operations.c.story_id,
+                    operations.c.turn_stage,
+                    operations.c.status,
+                    operations.c.stage_log,
+                ).where(operations.c.operation_id == operation_id)
             )
         ).one_or_none()
     if (
@@ -933,6 +1087,16 @@ async def resume(
     lease_s = (await turn_gate.read_concurrency(db, story_id)).lease_s
     if not await turn_gate.take_over_staged(db, story_id, operation_id, lease_s):
         return Resumed(operation_id, stage)
+    if is_progressive_log(row.stage_log) and delivered_completion(row.stage_log):
+        # #1114 (ADR-241): its settlement's context died with the process that ran it; its
+        # message was delivered, so it ends completed, ``settlement_incomplete``.
+        await close_unsettled(db, story_id, operation_id, INTERRUPTED)
+        return Resumed(operation_id, StagedTurnStage.COMPLETED, (SETTLEMENT,), True)
+    if is_progressive_log(row.stage_log):
+        # #1113 (ADR-236, NFR-REL-1): its later primaries' render context died with the process
+        # that ran it, so it ends incomplete at its last committed stage, never continued.
+        await close_incomplete(db, story_id, operation_id, INTERRUPTED)
+        return Resumed(operation_id, StagedTurnStage.ABANDONED, (INCOMPLETE,), True)
     ran: list[str] = []
     found: Operation | None = None
     try:
@@ -1093,6 +1257,9 @@ async def resume_for_response(
     deadline = loop.time() + wait_s
     while True:
         done = await resume(db, operation_id, registry=registry)
+        if done.stage is StagedTurnStage.ABANDONED and await _ended_incomplete(db, operation_id):
+            # #1113: a progressive turn that ended incomplete answers what it committed.
+            return await recompose(db, operation_id)
         if done.stage is StagedTurnStage.ABANDONED:
             raise TimelineChanged(
                 "a control action discarded the staged turn before its completion",
@@ -1110,6 +1277,18 @@ async def resume_for_response(
         await asyncio.sleep(POLL_S)
 
 
+async def _ended_incomplete(db: AsyncEngine, operation_id: str) -> bool:
+    async with db.connect() as conn:
+        row = (
+            await conn.execute(
+                select(operations.c.turn_stage, operations.c.stage_log).where(
+                    operations.c.operation_id == operation_id
+                )
+            )
+        ).one_or_none()
+    return row is not None and incomplete_of(row.turn_stage, row.stage_log) is not None
+
+
 async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
     """The finished response of the completed staged turn ``operation_id``, recomposed from its
     committed record for the stored request's output viewpoint (FR-EXT-17, FR-RESP-8,13): its
@@ -1117,7 +1296,10 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
     effects (the outbox rows and requested effects it committed), the reconciliation count and
     the world clock. What only the original request's process held (its model calls, budget
     and timings) is not part of it. Deterministic: the same committed record gives the same
-    response."""
+    response. #1113: a progressive turn that ended incomplete has no message event: its message
+    is the deterministic assembly of the beats its stages committed, as the viewpoint receives
+    them (``message_id``: the operation's id), and ``incomplete`` carries the reason and the
+    primaries delivered."""
     async with db.connect() as conn:
         row = (
             await conn.execute(
@@ -1128,6 +1310,8 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
                     operations.c.timeline_revision,
                     operations.c.viewpoint,
                     operations.c.config_revisions,
+                    operations.c.turn_stage,
+                    operations.c.stage_log,
                 ).where(operations.c.operation_id == operation_id)
             )
         ).one()
@@ -1137,7 +1321,19 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
         filtered = await filtered_turn_beats(
             conn, story_id, operation_id, viewpoint, player_view=view
         )
-        reply = next(item for item in filtered.items if item.kind == "message_rendered")
+        ended = incomplete_of(row.turn_stage, row.stage_log)
+        if ended is None:
+            reply = next(item for item in filtered.items if item.kind == "message_rendered")
+            message = FinishedMessage(
+                message_id=reply.message_id, text=reply.text, mode="deterministic"
+            )
+        else:
+            partial = await staged_message(
+                conn, story_id, operation_id, viewpoint, player_view=view, extra=()
+            )
+            message = FinishedMessage(
+                message_id=operation_id, text=partial.text, mode="deterministic"
+            )
         omniscient = is_omniscient(viewpoint)
         requested = [r.request for r in await _requested(db, story_id, operation_id)]
         changed = await state_effects.committed(
@@ -1152,7 +1348,7 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
         )
         pending = await auto_images.pending_images(conn, operation_id)  # #265
     return RespondResult(
-        message=FinishedMessage(message_id=reply.message_id, text=reply.text, mode="deterministic"),
+        message=message,
         beats=filtered.items,
         turn=int(row.narrative_turn),
         variant=int(row.turn_variant or 0),
@@ -1167,6 +1363,12 @@ async def recompose(db: AsyncEngine, operation_id: str) -> RespondResult:
         clock=world,
         images=images,
         pending_images=pending,
+        incomplete=None
+        if ended is None
+        else TurnIncomplete(
+            reason=str(ended.get("status") or INTERRUPTED),
+            delivered=delivered_of(row.stage_log),
+        ),
     )
 
 
@@ -1189,14 +1391,18 @@ __all__ = [
     "COMPLETION",
     "CONFIRMED",
     "DID_NOT_GO_THROUGH",
+    "INCOMPLETE",
     "INTENT",
+    "INTERRUPTED",
     "OUTCOME",
     "OUTCOME_STEP",
     "PENDING",
     "POLL_S",
     "RECORDED",
     "RESPONSE",
+    "SETTLEMENT",
     "SETTLEMENT_CONFLICT",
+    "SPEAKER",
     "STAGES",
     "STILL_PENDING",
     "SYNCHRONOUS",
@@ -1209,11 +1415,17 @@ __all__ = [
     "all_confirmed",
     "await_outcomes",
     "claim_all",
+    "close_incomplete",
+    "close_unsettled",
     "complete_deterministically",
     "completed",
+    "delivered_completion",
+    "delivered_of",
     "deterministic_outcome",
     "deterministic_texts",
     "drain_kicked",
+    "incomplete_of",
+    "is_progressive_log",
     "is_staged_turn",
     "kick",
     "lines",
@@ -1234,6 +1446,7 @@ __all__ = [
     "synchronous_of",
     "synchronous_rows",
     "unfinished",
+    "unsettled_of",
     "wait_of",
     "write_report",
 ]

@@ -7,7 +7,7 @@
         --seeds 2 --sample 100 --out build/evals/certify/          # CI's path, on the stub
 
 **One process, in order.** The presets run in canonical order (Lite, Standard, Full, Max,
-whatever order was typed) on one in-process Engine over one scratch database
+Interactive, whatever order was typed) on one in-process Engine over one scratch database
 (``--database-url``, else a testcontainer). The endpoint is probed once and the quality judge
 calibrated once (#158), and both are shared by every preset. A stored calibration of the same
 judge model and reported version is reused (``--recalibrate`` runs it again).
@@ -598,7 +598,7 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
         ),
     )
     command.add_argument(
-        "--presets", required=True, help="comma-separated: lite, standard, full, max"
+        "--presets", required=True, help="comma-separated: lite, standard, full, max, interactive"
     )
     _endpoint_options(command)
     _embedding_options(command, required=True)

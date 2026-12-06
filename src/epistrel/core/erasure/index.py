@@ -61,8 +61,10 @@ writer that never calls the indexer) fails it. Tables M4+ adds register here whe
 ``EXEMPT_TABLES`` names the story and catalog tables that are not indexed, and why.
 
 ``drop_references``/``drop_many`` remove a record's rows; every delete path of an indexed record
-calls one. ``reindex_story`` recomputes one story's rows (a fork after its copy; an ad-hoc
-character, whose name earlier records may already hold; an erasure, first). ``rebuild``
+calls one. ``reindex_story`` recomputes one story's rows (a fork after its copy; an erasure, first).
+``reindex_story_subjects`` brings them up to date after characters join the cast (an added,
+introduced or modeled character, whose name earlier records may already hold; #976): only the
+records a new or changed subject touches are scanned again. ``rebuild``
 compares the index with what the records give now (``python -m epistrel.tools.reindex_subjects``;
 with ``--write``, the one-time re-index of rows written before positions were recorded,
 migration 0044).
@@ -75,7 +77,15 @@ from __future__ import annotations
 
 import importlib
 import re
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -309,8 +319,29 @@ CHARACTER_COLUMNS = (
 """The ``characters`` columns a story subject is built from."""
 
 
+CastEntry = tuple[str, tuple[Defined, ...]]
+"""A story character as ``story_subjects`` reads it: its id and the subjects it links."""
+
+
 async def story_subjects(conn: AsyncConnection, story_id: str) -> list[Subject]:
     """The story's characters (see the module docstring for their terms and links)."""
+    keys, named = await _story_cast(conn, story_id)
+    return _cast_subjects(keys, named)
+
+
+def _cast_subjects(
+    keys: Sequence[CastEntry], named: Sequence[tuple[list[str], list[str]]]
+) -> list[Subject]:
+    return [
+        Subject(SubjectKind.CHARACTER, character_id, terms, links, parts)
+        for (character_id, links), (terms, parts) in zip(keys, with_name_parts(named), strict=True)
+    ]
+
+
+async def _story_cast(
+    conn: AsyncConnection, story_id: str
+) -> tuple[list[CastEntry], list[tuple[list[str], list[str]]]]:
+    """The story's characters, each as its id and links, and its ``(names, terms)``."""
     # One statement (#153): every indexed record of a turn reads these, several times a turn.
     snapshots = (
         select(
@@ -347,7 +378,7 @@ async def story_subjects(conn: AsyncConnection, story_id: str) -> list[Subject]:
             _strings(_at(content, NAME_PATH)),
             _strings(_at(content, ALIASES_PATH)),
         )
-    keys: list[tuple[str, tuple[Defined, ...]]] = []
+    keys: list[CastEntry] = []
     named: list[tuple[list[str], list[str]]] = []
     for found in character_rows or ():
         row = SimpleNamespace(**found)
@@ -377,10 +408,7 @@ async def story_subjects(conn: AsyncConnection, story_id: str) -> list[Subject]:
             links.append((SubjectKind.PERSONA, str(row.persona_id)))
         keys.append((character_id, tuple(links)))
         named.append((names, list(dict.fromkeys(terms))))
-    return [
-        Subject(SubjectKind.CHARACTER, character_id, terms, links, parts)
-        for (character_id, links), (terms, parts) in zip(keys, with_name_parts(named), strict=True)
-    ]
+    return keys, named
 
 
 # -- computing a record's rows -----------------------------------------------------------------
@@ -1140,6 +1168,78 @@ async def reindex_story(conn: AsyncConnection, story_id: str) -> int:
     return len(rows)
 
 
+async def reindex_story_subjects(
+    conn: AsyncConnection, story_id: str, added: Collection[str]
+) -> int:
+    """Bring one story's rows up to date after the characters ``added`` joined its cast (in
+    ``conn``'s transaction), without rewriting the whole story (#976): ``reindex_story``'s
+    result, at a cost that grows with the records rather than records x subjects.
+
+    The subjects that change are the added characters and every character whose parts the new
+    names change (``with_name_parts`` drops a word another subject now shares). A record's rows
+    can change only if the index holds a mention of a changed subject in it, it declares, defines or
+    is authored by an added character (a declaration of a character id the story did not have
+    named nobody), or a changed subject's matcher finds it now; each such record is scanned
+    again against the whole cast and rewritten. Every other record's rows stay as they were,
+    so the index must have been current for the cast without ``added`` (every writer keeps it
+    so). Returns how many records were rewritten."""
+    turn_memo.forget("story_subjects")  # the new names are subjects from now on (#619)
+    keys, named = await _story_cast(conn, story_id)
+    subjects = _cast_subjects(keys, named)
+    turn_memo.put(("story_subjects", story_id), subjects)
+    new = {character_id for character_id, _ in keys if character_id in set(added)}
+    if not new:
+        return 0
+    kept = [i for i, (character_id, _) in enumerate(keys) if character_id not in new]
+    before = {
+        keys[i][0]: parts
+        for i, (_, parts) in zip(kept, with_name_parts([named[i] for i in kept]), strict=True)
+    }
+    changed = [s for s in subjects if s.id in new or before.get(s.id) != s.parts]
+    changed_ids = [s.id for s in changed]
+    sr = subject_references.c
+    held = {
+        (str(table), str(record_id))
+        for table, record_id in await conn.execute(
+            select(sr.record_table, sr.record_id)
+            .where(
+                sr.story_id == story_id,
+                sr.subject_kind == SubjectKind.CHARACTER.value,
+                sr.subject_id.in_(changed_ids),
+                sr.ref_kind == ReferenceKind.MENTIONED.value,
+            )
+            .distinct()
+        )
+    }
+    finders = [s.matcher() for s in changed]
+    affected: list[Record] = []
+    for record in await records_of(conn, story_id):
+        texts = [value for value in record.fields.values() if value]
+        if (
+            (record.table, record.record_id) in held
+            or record.authored_by in new
+            or any(subject_id in new for _, subject_id, _ in record.subjects)
+            or any(subject_id in new for _, subject_id in record.defines)
+            or any(found_by.finds(value) for found_by in finders for value in texts)
+        ):
+            affected.append(record)
+    rows = [
+        _row(key, how, span, ReferenceScope.STORY, record)
+        for record in affected
+        for key, (how, span) in _scan(record, subjects).items()
+    ]
+    await _delete_records(conn, list(dict.fromkeys((r.table, r.record_id) for r in affected)))
+    await _write(conn, rows)
+    log.debug(
+        "story subjects reindexed",
+        story_id=story_id,
+        subjects=len(changed),
+        records=len(affected),
+        rows=len(rows),
+    )
+    return len(affected)
+
+
 async def reindex_catalog_subject(conn: AsyncConnection, kind: SubjectKind, subject_id: str) -> int:
     """Rewrite one catalog subject's ``mentioned`` rows from every catalog record (in
     ``conn``'s transaction), after its terms were created or changed: a record that named it
@@ -1205,6 +1305,7 @@ __all__ = [
     "records_of",
     "reindex_catalog_subject",
     "reindex_story",
+    "reindex_story_subjects",
     "story_ids",
     "story_subjects",
     "with_name_parts",

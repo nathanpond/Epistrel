@@ -21,10 +21,11 @@ later upgrade finds it, the player view, #177, always active: a no-op wherever p
 ``none``, Lite included, so never ``inactive``, the player authority, #180, prompt-only under
 Lite, the co-author knowledge, #598, a no-op under Lite and without partitions, and the
 ambiguous-retcon timing, #240, read only by a structured rewrite, the backfill conflict
-policy, #230, read when a backfill starts, and the automatic illustration mode and its per-turn
-cap, #265, which Lite stories use too). A capability no #106 module covers is named by the
-setting's own area (``providers``). The build-time check ``unmapped_settings`` keeps the dict
-complete.
+policy, #230, read when a backfill starts, the automatic illustration mode and its per-turn
+cap, #265, which Lite stories use too, the delivery, #1112, and next-speaker speculation,
+#1117, both no-ops under Lite). A
+capability no #106 module covers is named by the setting's own area (``providers``). The
+build-time check ``unmapped_settings`` keeps the dict complete.
 """
 
 from __future__ import annotations
@@ -43,10 +44,14 @@ SETTING_CAPABILITIES: Final[Mapping[str, str | None]] = {
     "sequence_order": MULTI_CHARACTER,
     "simultaneous_tie_break": MULTI_CHARACTER,
     "reactive_interjections": MULTI_CHARACTER,
+    "primary_selection": MULTI_CHARACTER,
+    "max_primaries": MULTI_CHARACTER,
     "turn_concurrency": None,
     "player_authority": None,
     "co_author_knowledge": None,
     "directive_support": None,
+    "delivery": None,
+    "speculate": None,
     "default_output_viewpoint": None,
     "ambiguous_retcon_timing": None,
     "backfill_conflict_policy": None,

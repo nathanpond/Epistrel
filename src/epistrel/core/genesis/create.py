@@ -987,6 +987,10 @@ def _settings(
         values["co_author_knowledge"] = defaults.co_author_knowledge
     if defaults.directive_support is not None:
         values["directive_support"] = defaults.directive_support  # #1060
+    if defaults.delivery is not None:
+        values["delivery"] = defaults.delivery  # #1112
+    if defaults.speculate is not None:
+        values["speculate"] = defaults.speculate  # #1117
     if defaults.illustration_mode is not None:
         values["illustration_mode"] = defaults.illustration_mode  # #265
     if defaults.max_auto_images_per_turn is not None:

@@ -47,7 +47,7 @@ states its `quality_status`, and `docs/evals/INDEX.md` publishes each preset's r
 | deterministic claim detectors | `claim_detectors` | deterministic | — (tested, not measured) | `verification` at `declared` or above | — |
 | generation | `generation` | model-dependent | NFR-QUAL-7 | none (every profile) | `generation` |
 | model extraction of undeclared claims | `claim_extraction` | model-dependent | NFR-QUAL-10 | `verification` at `extraction` or above | `extraction_backstop` |
-| salience | `salience` | model-dependent | NFR-QUAL-4 | `commitment`; `commitment.salience = rules_and_model` | `salience_detection` |
+| salience | `salience` | model-dependent | NFR-QUAL-4 | `commitment`; `commitment.salience = rules_and_model` or `commitment.salience = declared` | `salience_detection` |
 | time estimation | `time_estimation` | model-dependent | NFR-QUAL-9 | `clock` at `on` | `time_estimation` |
 | Lite time estimation | `lite_time_estimation` | model-dependent | NFR-QUAL-9 | `pipeline` at `lite`; `clock` at `prompt_only` | `time_estimation` |
 | entailment fallback | `entailment_fallback` | model-dependent | NFR-QUAL-2 | `verification` at `entailment` | `entailment` |
@@ -84,7 +84,7 @@ states its `quality_status`, and `docs/evals/INDEX.md` publishes each preset's r
 - `claim_detectors`: Every detected claim is matched to a declared one or checked as a new claim: zero unchecked detected claims is a guarantee (FR-VERIFY-13). Complete detection is not: it is a measured rate (NFR-QUAL-10).
 - `generation`: Includes a regeneration after an output policy's violation (FR-GUARD).
 - `claim_extraction`: Complete detection is a measured rate, reported per layer and per `extraction_mode` (E-10). Under `gated`, the default, it runs only on the beats a detector flagged, and a shadow sample records what gating missed (FR-OBS-4).
-- `salience`: At `commitment.salience = rules`, salience is detected by rules only.
+- `salience`: At `commitment.salience = rules`, salience is detected by rules only. Under `declared` (ADR-233) the render declares its salient spans and `salience_detection` is a backstop for a beat with an open reference that declared nothing; NFR-QUAL-4 applies to it as measured by E-05's declared variant (`e05_declared`), and a shadow sample records what the declarations missed (`GET /admin/evals/salience-shadow`).
 - `time_estimation`: Under `lite`, see `lite_time_estimation`.
 - `lite_time_estimation`: With the prompt-only clock, a narrated skip with no stated amount is estimated by at most one call per turn (FR-LITE-7) and bounded by FR-CLOCK-8's rules; a refused or unestimated skip is not applied (Lite has no repair) and the clock moves by pacing only. Due events never stop a Lite skip (FR-CLOCK-9 is structured-only).
 - `belief_adjudication`: At `testimony = defaulted`, every acceptance follows the deterministic default of trust, priors and consistency, and no model is called.
@@ -320,5 +320,63 @@ Profile `00000000000000000000PRF004`, version 1 as seeded.
 | image generation | `image_generation` | model-dependent | outside stories |
 
 **Provided under Max:** structural knowledge separation, verification, audience filtering, commitment.
+
+Audience filtering is provided under the default `player_view = character`; a story set to `player_view = story` gets **no audience filtering** (every beat in full, never a `think` or `latent`).
+
+### Interactive
+
+Profile `00000000000000000000PRF005`, version 1 as seeded.
+
+Experimental: #1109's paid gate on Haiku (2026-12-05, 3 seeds x 200 cases) measured a released-fallback rate of 7.00% against Full's 5.67% at the same revision, so it is not yet shown no worse than Full (the leak suites observed 0 of 345 and 0 of 384; NFR-QUAL-4 and NFR-QUAL-10 pass). Full's modules and repair for chat consumers, with gated claim extraction and declared salience, so a primary's detection stage makes a model call only when a detector or an undeclared open reference asks for one. Choose `primary_selection = addressed` per story to render only the characters the player addresses. Progressive delivery and speculation are not in it yet; they are added as they land (#1101).
+
+What differs from Full, and how each difference is measured:
+
+| Setting | Full | Interactive | Measured by |
+|---|---|---|---|
+| `verification.extraction_mode` | `always` | `gated` | NFR-QUAL-10: E-10's `nfr_qual_10.recall_gated`, and in production the extraction shadow sample (`GET /admin/evals/extraction-shadow`, FR-OBS-4) |
+| `commitment.salience` | `rules_and_model` | `declared` | NFR-QUAL-4: E-05's declared variant (`e05_declared`), and in production the salience shadow sample (`GET /admin/evals/salience-shadow`) |
+
+| Step | Id | Kind | Under this profile |
+|---|---|---|---|
+| context assembly | `context_assembly` | deterministic | provided |
+| viewpoint filtering | `viewpoint_filtering` | deterministic | provided |
+| structural knowledge separation (per-character partitions) | `structural_knowledge_separation` | deterministic | provided |
+| proposition normalization of declared structure | `proposition_normalization` | deterministic | provided |
+| verification of the claims detected in an output against the record | `verification` | deterministic | provided |
+| contradiction rules on normalized propositions | `contradiction_rules` | deterministic | provided |
+| State effect validation and permission checks | `state_effect_validation` | deterministic | provided |
+| perception routing and audience filtering | `audience_filtering` | deterministic | provided |
+| per-character render isolation | `multi_character_isolation` | deterministic | provided |
+| commitment and ledger mechanics | `commitment_mechanics` | deterministic | provided |
+| clock pacing and stops | `clock_pacing` | deterministic | provided |
+| timeline and concurrency operations | `timeline_concurrency` | deterministic | provided |
+| deterministic claim detectors | `claim_detectors` | deterministic | provided |
+| generation | `generation` | model-dependent | provided |
+| model extraction of undeclared claims | `claim_extraction` | model-dependent | provided |
+| salience | `salience` | model-dependent | provided |
+| time estimation | `time_estimation` | model-dependent | provided |
+| Lite time estimation | `lite_time_estimation` | model-dependent | not provided |
+| entailment fallback | `entailment_fallback` | model-dependent | provided |
+| testimony acceptance and other belief adjudication | `belief_adjudication` | model-dependent | provided |
+| repair rendering | `repair_rendering` | model-dependent | provided |
+| paraphrase/indirect-disclosure detection | `paraphrase_detection` | model-dependent | provided |
+| the rolling summary | `rolling_summary` | model-dependent | not provided |
+| consolidation (summaries and reflections) | `consolidation` | model-dependent | provided |
+| importance scoring | `importance_scoring` | model-dependent | provided |
+| embedding | `embedding` | model-dependent | provided |
+| guardrail check | `guardrail_check` | model-dependent | provided |
+| rating suggestion | `rating_suggestion` | model-dependent | outside stories |
+| history rewrite parse | `rewrite_parse` | model-dependent | outside stories |
+| history rewrite repair | `rewrite_record` | model-dependent | outside stories |
+| Lite history rewrite reach | `lite_rewrite_reach` | model-dependent | outside stories |
+| Lite history rewrite parse | `lite_rewrite_parse` | model-dependent | outside stories |
+| directive parse | `directive_parse` | model-dependent | outside stories |
+| author directives | `author_directives` | deterministic | outside stories |
+| quality judge | `quality_judge` | model-dependent | outside stories |
+| image prompt | `image_prompt` | model-dependent | outside stories |
+| image check | `image_check` | model-dependent | outside stories |
+| image generation | `image_generation` | model-dependent | outside stories |
+
+**Provided under Interactive:** structural knowledge separation, verification, audience filtering, commitment.
 
 Audience filtering is provided under the default `player_view = character`; a story set to `player_view = story` gets **no audience filtering** (every beat in full, never a `think` or `latent`).

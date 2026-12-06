@@ -277,7 +277,8 @@ async def test_harness_stub_run(pg_url: str, engine: AsyncEngine, tmp_path: Path
     assert report.fingerprint == run_fingerprint("stub")
     assert report.host.kind in {"ci", "local"}
     assert {s.name for s in report.suites} == {s.name for s in runnable()}
-    assert {name for name, s in SUITES.items() if s.standalone} == {"e11"}
+    # #1108: E-05 declared is standalone until a preset uses `declared` salience (ADR-233).
+    assert {name for name, s in SUITES.items() if s.standalone} == {"e11", "e05_declared"}
     assert report.harness_errors == []
     for suite in report.suites:
         assert suite.cases > 0

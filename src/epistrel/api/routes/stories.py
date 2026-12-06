@@ -304,6 +304,13 @@ class CreatedCharacterBody(CharacterRefBody):
     role_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
+class CreatedPlaceBody(BaseModel):
+    """A place a blank story was created with (#943): its entity id and name."""
+
+    id: str
+    name: str
+
+
 class StoryCreatedBody(MutationResponse):
     """The new story (201): its id, its cast's ids (request order for a blank story, the
     scenario's role order for one created from a scenario), its rating and its revision. A
@@ -322,6 +329,9 @@ class StoryCreatedBody(MutationResponse):
     engine_profile: ProfileVersionRef | None = None
     report: CreationReport | None = None
     impact: ImpactReport | None = None
+    places: list[CreatedPlaceBody] | None = Field(default=None, exclude_if=lambda v: v is None)
+    """#943: a blank story's places (``places`` in the request), request order; absent for a
+    story created from a scenario (its world's locations are entities already)."""
 
     @classmethod
     def of(cls, created: CreatedStory | CreationHeld) -> StoryCreatedBody:
@@ -350,6 +360,9 @@ class StoryCreatedBody(MutationResponse):
             engine_profile=created.engine_profile,
             report=created.report,
             impact=created.impact,
+            places=None
+            if created.places is None
+            else [CreatedPlaceBody(id=p.id, name=p.name) for p in created.places],
         )
 
 
@@ -775,9 +788,14 @@ SETTINGS_PATCH_DESCRIPTION = (
     "`request_order`; `state:<name>` names a number State of the story, else 422 "
     "`tie_break_state_invalid`), `reactive_interjections` "
     "(whether reactive narration may give a reactive character a brief interjection; default "
-    "`false`), `player_view` (`character` | `story`: whether a character viewpoint's output "
-    "holds only what that character perceived, the audience filter, or every beat; default "
-    "`character`; a no-op where perception is `none`) and `player_authority` (`own_character` | "
+    "`false`), `primary_selection` (`requested` | `addressed`: under per-character renders, "
+    "whether every requested character renders, the default, or only those the player's input "
+    "names or addresses, plus the turn actor, the first requested one when it addresses none; "
+    "the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn "
+    "renders, the rest reacting), `player_view` (`character` | `story`: whether a character "
+    "viewpoint's output holds only what that character perceived, the audience filter, or "
+    "every beat; default `character`; a no-op where perception is `none`) and "
+    "`player_authority` (`own_character` | "
     "`co_author`: whether player input describing another character is a request that "
     "character resolves or narration of its observable actions, checked against its viewpoint "
     "and never its thoughts; default `own_character`; a Lite story gets it as a prompt "
@@ -788,7 +806,15 @@ SETTINGS_PATCH_DESCRIPTION = (
     "directive licenses in a structured turn's verification: under `support`, the default, an "
     "actor's claim that the directive's words bear on passes when nothing in canon supports or "
     "contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted "
-    "or denied claim is repaired under both, and the directive never becomes canon), and "
+    "or denied claim is repaired under both, and the directive never becomes canon), "
+    "`delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final "
+    "when it settles, a later beat conflicting with a settled one is the one repaired, the "
+    "audience filter is forward-only and the message is the unpolished assembly of the parts; "
+    "default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, "
+    "`reason: delivery_mode_conflict`), `speculate` (`off` | `on`: under `on` a sequential "
+    "turn starts the next primary's render while the one before it is checked, and keeps it "
+    "only when its prompt, rebuilt once that primary settles, is byte-identical; default "
+    "`off`), and "
     "`ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a "
     "history rewrite places a correction whose absolute time the clock's anchor cannot decide, "
     "included and flagged `timing_uncertain` by default or asked of the author; read when a "
@@ -958,7 +984,10 @@ CREATE_DESCRIPTION = (
     "`definition` (and `deflection_style`, how it refuses or changes the subject: FR-GUARD-7) "
     "passes the input gate first: a violation is 422 `guardrail_violation` and no story exists. "
     "A cast larger than the deployment's `max_story_cast` (FR-MULTI-12; default 50, at most 200) "
-    'is 422 `validation_error` with `{cap: "cast_max", limit, actual}`.'
+    'is 422 `validation_error` with `{cap: "cast_max", limit, actual}`. Optional `places` '
+    "(`[{name, descriptors?}]`, #943) become `place` entities at genesis with no model call, "
+    "answered in `places` (`[{id, name}]`, request order); a name repeated among them, or a "
+    "cast member's, is 422 `validation_error` (`reason: duplicate`)."
     "\n\n**From a scenario** (`StoryFromScenario`, the body naming `scenario`; FR-SCN-6,9): "
     "the scenario (and a published version; default the latest), who fills each NPC role "
     "(`slots`: a catalog `character@version` or an `ad_hoc` definition; locked roles and "

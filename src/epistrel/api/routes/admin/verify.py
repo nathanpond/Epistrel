@@ -8,6 +8,14 @@ over every turn report in the window (``detected_total``, ``checked_total``). On
 samples follows (``limit`` 1 to 200, default 50; ``after`` is the last page's ``next``). Ids,
 counts and codes only, never story text.
 
+``GET /salience-shadow`` (#1108, ADR-233) answers what ``commitment.salience = declared``
+renders' declarations missed over a window (``from``/``to``, the last 30 days by default; one
+``story_id`` or every story): the shadow samples written into the sampled turns' reports
+(``samples``, ``failed``, ``pending``), the model's salient spans (``model_salient``), the ones
+no span the turn took covered (``missed``) and ``miss_rate``; and, beside them, every declared
+turn's declarations (``declared_turns``, ``declared``, ``unlocated``, ``backstop_beats``,
+``backstop_calls``). Counts only, never story text.
+
 ``GET /escalation-yield`` (#155; FR-OBS-2, NFR-PERF-5) answers escalation yield over a window
 (``from`` inclusive, ``to`` exclusive, the last 30 days by default): per gate reason, per
 predicate shape and per both, the escalations, the ones a live tightening skipped, the valid
@@ -33,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from epistrel.api.deps import ContextDep, EngineDep
 from epistrel.api.idempotency import answered
 from epistrel.api.responses import DeploymentMutationResponse
+from epistrel.core.commit.salience_shadow import SalienceShadowReport
 from epistrel.core.errors import InvalidRequest
 from epistrel.core.verify.shadow import PAGE_DEFAULT, PAGE_MAX, Sample, ShadowReport
 from epistrel.core.verify.yield_queries import (
@@ -162,6 +171,78 @@ async def extraction_shadow_report(
         after=after,
     )
     return ExtractionShadowBody.of(found)
+
+
+# -- declared salience's shadow sample (#1108) ---------------------------------------------------
+
+
+class SalienceShadowBody(BaseModel):
+    """What declared salience missed, and the declarations counted beside it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    window_from: datetime = Field(serialization_alias="from")
+    window_to: datetime = Field(serialization_alias="to")
+    story_id: str | None
+    samples: int = Field(description="Sampled `declared` turns whose model salience ran.")
+    failed: int = Field(description="Samples whose `salience_detection` call failed.")
+    pending: int = Field(description="Samples enqueued and not yet run.")
+    model_salient: int = Field(description="The salient spans the samples' model salience found.")
+    missed: int = Field(description="Those no span the sampled turn took covered.")
+    miss_rate: float | None = Field(
+        description="Missed spans over the model's salient spans; `null` when it found none."
+    )
+    declared_turns: int = Field(description="Turns under `declared` salience in the window.")
+    declared: int = Field(description="The spans their renders declared, located in the beats.")
+    unlocated: int = Field(description="Declared spans not found in their beat (dropped).")
+    backstop_beats: int = Field(description="Beats the `salience_detection` backstop read.")
+    backstop_calls: int = Field(description="Renders that called the backstop.")
+
+    @classmethod
+    def of(cls, found: SalienceShadowReport) -> SalienceShadowBody:
+        return cls(
+            window_from=found.window_from,
+            window_to=found.window_to,
+            story_id=found.story_id,
+            samples=found.samples,
+            failed=found.failed,
+            pending=found.pending,
+            model_salient=found.model_salient,
+            missed=found.missed,
+            miss_rate=found.miss_rate,
+            declared_turns=found.declared_turns,
+            declared=found.declared,
+            unlocated=found.unlocated,
+            backstop_beats=found.backstop_beats,
+            backstop_calls=found.backstop_calls,
+        )
+
+
+@router.get(
+    "/salience-shadow",
+    response_model=SalienceShadowBody,
+    response_model_by_alias=True,
+    operation_id="salience_shadow_report",
+    summary="Read declared salience's shadow report",
+)
+async def salience_shadow_report(
+    ctx: ContextDep,
+    engine: EngineDep,
+    window_from: Annotated[
+        str | None, Query(alias="from", pattern=ISO_DATETIME, description=WHEN)
+    ] = None,
+    window_to: Annotated[str | None, Query(alias="to", pattern=ISO_DATETIME, description=WHEN)] = (
+        None
+    ),
+    story_id: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+) -> SalienceShadowBody:
+    found = await engine.salience_shadow_report(
+        ctx,
+        window_from=_when(window_from, "from"),
+        window_to=_when(window_to, "to"),
+        story_id=story_id,
+    )
+    return SalienceShadowBody.of(found)
 
 
 # -- escalation yield (#155) ------------------------------------------------------------------
@@ -349,6 +430,7 @@ __all__ = [
     "EscalationYieldBody",
     "ExtractionShadowBody",
     "GateBody",
+    "SalienceShadowBody",
     "ShadowSampleBody",
     "YieldClusterBody",
     "gate_router",

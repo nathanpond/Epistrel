@@ -49,7 +49,8 @@ never the model's raw text.
 
 Transport failures are not retried here: a timeout, connection error, 5xx, 429, auth failure or
 garbage body raises ``ModelUnavailable`` (with ``details.attempts``), and so does the turn
-deadline passing between attempts (``reason=deadline``). The turn then fails as a whole.
+deadline passing between attempts (``TurnDeadlineExceeded``, 504 ``turn_deadline_exceeded``,
+reason ``deadline``; #1104). The turn then fails as a whole.
 """
 
 from __future__ import annotations
@@ -80,6 +81,7 @@ from epistrel.orchestrator.models.errors import (
     ModelUnavailable,
     ResponseFormatRejected,
     SchemaTooLarge,
+    TurnDeadlineExceeded,
 )
 from epistrel.orchestrator.models.prompts import payload_fields
 from epistrel.orchestrator.models.provider_schema import json_schema_mode
@@ -405,7 +407,7 @@ async def structured_messages[T: BaseModel](
     try:
         while True:
             if budget.expired():
-                raise ModelUnavailable(purpose, "deadline", attempts=attempts)
+                raise TurnDeadlineExceeded.of(purpose, budget, attempts=attempts)
             # A retry comes from the unreserved remainder: it never spends a slot reserved
             # for another check or the generation (#69).
             if not budget.affordable(purpose, first=attempts == 0):
@@ -441,6 +443,9 @@ async def structured_messages[T: BaseModel](
             except ModelUnavailable as exc:
                 raise exc.with_attempts(attempts) from None
             if result.refused or result.finish_reason == "length":
+                if failures is not None:
+                    # #1092: say which, so a report tells a cut-off answer from a bad one.
+                    failures.append("refused" if result.refused else "finish_reason: length")
                 return Uncertain("parse_error", attempts)
             outcome = parse(result.text, schema, seen)
             if isinstance(outcome, _Failure) and failures is not None:

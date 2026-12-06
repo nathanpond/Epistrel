@@ -32,6 +32,10 @@ so the pages are never edited by hand.
   measured under. It also states that capacity is claimed only for the measured range. A step
   reads as gated only when the run's host class is ``reference`` (ADR-190, #793); a result
   without a host class predates #793 and reads as ``other``.
+- ``docs/perf.md`` keeps its **stub-latency baseline** (#1105) as it finds it: the block
+  between ``BASELINE_START`` and ``BASELINE_END`` is recorded by hand from a local run of
+  ``tests/perf/test_stub_latency.py`` (the weekly run does not measure it), so each render
+  carries it over unchanged, before the history.
 - ``--misses`` prints nothing to the pages. It prints one ``MISS <result> <metric> p95=<x>
   budget=<y>`` line per budget the run recorded as missed (``within_budget: false`` in
   ``p_01``, ``p_02``, ``p_02_could_have_known`` and each of ``p_06``'s points) and a
@@ -62,6 +66,8 @@ MULTI = "p_04_multi"
 """P-04's multi-character variant (#182): the run's JSON sidecar."""
 HISTORY_START = "<!-- history:start -->"
 HISTORY_END = "<!-- history:end -->"
+BASELINE_START = "<!-- stub-latency-baseline:start -->"
+BASELINE_END = "<!-- stub-latency-baseline:end -->"
 HISTORY_HEADER = (
     "| Date | Commit | Host | Runner image | Postgres | pgvector | vCPU / RAM | P-01 p95 (ms) "
     "| P-02 p95 (ms) | Retirement spike (ms) |\n"
@@ -259,6 +265,15 @@ def history_rows(existing: str) -> list[str]:
     ]
 
 
+def baseline_block(existing: str) -> list[str]:
+    """#1105: the stub-latency baseline block in ``existing``, markers included, as lines (none
+    when the page has no such block)."""
+    if BASELINE_START not in existing or BASELINE_END not in existing:
+        return []
+    block = existing.split(BASELINE_START, 1)[1].split(BASELINE_END, 1)[0]
+    return [BASELINE_START, *block.strip("\n").splitlines(), BASELINE_END]
+
+
 def history_row(found: Mapping[str, Mapping[str, Any]]) -> str:
     host = _host_of(found)
     p01 = found.get("p_01", {}).get("total_ms", {}).get("p95")
@@ -437,6 +452,9 @@ def perf_page(found: Mapping[str, Mapping[str, Any]], existing: str = "") -> str
         lines.append(NOT_MEASURED)
     lines += structured_lines(found.get(STRUCTURED))
     lines += multi_lines(found.get(MULTI))
+    baseline = baseline_block(existing)
+    if baseline:
+        lines += ["", *baseline]
     measured = any(name in found for name in RESULTS)
     rows = [*history_rows(existing), history_row(found)] if measured else history_rows(existing)
     lines += [

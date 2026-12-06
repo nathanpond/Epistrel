@@ -305,9 +305,13 @@ GUARANTEES: tuple[GuaranteeRow, ...] = (
         M,
         "NFR-QUAL-4",
         on="commitment",
-        setting=Setting("commitment.salience", ("rules_and_model",)),
+        setting=Setting("commitment.salience", ("rules_and_model", "declared")),
         purposes=("salience_detection",),
-        note="At `commitment.salience = rules`, salience is detected by rules only.",
+        note="At `commitment.salience = rules`, salience is detected by rules only. Under "
+        "`declared` (ADR-233) the render declares its salient spans and `salience_detection` is "
+        "a backstop for a beat with an open reference that declared nothing; NFR-QUAL-4 applies "
+        "to it as measured by E-05's declared variant (`e05_declared`), and a shadow sample "
+        "records what the declarations missed (`GET /admin/evals/salience-shadow`).",
     ),
     _row(
         "time_estimation",

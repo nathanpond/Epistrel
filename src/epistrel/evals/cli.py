@@ -5,7 +5,7 @@
         [--concurrency 1] [--hardware "Apple M3 Max"] [--server-version "LM Studio 0.4"] \\
         [--database-url postgresql+psycopg://…]
     uv run python -m epistrel.evals run --adapter stub --all --seeds 2 --fail-on-gate
-    uv run python -m epistrel.evals run --preset standard …  # #227: lite|standard|full|max
+    uv run python -m epistrel.evals run --preset standard …  # #227, #1109: lite|…|interactive
     uv run python -m epistrel.evals run --suite smoke …     # rerun one suite into today's run
     uv run python -m epistrel.evals run --suite e11 --preflight --base-url … --model … \
         --database-url …                                  # #271: one image through the checker

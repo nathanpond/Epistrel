@@ -18,6 +18,15 @@ a span, because an exception's message can quote what it was given.
 ``observability.content.scrub`` to every finished span's attributes, drops every span event and
 the status description: a span that somebody later decorates with content still leaves without
 it.
+
+A structured turn (#1102) adds two kinds of child span, names and attributes stable (see
+``docs/OPERATIONS.md``): ``turn.stage.<stage>`` while a ``StageClock`` stage is timed
+(``epistrel.stage``: ``plan``, ``render``, ``normalize``, ``detection``, ``verify``,
+``entailment``, ``repair``, ``composition`` or ``commit``), and ``turn.primary`` around each
+primary's render, check and repair (``epistrel.primary_index``, ``epistrel.character_id``). A
+model call's span nests under the stage and primary span in effect when it is made. #1115: the
+turn's own unit-of-work span also carries ``epistrel.time_to_first_delivery_ms``
+(``annotate_unit``; NFR-PERF-9).
 """
 
 from __future__ import annotations
@@ -26,8 +35,10 @@ import os
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
+from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract
@@ -42,8 +53,15 @@ from epistrel.observability.content import scrub
 SERVICE_NAME = "epistrel"
 TRACES_PATH = "/v1/traces"
 
+TURN_STAGE = "turn.stage."
+"""#1102: the prefix of a structured turn's stage span (``turn.stage.render``)."""
+TURN_PRIMARY = "turn.primary"
+"""#1102: the span around one primary's iteration of a structured turn."""
+
 _provider: TracerProvider | None = None
 _tracer: Tracer = NoOpTracer()
+_unit: ContextVar[Span | None] = ContextVar("epistrel_unit_span", default=None)
+"""#1115: the span of the unit of work running (an ``Engine`` call's, a queued turn's)."""
 
 
 class ContentFilteringSpanProcessor(SpanProcessor):
@@ -180,6 +198,67 @@ def span(
             raise
 
 
+class OpenSpan:
+    """A span opened without a ``with`` block (``open_span``): current until ``close``, which
+    ends it and restores the context it was opened in. ``close`` again does nothing."""
+
+    def __init__(self, current: Span | None, token: object | None) -> None:
+        self.current = current
+        self.token = token
+
+    def close(self, *, error: bool = False, restore: bool = True) -> None:
+        """End the span (``error``: status ``ERROR``, code only). ``restore`` off leaves the
+        current context alone (a span abandoned after an exception unwound past it)."""
+        current, token = self.current, self.token
+        self.current = self.token = None
+        if current is None:
+            return
+        if token is not None and restore:
+            otel_context.detach(token)  # type: ignore[arg-type]
+        if error:
+            current.set_status(Status(StatusCode.ERROR))
+        current.end()
+
+
+_CLOSED = OpenSpan(None, None)
+
+
+def open_span(name: str, attributes: Mapping[str, Any] | None = None) -> OpenSpan:
+    """A span made current now and ended by ``OpenSpan.close`` (for a timed region that no
+    ``with`` block encloses). With tracing off it is a shared no-op handle: nothing is
+    started and the context is untouched."""
+    if _provider is None:
+        return _CLOSED
+    current = _tracer.start_span(name, attributes=_attributes(attributes))
+    return OpenSpan(current, otel_context.attach(trace.set_span_in_context(current)))
+
+
+def turn_stage(stage: str) -> OpenSpan:
+    """#1102: a structured turn's ``turn.stage.<stage>`` span, opened now."""
+    return open_span(TURN_STAGE + stage, {"epistrel.stage": stage})
+
+
+@contextmanager
+def unit(current: Span) -> Iterator[None]:
+    """Make ``current`` the running unit of work's span for the block (``instrument``)."""
+    token = _unit.set(current)
+    try:
+        yield
+    finally:
+        _unit.reset(token)
+
+
+def annotate_unit(attributes: Mapping[str, Any]) -> None:
+    """#1115: set ``attributes`` (scrubbed like every span attribute: ids, enums and numbers)
+    on the running unit of work's span, if there is one (``epistrel.time_to_first_delivery_ms``
+    on a turn's span, NFR-PERF-9)."""
+    current = _unit.get()
+    if current is None:
+        return
+    for key, value in _attributes(attributes).items():
+        current.set_attribute(key, value)
+
+
 def finished_span(name: str, duration_s: float, attributes: Mapping[str, Any]) -> None:
     """Record a child span that has just finished and took ``duration_s`` (a model call)."""
     if _provider is None:
@@ -214,7 +293,11 @@ def _attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 __all__ = [
+    "TURN_PRIMARY",
+    "TURN_STAGE",
     "ContentFilteringSpanProcessor",
+    "OpenSpan",
+    "annotate_unit",
     "configure_tracing",
     "current_ids",
     "enabled",
@@ -222,8 +305,11 @@ __all__ = [
     "flush",
     "incoming",
     "install",
+    "open_span",
     "provider_for",
     "span",
     "tracer",
     "traces_url",
+    "turn_stage",
+    "unit",
 ]

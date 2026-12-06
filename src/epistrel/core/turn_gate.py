@@ -125,6 +125,11 @@ def _resolve(future: asyncio.Future[None]) -> None:
 
 
 wakeups = Wakeups()
+progress = Wakeups()
+"""#1115 (ADR-242): futures waiting for a turn's committed progress, by *operation* id: a
+delivery stream or long poll (``orchestrator.structured.delivery``), woken by this process's
+commits of the operation (each stage of a staged or progressive turn included) and by its end.
+Another process's commits reach them through the waiters' polling of committed stages."""
 
 
 # -- the story's concurrency settings ----------------------------------------------------------
@@ -758,6 +763,7 @@ async def fail_item(
             await release(conn, story_id, operation_id)
     finally:
         wakeups.wake(story_id)
+        progress.wake(operation_id)
 
 
 async def fail_queued(conn: AsyncConnection, story_id: str, error: BaseException) -> list[str]:
@@ -802,6 +808,7 @@ async def close_item(db: AsyncEngine, story_id: str, operation_id: str) -> None:
             await release(conn, story_id, operation_id)
     finally:
         wakeups.wake(story_id)
+        progress.wake(operation_id)
 
 
 # -- waiting for a queued turn -------------------------------------------------------------------
@@ -896,6 +903,7 @@ __all__ = [
     "lapse",
     "lease_seconds",
     "outcome",
+    "progress",
     "queue_owner",
     "queued_stories",
     "read_concurrency",

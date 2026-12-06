@@ -55,6 +55,7 @@ from epistrel.api.deps import (
     RESPOND_ASYNC,
 )
 from epistrel.api.responses import STORY_PATH_PARAMETER
+from epistrel.api.routes.operations import TurnIncompleteEvent, TurnSettledEvent
 from epistrel.api.routes.ownership import OWNERSHIP_TAG, ownership_operation_ids
 from epistrel.api.routes.stories import StorySettingsPatch
 from epistrel.core.bundles.import_job import ImportMetadata
@@ -369,6 +370,7 @@ ERROR_STATUS: dict[str, int] = {
     "directive_ambiguous": 422,
     "directive_split_required": 422,
     "steer_budget_exceeded": 409,
+    "steer_too_long": 422,
     "author_fact_limit": 409,
     "unknown_erasure_candidate": 422,
     "invalid_listing_status": 422,
@@ -448,6 +450,8 @@ ERROR_STATUS: dict[str, int] = {
     "original_in_flight_timeout": 503,
     "provider_unavailable": 503,
     "turn_interrupted": 503,
+    # #1104 (ADR-225): a turn or call that ran out of its deadline, apart from a provider outage.
+    "turn_deadline_exceeded": 504,
 }
 """Every error code a route documents, with its status. ``config_conflict`` stands for the 409
 a configuration write the current state refuses (its ``code`` is ``validation_error``, with
@@ -468,10 +472,12 @@ STATUS_TEXT = {
     423: "The story is busy",
     502: "The model's answer was unusable; nothing was written",
     503: "Unavailable; nothing was written",
+    504: "The deadline passed before an answer; nothing was written",
 }
 
 _TURN = (
     "model_unavailable",
+    "turn_deadline_exceeded",
     "provider_unavailable",
     "budget_exhausted",
     "turn_interrupted",
@@ -494,7 +500,12 @@ _UPLOADED = (
     "erased_subject_referenced",
 )
 """What storing an upload can answer, directly or from a resumable session (#105, #107)."""
-_GATED = ("guardrail_violation", "budget_below_safety_minimum", "model_unavailable")
+_GATED = (
+    "guardrail_violation",
+    "budget_below_safety_minimum",
+    "model_unavailable",
+    "turn_deadline_exceeded",
+)
 _SCENARIO_SAVE = (
     "draft_too_large",
     "cast_limit_exceeded",
@@ -648,6 +659,14 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "state_derived",
         # an ingested outcome (#217): an effect the story does not know
         "effect_not_found",
+    ),
+    # #943: a place added and a character placed (inter-turn slot operations, no model call).
+    "create_place": ("story_archived", "story_paused", "erased_subject_referenced"),
+    "set_placement": (
+        "story_archived",
+        "story_paused",
+        "module_off",
+        "erased_subject_referenced",
     ),
     # The world clock (#193): a consumer's advance between turns, and its settings.
     "advance_clock": (
@@ -906,6 +925,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "rewrite_reach_failed",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "rewrite_apply_failed",
         "external_value_not_overridable",
     ),
@@ -921,6 +941,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "budget_below_safety_minimum",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "rewrite_apply_failed",
         "rewrite_question_superseded",
     ),
@@ -946,6 +967,7 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "invalid_amendment_part",
         "rewrite_apply_failed",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "erased_subject_referenced",
         # #885: a held directed regeneration replayed at the apply (#712) is refused on an
         # archived story and passes the input gate again.
@@ -964,9 +986,11 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "directive_split_required",
         "directive_ambiguous",
         "steer_budget_exceeded",
+        "steer_too_long",
         "author_fact_limit",
         "erased_subject_referenced",
         "model_unavailable",
+        "turn_deadline_exceeded",
         "state_constraint_violation",
         "state_unpermitted",
         "state_derived",
@@ -1023,6 +1047,14 @@ OPERATION_ERRORS: dict[str, tuple[str, ...]] = {
         "viewpoint_unresolved",
         "erasure_pending",
         "ledger_unavailable",
+        "too_many_waiters",
+    ),
+    # #1115: a turn's delivery stream (server-sent events).
+    "stream_operation": (
+        "viewpoint_unresolved",
+        "erasure_pending",
+        "ledger_unavailable",
+        "too_many_waiters",
     ),
     "create_content_rating": (*_ADMIN_CONFIG, "inheritance_cycle", "rating_retired"),
     "update_content_rating": (*_ADMIN_CONFIG, "inheritance_cycle", "rating_retired"),
@@ -1347,6 +1379,7 @@ VIEWPOINT_OPERATIONS = frozenset(
         "history",
         "get_story",
         "get_operation",
+        "stream_operation",
         # #682: the State and scheduled-event reads take it too (FR-STATE-9, FR-CLOCK-9).
         "get_states",
         "get_state",
@@ -1623,6 +1656,8 @@ def _extra_components() -> dict[str, Any]:
             (StoryImageRequest, "validation"),
             (ImportMetadata, "validation"),
             (CertificationRecord, "validation"),
+            (TurnSettledEvent, "serialization"),
+            (TurnIncompleteEvent, "serialization"),
         ],
         ref_template=REF,
     )

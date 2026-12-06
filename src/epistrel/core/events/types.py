@@ -25,6 +25,13 @@ class CastMember(EventPayload):
     is_player: bool
 
 
+class GenesisPlace(EventPayload):
+    """A place a blank story is created with (#943): the place entity's id and its name."""
+
+    id: str
+    name: str
+
+
 class ForkedFrom(EventPayload):
     """Where a fork came from (#67): the source story, the source revision the copy is equal
     to, the turn it runs through and the chain it followed (``None``: the active one). The one
@@ -69,6 +76,8 @@ class StoryCreated(EventPayload):
     """Set on a fork's own genesis (#67): the story, revision and turn it was copied from."""
     scenario: ScenarioOrigin | None = Field(default=None, exclude_if=lambda v: v is None)
     """Set on the genesis of a story created from a scenario (#119)."""
+    places: list[GenesisPlace] = Field(default_factory=list, exclude_if=lambda v: not v)
+    """#943: the places a blank story was created with (``StorySpec.places``), request order."""
 
 
 @register("story_archived", category=EventCategory.CONTROL)
@@ -630,6 +639,28 @@ class CharacterModeled(EventPayload):
     trigger: str
     entity_id: str
     position: dict[str, int]
+
+
+@register("place_defined", category=EventCategory.CONTROL)
+class PlaceDefined(EventPayload):
+    """A place entity was added to a running story (#943's ``POST /stories/{id}/places``), with
+    no model call. Recorded by an inter-turn slot operation (``N⁺k`` after the head turn), so a
+    fork through the slot copies it; the entity itself is kept by a truncation, as every entity
+    is."""
+
+    entity_id: str
+    name: str
+
+
+@register("character_placed", category=EventCategory.CONTROL)
+class CharacterPlaced(EventPayload):
+    """A story character was placed at one of the story's places (#943's ``PUT
+    /stories/{id}/characters/{cid}/placement``): an author ``located_at`` fact written at the
+    slot's position (``N⁺k``), which closes the character's previous placement from that
+    position only. Identifiers only; the ``fact_committed`` event beside it is the fact."""
+
+    character_id: str
+    place_id: str
 
 
 @register("clock_advanced", category=EventCategory.CONTROL)

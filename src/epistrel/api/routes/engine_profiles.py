@@ -288,7 +288,8 @@ async def list_profiles(
     preset: Annotated[
         bool | None,
         Query(
-            description="Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227) "
+            description="Only the presets (`true`: Lite, Standard, Full, Max as shipped, #227, "
+            "and Interactive, #1109) "
             "or only the other profiles (`false`)."
         ),
     ] = None,

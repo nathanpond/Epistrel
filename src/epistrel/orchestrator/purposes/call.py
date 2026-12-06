@@ -31,15 +31,15 @@ viewpoint context) and a call that keeps its result as a memory (#827) reuse the
 5. ``produce``: a structured call (``structured.structured_messages``) whose response schema is
    the version's output model; consumer purposes have no deterministic step (FR-MODEL-5's
    residual is the whole call, as for ``generation``). An ``Uncertain`` result is 502
-   ``model_output_invalid`` (``details.reason``); a ``ModelUnavailable`` is 503, the passed
-   deadline included (``reason: deadline``). The output gate then checks the result's string
-   leaves (``gate_output``): each deterministic output policy against each leaf, and each
-   model-assisted one against the leaves joined into one text, each labelled with its JSON path
-   (``output.<path>``); keys are never gated. A violation retries once: a fresh structured call
-   at the same params, the model not told why. A second violation fails closed: 422
-   ``output_policy_violation`` naming the policies, with no part of the output, and a
-   ``guardrail_output_rejected`` audit row. The purpose's budget is two structured calls, each
-   with its ``structured_retry_budget`` retries.
+   ``model_output_invalid`` (``details.reason``); a ``ModelUnavailable`` is 503, and the passed
+   deadline is 504 ``turn_deadline_exceeded`` (#1104, ADR-225). The output gate then checks
+   the result's string leaves (``gate_output``): each deterministic output policy against
+   each leaf, and each model-assisted one against the leaves joined into one text, each
+   labelled with its JSON path (``output.<path>``); keys are never gated. A violation retries
+   once: a fresh structured call at the same params, the model not told why. A second
+   violation fails closed: 422 ``output_policy_violation`` naming the policies, with no part
+   of the output, and a ``guardrail_output_rejected`` audit row. The purpose's budget is two
+   structured calls, each with its ``structured_retry_budget`` retries.
 6. ``assemble``: ``{purpose, version, output, model: {endpoint, model, version}, usage: {calls,
    tokens_in, tokens_out, guardrail_calls}, config_revision}``: ``usage`` counts the purpose's
    own model calls and, apart, the guardrail checks (``guardrail_calls``).
@@ -88,7 +88,7 @@ from epistrel.orchestrator.models import reported_version
 from epistrel.orchestrator.models.access import ModelAccessLayer
 from epistrel.orchestrator.models.adapter import Message, UnknownPurpose
 from epistrel.orchestrator.models.consumer import ResolvedPurpose
-from epistrel.orchestrator.models.errors import ModelUnavailable
+from epistrel.orchestrator.models.errors import TurnDeadlineExceeded
 from epistrel.orchestrator.models.metrics import CallLog, recording
 from epistrel.orchestrator.models.structured import Uncertain, structured_messages
 from epistrel.orchestrator.policies.age import CastMember
@@ -216,8 +216,8 @@ class PurposeCall(BaseModel):
         ge=1,
         le=MAX_DEADLINE_MS,
         description="The call's deadline, from its start, the input gate included (default "
-        "60 000, at most 300 000). Once it passes, the call is 503 `model_unavailable` with "
-        "`details.reason: deadline`.",
+        "60 000, at most 300 000). Once it passes, the call is 504 `turn_deadline_exceeded` "
+        "with `details.elapsed_ms`, `model_calls`, `deadline_s` and `stage`.",
     )
 
     @field_validator("depicted")
@@ -406,6 +406,17 @@ class PreparedCall:
 
     def expired(self) -> bool:
         return time.monotonic() - self.started >= self.deadline_s
+
+    def exceeded(self, attempts: int, stage: str) -> TurnDeadlineExceeded:
+        """#1104 (ADR-225): 504 ``turn_deadline_exceeded`` for the call's passed deadline,
+        naming the ``stage`` it was in and the purpose's own ``attempts``."""
+        return TurnDeadlineExceeded(
+            self.purpose.name,
+            elapsed_ms=max(0, round((time.monotonic() - self.started) * 1000)),
+            deadline_s=self.deadline_s,
+            stage=stage,
+            attempts=attempts,
+        )
 
 
 async def resolve(models: ModelAccessLayer, name: str, version: int | None) -> ResolvedPurpose:
@@ -604,8 +615,8 @@ async def produce(
     for attempt in range(1, OUTPUT_ATTEMPTS + 1):
         output = await generate(models, prepared, messages, budget=budget)
         if prepared.expired():
-            # An unchecked output is never released: the deadline ends the call (503).
-            raise ModelUnavailable(name, "deadline", attempts=budget.used)
+            # An unchecked output is never released: the deadline ends the call (504, #1104).
+            raise prepared.exceeded(budget.used, "output_check")
         violations = await gate_output(models, prepared, output)
         if not violations:
             return Produced(output=output, attempts=attempt)
@@ -677,7 +688,7 @@ async def call_purpose(
         messages = render(prepared, request.inputs)
         await gate_inputs(db, models, prepared, request.inputs, principal=principal)
         if prepared.expired():
-            raise ModelUnavailable(name, "deadline", attempts=0)
+            raise prepared.exceeded(0, "input_gate")
         produced = await produce(db, models, prepared, messages, principal=principal)
         return await assemble(db, prepared, produced, log)
 

@@ -65,7 +65,7 @@ from epistrel.core.settings_schema import flatten
 
 FINGERPRINT_PREFIX = "sha256:"
 FINGERPRINT_PATTERN = r"^sha256:[0-9a-f]{64}$"
-MODEL_CALL_REVISION: Final[int] = 9
+MODEL_CALL_REVISION: Final[int] = 13
 """The engine's model-call revision, a fingerprint input (#818; ADR-200). 2: #735's structured
 headroom and api.anthropic.com's ``thinking`` extra (ADR-201). 3: #750's render validation
 (cast names resolved, a latent's named holder repaired, the cast in an unknown character's
@@ -93,7 +93,20 @@ beat's fallback is a ``say``; the verifier and the present set read the scene as
 starts, so fewer ``regeneration`` calls are sent for a between-turn move). 9: #1060's licensed
 claims (ADR-222: an uncertain claim of the actor's beat that echoes its own input, or that a
 pending directive bears on under ``directive_support``, takes ``pass``, so its beat sends no
-``regeneration`` call for it). Bump it with any
+``regeneration`` call for it). 10: round 19 (M12): #1122's steering line (cap 2,000 characters,
+steers that do not fit together cut at a word boundary, ``RESOLUTION_STEERING_MAX``); #1092's
+foreign beats (a character render's beat attributed to someone else is corrected once with
+``FOREIGN_ACTOR_CORRECTION``, then dropped); #1120's per-row ``reasoning`` param (``null``,
+every existing row, sends today's bodies). 11: round 20 (M12): #1106's standing
+epistemic steer in the character render (``epistemic_steering.j2``); #1107's regeneration
+prompt carrying its render's viewpoint sections; #1108's ``declared`` salience fields and
+instruction (only under ``commitment.salience: declared``); #1118's batched
+``importance_scoring`` (one call per run, ``max_tokens`` 550). 12: round 21 (M12): #1127's
+fixture placement (a character's own ``do`` beat at a place the turn minted passes with no
+``entailment`` call and no regeneration, ADR-234; no template changed). 13: round 23 (M12):
+#1117's ``speculation`` optional kind (last in ``OPTIONAL_PRIORITY``; with ``speculate: on`` a
+discarded speculation sends extra render and gate calls, ADR-240; ``off`` sends what it did).
+Bump it with any
 change to what a model call sends that no prompt template hash or quality-relevant setting
 captures; ``tests/test_model_call_revision.py`` fails until it moves."""
 TEMPLATES_KEY = "prompt_templates"

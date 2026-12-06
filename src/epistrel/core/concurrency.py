@@ -573,7 +573,10 @@ async def run_with_revalidation(
     checked by ``generate`` itself, which reads the configuration as it then is (the Lite turn's
     output gate, #68), so no reply produced after a tightening commits unchecked and none is
     checked twice. Up to ``budget + 1`` re-check rounds run (one always may) and regenerations
-    spend ``budget``; past either bound the call is 409 ``revision_conflict``.
+    spend ``budget``; past either bound the call is 409 ``revision_conflict``. #1113: a
+    ``RevalidationRequired`` that ``generate`` raises (a progressive turn's speaker stage the
+    revalidation refused; ``generate`` re-checks a ``ConfigRecheck`` itself) is decided the same
+    way, so a ``Regenerate`` restarts it and an ``Abandon`` ends it.
     """
     op.use_read_set(read_set if read_set is not None else LiteReadSet())
     inputs = await op.begin(read=begin)
@@ -591,11 +594,15 @@ async def run_with_revalidation(
 
     try:
         while True:
-            if generate_next:
-                with own_predicates.recording(op.own_predicates):
-                    await generate(op, inputs)
-            generate_next = True
             try:
+                if generate_next:
+                    with own_predicates.recording(op.own_predicates):
+                        # #1113: a progressive turn commits its speaker stages inside generate
+                        # (``Operation.reopen`` between them); a stage the revalidation refused
+                        # is decided here like the last commit's (``generate`` then starts again
+                        # from that stage).
+                        await generate(op, inputs)
+                generate_next = True
                 await op.commit(decide=decide)
             except RevalidationRequired as signal:
                 # #619: the story moved under the turn: its per-turn memo reads it again.

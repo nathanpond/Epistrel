@@ -17,6 +17,10 @@ under ``delivery = progressive`` each primary, once settled, commits as a stage.
   there: the request answers stage 1's beats with ``incomplete {reason: deadline, delivered}``,
   the later primaries are never rendered, history shows the turn ``incomplete``, the slot is
   free, a same-key retry replays the answer and the next turn starts normally.
+- ``test_m12_1113_budget`` (#1151): the call budget refusing the next primary's render after
+  stage 1 ends the turn ``incomplete {reason: budget}`` there, never #1092's safe fallback
+  line: stage 1 stays committed, the later primaries have no render call, and a same-key retry
+  answers what was committed.
 - ``test_m12_1113_model_failure_retry``: a required model failure after stage 1 fails the
   request and leaves the turn ``incomplete`` at 1; a retry with the same ``Idempotency-Key``
   answers what was committed and the turn's state without rendering anything again.
@@ -416,6 +420,69 @@ async def test_m12_1113_deadline(
         assert nxt.status_code == 200, nxt.text
         assert nxt.json()["turn"] == op.narrative_turn + 1
         assert "incomplete" not in nxt.json()
+
+
+async def test_m12_1113_budget(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine)
+        before = await sp.revision(engine, story)
+        _script(stub)
+        affordable = TurnBudget.affordable
+        with monkeypatch.context() as patched, _after_stage(patched, 0, hold=False) as (reached, _):
+            # After stage 1 the call budget cannot afford another render.
+            patched.setattr(
+                TurnBudget,
+                "affordable",
+                lambda self, purpose, *, first: (
+                    not (reached.is_set() and purpose == "generation")
+                    and affordable(self, purpose, first=first)
+                ),
+            )
+            answer = await respond(client, story, _three(ids), {KEY: "b-1"})
+        assert answer.status_code == 200, answer.text
+        found = answer.json()
+        assert found["incomplete"] == {"reason": "budget", "delivered": [ids["Bobby"]]}
+        texts = [b["text"] for b in found["beats"]]
+        assert BOBBY in texts
+        assert JENNI not in texts
+        assert DOT not in texts
+        # Never #1092's safe fallback line: the later primaries have no beat and no render call.
+        later = {ids["Jenni"], ids["Dot"]}
+        assert [b for b in found["beats"] if b.get("actor_character_id") in later] == []
+        assert ms.render_prompts(stub, "Jenni") == []
+        assert ms.render_prompts(stub, "Dot") == []
+        # The committed stage is kept; the turn ended incomplete there with its slot free.
+        op = await _turn_op(engine, story)
+        assert op.turn_stage == "abandoned"
+        assert [(e["stage"], e["status"]) for e in op.stage_log] == [
+            (SPEAKER, "done"),
+            ("incomplete", "budget"),
+            ("response", "done"),
+        ]
+        kept = await rows(
+            engine,
+            "SELECT payload->>'text' AS text FROM events WHERE operation_id = :o "
+            "AND type LIKE 'beat_%'",
+            o=op.operation_id,
+        )
+        assert [k.text for k in kept] == [BOBBY]
+        assert await sp.revision(engine, story) == before + 1
+        assert await _holder(engine, story) is None
+        # A same-key retry answers what was committed, rendering nothing.
+        stub.calls.clear()
+        again = await respond(client, story, _three(ids), {KEY: "b-1"})
+        assert again.status_code == 200, again.text
+        assert again.json()["incomplete"] == found["incomplete"]
+        assert again.json()["message"] == found["message"]
+        assert [b["text"] for b in again.json()["beats"]] == texts
+        assert not [c for c in stub.calls if c.purpose == "generation"]
 
 
 async def test_m12_1113_model_failure_retry(

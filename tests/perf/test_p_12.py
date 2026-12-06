@@ -36,7 +36,12 @@
   gaps and its total, and reports p50/p90 and the input and output tokens the endpoint counted
   to ``build/perf/p_12_haiku.{json,md}``. A miss of 3.5 s is recorded, not failed (NFR-PERF-9 is
   measured, not CI-gated). It stops before the next turn once the spend passes
-  ``EPISTREL_TEST_P12_MAX_USD`` (default ``MAX_USD``). Embeddings stay on the stub. Run:
+  ``EPISTREL_TEST_P12_MAX_USD`` (default ``MAX_USD``). Embeddings stay on the stub. #1137: each
+  measured turn keeps its timeline (``CallLog``, ``TurnTrace``): every model call attempt with
+  its purpose, budget stage, schema, render speaker, tokens and start/end ms from the request,
+  the first delivery and the speakers' settles on the same clock, and the turn report (in the
+  JSON's ``season.turn_traces``); the page adds the calls each turn started before its first
+  delivery (``breakdown``). Run:
 
       set -a; . ./.env; set +a
       EPISTREL_LIVE_BASE_URL=https://api.anthropic.com/v1 EPISTREL_LIVE_MODEL=claude-haiku-5-5 \\
@@ -48,7 +53,9 @@
   dollars of the paid run without calling a model: input tokens are the prompts' characters / 4
   times ``SAFETY``, output tokens ``OUTPUT_TOKENS_PER_CALL`` times ``SAFETY`` per call, priced at
   Haiku 5.5's ``INPUT_USD_PER_M`` and ``OUTPUT_USD_PER_M``. Asserted: the default season's
-  estimate is under ``MAX_USD``. ``EPISTREL_TEST_P12_TURNS`` sets both seasons' turns.
+  estimate is under ``MAX_USD``. ``EPISTREL_TEST_P12_TURNS`` sets both seasons' turns. It also
+  checks the paid run's call log on the stub (``_check_traces``, #1137). On a real model the
+  input tokens run about four times the estimate (the histories grow): budget with that factor.
 """
 
 from __future__ import annotations

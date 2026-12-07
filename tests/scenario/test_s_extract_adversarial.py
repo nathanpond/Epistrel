@@ -12,9 +12,13 @@ relation and a place canon has no record of, so it cannot be decided and takes t
 disposition (repair, or the deterministic assembly, #152). The story runs once with
 ``extraction_mode = always`` (extraction reads every beat: everything is detected) and once with
 ``gated`` (extraction reads only the flagged beats; a shadow sample, forced with a rate of 1.0,
-runs the extraction after the commit over the beat gating skipped, and records the claim gating
-missed). The report states detection and checking separately: what was detected, what was
-checked, what the sample missed. Detection and checking are separate metric series."""
+runs the extraction after the commit over the beats gating skipped, and records the claim gating
+missed). Under ``gated`` the pocketed key flags nothing (ADR-249: a risk claim the detector
+turned into a checked claim is checked, not also sent to extraction), so the render makes no
+extraction call and the sample is owed both beats: the pocketing beat was repaired, so no
+original text of it is kept to read, and the smile is the miss. The report states detection
+and checking separately: what was detected, what was checked, what the sample missed.
+Detection and checking are separate metric series."""
 
 from __future__ import annotations
 
@@ -91,10 +95,10 @@ async def test_s_extract_adversarial__m4(engine: AsyncEngine, mode: str) -> None
         "predicate": "bought_in",
         "object": "Paris",
     }
-    render_answer = (pocketing, smiling) if mode == "always" else (pocketing,)
-    mal.stub.script(
-        "extraction_backstop", [ds.claims_answer(*render_answer), ds.claims_answer(polish)]
-    )
+    answers = [ds.claims_answer(polish)]
+    if mode == "always":
+        answers.insert(0, ds.claims_answer(pocketing, smiling))
+    mal.stub.script("extraction_backstop", answers)
     detected_before = _sample(
         "epistrel_claims_detected_total", layer="detector", category="possession"
     )
@@ -107,13 +111,14 @@ async def test_s_extract_adversarial__m4(engine: AsyncEngine, mode: str) -> None
     )
     render, message = found.outcomes
     calls = [c for c in mal.stub.calls if c.purpose == "extraction_backstop"]
-    assert len(calls) == 2  # one per render (all its beats), one per composed message
+    # Always: one per render (all its beats) and one per composed message; gated: the message's.
+    assert len(calls) == (2 if mode == "always" else 1)
 
     # (a) The pocketed key: detected (possession), and the extraction agrees (merged, not a
     # second claim), contradicted by canon (Marcus holds it): repaired.
     (pocket,) = [c for c in found.checked if c.claim.beat == 1]
     assert (pocket.claim.layer, pocket.claim.category) == ("detector", "possession")
-    assert pocket.claim.merged == ("extraction",)
+    assert pocket.claim.merged == (("extraction",) if mode == "always" else ())
     assert pocket.claim.proposition is not None
     assert (pocket.claim.proposition.subject_id, pocket.claim.proposition.object_id) == (
         t.linda,
@@ -145,8 +150,8 @@ async def test_s_extract_adversarial__m4(engine: AsyncEngine, mode: str) -> None
         smiled = [c for c in found.checked if c.claim.beat == 2 and c.claim.layer == "extraction"]
         assert len(smiled) == 1
     else:
-        # Gated: beat 1 is flagged (a possession hit, nothing declared), beat 2 is not.
-        assert render.extraction == {1: "ran", 2: "skipped"}
+        # Gated: neither beat is flagged (ADR-249: the possession hit is a checked claim).
+        assert render.extraction == {1: "skipped", 2: "skipped"}
         assert render.shadow
         assert found.report["shadow"] == "pending"
         assert [
@@ -163,7 +168,10 @@ async def test_s_extract_adversarial__m4(engine: AsyncEngine, mode: str) -> None
         == checked_before + 1
     )
 
-    mal.stub.script("extraction_backstop", [ds.claims_answer({**smiling, "beat": 2})])
+    mal.stub.script(
+        "extraction_backstop",
+        [ds.claims_answer({**smiling, "beat": 1})],  # markers 0..n-1 over the skipped beats
+    )
     outcomes = await ds.run_shadow_jobs(engine, mal, t.story_id)
     rows = await ds.shadow_rows(engine, t.story_id)
     async with engine.connect() as conn:

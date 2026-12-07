@@ -17,12 +17,17 @@ from datetime import UTC, datetime
 import pytest
 
 from epistrel.core.canon.canonize import NewEntity
-from epistrel.core.propositions.model import Proposition
+from epistrel.core.propositions.model import Layer, Predicate, Proposition
 from epistrel.core.resolution.entities import NARRATOR, EntityEntry, EntityIndex, ResolutionContext
 from epistrel.core.resolution.time import TimeBasis
 from epistrel.core.resolution.types import Reason, ReasonCode, Uncertain
 from epistrel.core.verify.detect import DetectedClaim
-from epistrel.core.verify.introduce import Introductions, entity_name
+from epistrel.core.verify.introduce import (
+    OTHER_KIND,
+    Introductions,
+    declared_object,
+    entity_name,
+)
 from epistrel.core.verify.normalize import (
     ClaimSketch,
     Normalized,
@@ -167,6 +172,86 @@ def test_snake_case_arguments_read_with_spaces() -> None:
     assert entity_name("  'the_inn'. ") == "the inn"
 
 
+# -- ADR-251 (#1137): a declared claim's untyped object -------------------------------------
+
+LEFT = vs.registry_of(
+    extra=[Predicate(id="01JA0000000000000000000XFT", story_id=vs.STORY, name="left",
+                     layer=Layer.AUTO, qualifiers=None)]
+)  # fmt: skip
+
+
+def left(
+    obj: str, minted: Introductions | None, *, declared: bool = True, extracted: bool = False
+) -> Normalized:
+    return normalize(
+        ClaimSketch(subject_text="Bobby", relation_text="left", object_text=obj,
+                    declared=declared, extracted=extracted),
+        NARRATOR,
+        3,
+        registry=LEFT,
+        context=CONTEXT,
+        basis=BASIS,
+        introduce=minted,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("the gala early", "the gala"),
+        ("the gala", "the gala"),
+        ("her old necklace", "the old necklace"),
+        ("the_spring_gala", "the spring gala"),
+        ("the gala ended uneventfully", None),  # a clause
+        ("the gala was over", None),
+        ("a gala", None),  # indefinite
+        ("Ohio", None),  # no determiner
+        ("the long winter of the war", None),  # too long
+        ("what happened at the gala", None),
+        ("the", None),
+        ("the gala, and then the dinner", None),
+    ],
+)
+def test_declared_object_is_a_short_definite_noun_phrase(text: str, name: str | None) -> None:
+    assert declared_object(text) == name
+
+
+def test_a_declared_claims_untyped_object_mints_as_other() -> None:
+    """ADR-251: "Bobby left the gala early", declared, with ``left`` registered untyped: the
+    gala is minted as ``other`` and the claim normalizes; a repeat reuses it; a clause, an
+    indefinite, a detected or extracted claim and a core relation never mint."""
+    minted = Introductions()
+    first = left("the gala early", minted)
+    assert isinstance(first, Proposition), first
+    (gala,) = minted.minted.values()
+    assert (gala.kind, gala.canonical_name) == (OTHER_KIND, "the gala")
+    assert first.object_id == gala.id
+    again = left("the gala", minted)
+    assert isinstance(again, Proposition)
+    assert again.object_id == gala.id
+    assert len(minted.minted) == 1
+
+    for text in ("the gala ended uneventfully", "a gala"):
+        assert isinstance(left(text, Introductions()), Unnormalizable), text
+    untouched = Introductions()
+    assert isinstance(left("the gala", untouched, declared=False), Unnormalizable)
+    assert isinstance(left("the gala", untouched, extracted=True), Unnormalizable)
+    assert isinstance(left("the gala", None), Unnormalizable)
+    assert isinstance(norm("Bobby", "knows", "the ferryman", untouched), Unnormalizable)
+    assert untouched.minted == {}
+
+
+def test_an_unregistered_relation_with_a_mintable_object_registers() -> None:
+    """ADR-251: an unregistered relation whose unresolved object would mint registers untyped
+    (``any``), so the second normalization mints it; without ``Introductions``, or with a
+    clause for an object, it stays unresolved as before."""
+    found = norm("Bobby", "left", "the gala early", Introductions())
+    assert isinstance(found, RegisterPredicate), found
+    assert (found.relation, found.object_type) == ("left", "any")
+    assert isinstance(norm("Bobby", "left", "the gala early", None), Unnormalizable)
+    assert isinstance(norm("Bobby", "left", "the gala ended", Introductions()), Unnormalizable)
+
+
 # -- #479's second part (ADR-163): what an unresolved weak-relation claim is marked ------------
 
 WREN = "01JA00000000000000000000W1"
@@ -202,7 +287,7 @@ def said(subject: str, relation: str, obj: str | None, speaker: str = MAREN) -> 
         ("the inn", "has_been_in_business_for", "a hundred years"),  # a subject too
         ("the regulars", "needed", None),  # object-less
         ("the inn", "is_near", "Ohio"),  # the other argument is a place, not a character
-        ("Maren", "talks_about", "the Crossroads Inn"),  # an unknown proper name
+        ("Maren", "talks_about", "Crossroads Inn"),  # an unknown proper name (ADR-251: no "the")
         ("Maren", "looks_up_from", "it"),  # a pronoun with no antecedent
     ],
 )
@@ -221,7 +306,7 @@ def test_a_weak_relation_naming_something_untracked_is_marked(
 @pytest.mark.parametrize(
     ("subject", "relation", "obj"),
     [
-        ("Wren", "looks_up_from", "the bar"),  # the player's character
+        ("Wren", "looks_up_from", "a stool"),  # the player's character (ADR-251: indefinite)
         ("the bar", "reminds", "Wren"),
         ("the stew", "pleases", "Maren"),  # Maren, from the narrator: another character
     ],
@@ -244,7 +329,7 @@ def test_a_composed_renders_own_character_is_not_the_narrators_other() -> None:
     her own render's beats; Wren, not a render character, is still another."""
     composed = dataclasses.replace(CAST, composing=frozenset({MAREN}))
     sketch = ClaimSketch(
-        subject_text="Maren", relation_text="wipes_down", object_text="the counter", declared=True
+        subject_text="Maren", relation_text="wipes_down", object_text="a counter", declared=True
     )
     found = normalize(
         sketch,
@@ -348,7 +433,7 @@ def extraction(found: Normalized, relation: str = "located_at") -> DetectedClaim
         ("ring of keys", "located_at", "by the hearth"),  # the E-06 evidence: an ``any`` slot
         ("Maren", "knows", "the ferryman"),  # a person slot never mints
         ("Maren", "looks_up_from", "wiping_down_the_bar"),  # a weak relation, as #479
-        ("Maren", "talks_about", "the Crossroads Inn"),  # an unknown proper name
+        ("Maren", "talks_about", "Crossroads Inn"),  # an unknown proper name (ADR-251: no "the")
         ("Maren", "looks_up_from", "it"),  # a pronoun with no antecedent
     ],
 )

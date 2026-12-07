@@ -51,15 +51,26 @@ as a new claim. A claim that fills an open thunk's slot names it (``matched_thun
 ``fills``): #150 hands it to ``core.commit.lifecycle.depend`` (the dependence) once the beat
 survives verification.
 
-**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES``; when it
-is a ``say``/``think`` beat with an uncovered entity mention (``UNCOVERED_MENTION``, #478: a
-named entity that is not the speaker or the scene and that no declared proposition or detector
-claim of the beat covers; in these channels the mention becomes no claim, so a beat that
-declared ``Linda located_at tavern`` and says "Cal and I were married once." is otherwise never
-read); or when it is a ``say``/``do`` beat that declared no proposition (an incomplete
-structural parse, ``INCOMPLETE``). ``gated`` extraction runs only on flagged beats. An
-uncovered mention in a scene channel (``do``, narration, ``latent``, a message) does not flag:
-it is already a ``present_at`` claim that is checked.
+**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES`` and the
+hit became no proposition, or found protected content (ADR-249: a risk claim that normalized is
+checked like any claim, so it is not also sent to extraction; an ownership or handover verb's
+untracked definite object, "her glass", is minted as #479 mints an extraction's, and an idiom,
+"holds her gaze", claims nothing); when it
+is a ``say`` beat (ADR-250: not a ``think``) with an uncovered person mention
+(``UNCOVERED_MENTION``, #478: a
+named person who is not the speaker and whom no declared proposition or detector claim of the
+beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
+located_at tavern`` and says "Cal and I were married once." is otherwise never read); or when
+it is a ``say`` beat that declared no proposition (an incomplete structural parse,
+``INCOMPLETE``: since ADR-250 reported, but it sends the beat to no extraction by itself).
+``gated`` extraction runs only on flagged beats. An uncovered mention in a
+scene channel (``do``, narration, ``latent``, a message) does not flag: it is already a
+``present_at`` claim that is checked. ADR-248 (#1137) narrowed both flags to what a declaration
+can cover: a name said to its hearer (a vocative: "Nothing happened, Wren.") is no reference; a
+place, item, organization or event mentioned in speech or thought flags nothing (what is
+claimed about owning, handing over, amounts and times is the risk detectors'); and a ``do``
+beat is not incomplete for declaring nothing (a gesture has no proposition), as a narration
+beat never was.
 
 **Seeds** (``detect_seed``, #149's publish check and genesis): the same detectors over a seed's
 text, speaker ``narrator``, at position 0, with no protected content; an unresolved capitalized
@@ -151,13 +162,24 @@ ELAPSED = "elapsed"
 (``BeatDetection.elapsed``): no claim and no flag; ``core.states.completeness.undeclared_skips``
 reads it as an undeclared skip when the beat declares no time advance."""
 INCOMPLETE = "incomplete"
-"""The flag of a ``say``/``do`` beat that declared no proposition."""
+"""The flag of a ``say`` beat that declared no proposition: reported, but it sends the beat to
+no extraction by itself (``GATING_EXEMPT``, ADR-250)."""
 UNCOVERED_MENTION = "uncovered_mention"
-"""The flag of a ``say``/``think`` beat naming an entity that no declared proposition, no
-detector claim, the speaker nor the scene covers (#478): that mention becomes no claim, so only
-extraction can read what the beat says about the entity."""
-STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say", "do"})
-"""The beats whose structure must declare their propositions (empty: an incomplete parse)."""
+"""The flag of a ``say`` beat (ADR-250: not a ``think``) naming a person that no declared
+proposition, no detector claim, the speaker nor the scene covers (#478): that mention becomes no
+claim, so only extraction can read what the beat says about them. A name said to its hearer
+(a vocative: "…, Wren.") and a place, item, organization or event flag nothing (ADR-248)."""
+STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The beats whose structure must declare their propositions (empty: an incomplete parse). A
+``do`` beat is not one (ADR-248, #1137): like a narration beat, what it names is a checked
+``present_at`` claim and what it does a detector reads; a gesture declares nothing."""
+FLAGGED_MENTION_KINDS: frozenset[str] = frozenset({"person"})
+"""The entity kinds whose uncovered mention flags a ``say`` beat (ADR-248)."""
+MENTION_FLAG_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The channels whose uncovered person mention flags the beat (ADR-250: a private ``think`` is
+not one; its mention is still counted)."""
+GATING_EXEMPT: frozenset[str] = frozenset({INCOMPLETE})
+"""Flags a beat reports that do not by themselves send it to ``gated`` extraction (ADR-250)."""
 SCENE_CHANNELS: frozenset[str] = frozenset({"do", "narration", "latent", "message"})
 """The beats whose uncovered mention says the entity takes part in the scene (``present_at``);
 in ``say`` and ``think`` a mention is the speaker's reference, a hit with no claim."""
@@ -511,7 +533,8 @@ class BeatDetection:
 
     @property
     def flagged(self) -> bool:
-        return bool(self.flags)
+        """Whether ``gated`` extraction reads the beat: a flag other than ``GATING_EXEMPT``."""
+        return any(f not in GATING_EXEMPT for f in self.flags)
 
     @property
     def incomplete(self) -> bool:
@@ -779,6 +802,73 @@ def _after_word(beat: _Beat, end: int, clause: int, words: Sequence[str]) -> Men
     return None
 
 
+_IDIOM = "\x00idiom"
+"""``_untracked``'s answer for a phrase that names no item ("her gaze")."""
+_DEFINITE = frozenset(
+    {"the", "her", "his", "my", "your", "their", "its", "our", "this", "that", "these", "those"}
+)
+_PHRASE_ENDS = frozenset(
+    {
+        "from", "to", "on", "onto", "into", "in", "at", "with", "off", "down", "up", "away",
+        "back", "out", "over", "and", "or", "but", "as", "again", "then", "without", "toward",
+        "towards", "across", "through", "by", "for", "of", "under", "behind", "beside", "near",
+        "before", "after", "so", "until", "around", "against", "between", "like", "while",
+    }
+)  # fmt: skip
+
+
+@cache
+def _not_items() -> frozenset[str]:
+    """The possession table's ``not_items``: heads that name no item ("gaze", "chin", "sip")."""
+    return frozenset(_table("possession").get("not_items", ()))
+
+
+@cache
+def _money_words() -> frozenset[str]:
+    """ADR-252: money nouns, never minted as an item (``possession.json``'s ``money_words``)."""
+    return frozenset(_table("possession").get("money_words", ()))
+
+
+def _numeric(word: str) -> bool:
+    return word[:1].isdigit() or word in _number_words()
+
+
+def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
+    """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
+    ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
+    a definite phrase's text to mint (#479: "her glass" → "the glass"), which ``normalize``
+    turns into a new item when nothing the story holds matches; else ``None`` (an indefinite
+    "a glass", an amount "the 50 gold toll", or nothing at all, as before: the hit can become
+    no claim). A body part or the like right before the verb ("her chin lifting") is the idiom
+    too."""
+    before = [t for t in beat.tokens if t.end <= start and t.clause == clause]
+    if before and before[-1].word in _not_items():
+        return _IDIOM
+    after = [t for t in beat.tokens if t.start >= end and t.clause == clause]
+    if not after:
+        return None
+    first = after[0]
+    definite = first.word in _DEFINITE
+    possessed = first.word.endswith(("'s", "s'"))
+    words: list[str] = []
+    for t in after[1:] if definite or possessed or first.word in _DETERMINERS else after:
+        if t.word in _PHRASE_ENDS or t.word.endswith("ly") or len(words) == 3:
+            break
+        if any(_usable(m) and m.span[0] < t.end and t.start < m.span[1] for m in beat.mentions):
+            break
+        if words and _numeric(t.word):
+            break  # "the stairs two at a time": a number after the noun starts another phrase
+        words.append(t.word)
+    if not words:
+        return None
+    if words[-1] in _not_items():
+        return _IDIOM
+    if any(_numeric(w) for w in words) or words[-1] in _money_words():
+        return None  # an amount or money ("the 50 gold toll", "the coins") is no item: the
+        # quantity detectors and State effects own it (ADR-252)
+    return "the " + " ".join(words) if definite else None
+
+
 def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
     taken: list[tuple[int, int]] = []
     hits = []
@@ -871,11 +961,14 @@ def _sketch(
     polarity: Polarity,
     span: tuple[int, int],
     qualifiers: Mapping[str, Any] | None = None,
+    *,
+    obj_text: str | None = None,
 ) -> ClaimSketch:
     return ClaimSketch(
         relation_text=relation,
         subject_id=subject,
         object_id=obj,
+        object_text=obj_text,
         polarity=polarity,
         span=span,
         qualifiers=dict(qualifiers or {}),
@@ -977,6 +1070,17 @@ def _verb_claims(
     if category == "transfer":
         return _transfer(beat, table, lemma, subject, end, token, polarity, span, item_kinds)
     objects = _following(beat, end, token.clause, item_kinds, skip={subject})
+    if not objects and category == "possession":
+        found = _untracked(beat, start, end, token.clause)
+        if found is None:
+            return False
+        if found == _IDIOM:
+            beat.noise += 1  # "holds her gaze": no possession, no claim (ADR-249)
+            return True
+        sketch = _sketch(subject, table.predicate, None, polarity, span, obj_text=found)
+        beat.sketches.append((category, sketch, span))
+        beat.used.add(subject)
+        return True
     if not objects:
         return False
     obj = str(objects[0].entity_id)
@@ -1003,15 +1107,21 @@ def _transfer(
         giver_m = _after_word(beat, end, token.clause, giver_cues)
         giver = None if giver_m is None else str(giver_m.entity_id)
         items = _following(beat, end, token.clause, item_kinds, skip={subject, giver or ""})
+        named = None
         if not items:
-            return False
-        item = str(items[0].entity_id)
-        beat.sketches.append(("transfer", _sketch(subject, "holds", item, polarity, span), span))
+            named = _untracked(beat, span[0], end, token.clause)
+            if named is None:
+                return False
+            if named == _IDIOM:
+                beat.noise += 1  # no item changes hands (ADR-249)
+                return True
+        item = str(items[0].entity_id) if items else None
+        held = _sketch(subject, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
         if giver is not None and polarity is Polarity.AFFIRMED:
-            beat.sketches.append(
-                ("transfer", _sketch(giver, "holds", item, Polarity.NEGATED, span), span)
-            )
-        beat.used |= {subject, item, *([giver] if giver else [])}
+            given = _sketch(giver, "holds", item, Polarity.NEGATED, span, obj_text=named)
+            beat.sketches.append(("transfer", given, span))
+        beat.used |= {subject, *([item] if item else []), *([giver] if giver else [])}
         return True
     recipient_m = _after_word(beat, end, token.clause, recipient_cues)
     people = _following(beat, end, token.clause, None, skip={subject})
@@ -1027,18 +1137,26 @@ def _transfer(
         others = [m for m in people if m not in items]
         recipient = None if not others else str(others[0].entity_id)
     items = [m for m in items if str(m.entity_id) != recipient]
+    named = None
     if not items:
-        return False
-    item = str(items[0].entity_id)
+        if recipient is None:
+            return False  # ADR-252: "passes the jogger", "hands over the coins": no handover
+        named = _untracked(beat, span[0], end, token.clause)
+        if named is None:
+            return False
+        if named == _IDIOM:
+            beat.noise += 1  # no item changes hands (ADR-249)
+            return True
+    item = str(items[0].entity_id) if items else None
     if recipient is not None:
         if polarity is Polarity.AFFIRMED:
             beat.givers[len(beat.sketches)] = subject
-        beat.sketches.append(("transfer", _sketch(recipient, "holds", item, polarity, span), span))
+        held = _sketch(recipient, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
     if polarity is Polarity.AFFIRMED:
-        beat.sketches.append(
-            ("transfer", _sketch(subject, "holds", item, Polarity.NEGATED, span), span)
-        )
-    beat.used |= {subject, item, *([recipient] if recipient else [])}
+        given = _sketch(subject, "holds", item, Polarity.NEGATED, span, obj_text=named)
+        beat.sketches.append(("transfer", given, span))
+    beat.used |= {subject, *([item] if item else []), *([recipient] if recipient else [])}
     return True
 
 
@@ -1297,6 +1415,32 @@ def _clock_statements(
     return found
 
 
+_OPENERS = frozenset("\"'\u201c\u2018(")
+_ENDERS = frozenset(".!?;:")
+_AFTER_VOCATIVE = frozenset(",.!?;:\"'\u201d\u2019)\u2014\u2013-")
+
+
+def _vocative(beat: _Beat, mention: Mention) -> bool:
+    """ADR-248 (#1137): whether ``mention`` is a name said to its hearer, not a reference to them:
+    set off by a comma before it and the clause's end or a comma after it ("…, Wren." "I was
+    there, Wren, same as you."), or opening a sentence with a comma after it ("Wren, listen.")
+    when another name does not follow that comma (a list: "Brann, Corin and I left")."""
+    start, end = mention.span
+    before = beat.text[:start].rstrip()
+    after = beat.text[end:].lstrip()
+    if after[:1] in ("'", "\u2019") and after[1:2].isalpha():
+        return False  # a possessive or contraction ("Ada's right"): a reference
+    if before.endswith(","):
+        return not after or after[0] in _AFTER_VOCATIVE
+    opens = not before or before[-1] in _OPENERS or before[-1] in _ENDERS
+    if not (opens and after.startswith(",")):
+        return False
+    rest = end + (len(beat.text[end:]) - len(after)) + 1
+    following = beat.text[rest:]
+    nxt = rest + (len(following) - len(following.lstrip()))
+    return not any(m.span[0] == nxt for m in beat.mentions if m.kind is not MentionKind.PRONOUN)
+
+
 def _mentions(
     beat: _Beat, covered: set[str], scene_entity: str | None, *, seed: bool
 ) -> list[tuple[str, ClaimSketch | Unnormalizable, tuple[int, int]]]:
@@ -1328,10 +1472,17 @@ def _mentions(
             continue
         if entity == scene_entity:
             continue
+        if beat.channel not in SCENE_CHANNELS and _vocative(beat, m):
+            continue  # said to its hearer, no reference (ADR-248); a later mention still counts
         seen.add(entity)
         beat.hit("entity_mention")
         if beat.channel not in SCENE_CHANNELS:
-            beat.uncovered = True  # a reference with no claim: only extraction can read it
+            # A reference with no claim: only extraction can read it, when it names a person
+            # (ADR-248: a place, item, organization or event flags nothing).
+            if beat.channel in MENTION_FLAG_CHANNELS and _kind_of(beat, entity) in (
+                FLAGGED_MENTION_KINDS
+            ):
+                beat.uncovered = True
             continue
         if scene_entity is None or seed:
             continue
@@ -1483,7 +1634,9 @@ def _detect_beat(
             )
             continue
         claims.append(claim)
-        if claim.category in RISK_CATEGORIES:
+        # ADR-249: a risk claim that normalized is checked like any claim and sends the beat to
+        # no extraction; protected content, and a hit that became no proposition, still do.
+        if claim.category in RISK_CATEGORIES and (claim.protected or claim.proposition is None):
             work.risky.add(claim.category)
     for i, claim in enumerate(claims):
         if claim.proposition is None:
@@ -1749,8 +1902,11 @@ __all__ = [
     "DETECTOR_CATEGORIES",
     "ELAPSED",
     "ELAPSED_PATTERNS",
+    "FLAGGED_MENTION_KINDS",
+    "GATING_EXEMPT",
     "INCOMPLETE",
     "LAYERS",
+    "MENTION_FLAG_CHANNELS",
     "MESSAGE",
     "RISK_CATEGORIES",
     "SCENE_CHANNELS",

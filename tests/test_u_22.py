@@ -48,6 +48,7 @@ from epistrel.core.verify.detect import (
     tables,
     unresolved,
 )
+from epistrel.core.verify.introduce import Introductions
 from epistrel.core.verify.permission import EntityInfo
 from epistrel.core.verify.protected import (
     PrivateRecord,
@@ -268,9 +269,14 @@ async def test_u_22__all_declared() -> None:
     assert outcome.extraction == {1: "skipped"}
     assert not outcome.called
 
+    # ADR-248: a `do` is never incomplete; ADR-249: a possession claim the detector could
+    # check is checked, not sent to extraction. A `say` that declared nothing still is.
     bare = DetectBeat(1, "do", "She pockets the key.", LINDA)
     flagged = detect_render([bare], (3, 0), env())
-    assert flagged.beats[0].flags == ("possession", "incomplete")
+    assert flagged.beats[0].flags == ()
+    assert [c.category for c in flagged.claims] == ["possession"]
+    spoken = DetectBeat(1, "say", "I pocketed the key.", LINDA)
+    assert detect_render([spoken], (3, 0), env()).beats[0].flags == ("incomplete",)
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
@@ -476,10 +482,11 @@ async def test_u_22__uncovered_mention_gates_extraction() -> None:
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
 async def test_u_22__uncovered_mention_flag() -> None:
-    """The ``uncovered_mention`` flag (#478): an uncovered mention in ``say`` or ``think`` flags
-    the beat; a mention a declared proposition covers, the speaker's own name or the scene's
-    place does not; and in a scene channel (``do``, narration) the uncovered mention is a
-    ``present_at`` claim that is checked, so it flags nothing either."""
+    """The ``uncovered_mention`` flag (#478): an uncovered mention in ``say`` flags the beat (in a
+    private ``think`` it is counted but flags nothing, ADR-250); a mention a declared
+    proposition covers, the speaker's own name or the scene's place does not; and in a scene
+    channel (``do``, narration) the uncovered mention is a ``present_at`` claim that is checked,
+    so it flags nothing either."""
     flagged = detect_render(
         [
             _declares_linda_at_tavern(1, "say", "Marcus is my cousin."),
@@ -488,7 +495,8 @@ async def test_u_22__uncovered_mention_flag() -> None:
         (3, 0),
         env(),
     )
-    assert [b.flags for b in flagged.beats] == [(UNCOVERED_MENTION,), (UNCOVERED_MENTION,)]
+    assert [b.flags for b in flagged.beats] == [(UNCOVERED_MENTION,), ()]
+    assert flagged.beats[1].hits == {"entity_mention": 1}
 
     marcus_at_tavern = Proposition(
         subject_id=MARCUS,
@@ -510,6 +518,149 @@ async def test_u_22__uncovered_mention_flag() -> None:
     assert [c.category for c in unflagged.claims if c.beat == 3 and c.layer == "detector"] == [
         "entity_mention"
     ]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_name_said_to_its_hearer_is_no_reference() -> None:
+    """ADR-248 (#1137): a person's name said to them (a vocative: "…, Marcus." "I was there,
+    Marcus, same as you." "Marcus, listen.") is no reference, so it does not flag the beat;
+    the same name used as a reference does ("Marcus is my cousin.", a possessive, a list, or a
+    later mention after a vocative one)."""
+    said_to = [
+        "Nothing happened that you need to worry about, Marcus.",
+        "I was there, Marcus, same as you.",
+        "Marcus, listen to me.",
+        '"Nothing happened, Marcus," she says.',
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(said_to)]
+    assert [b.flags for b in detect_render(beats, (3, 0), env()).beats] == [()] * len(said_to)
+
+    references = [
+        "Marcus is my cousin.",
+        "Well, Marcus's ring is gone.",
+        "Marcus, Linda and I left early.",
+        "Nothing happened, Marcus. Marcus never forgave me.",
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(references)]
+    found = detect_render(beats, (3, 0), env()).beats
+    assert [UNCOVERED_MENTION in b.flags for b in found] == [True] * len(references)
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__only_a_person_mention_flags() -> None:
+    """ADR-248 (#1137): an uncovered mention of a place or an item in ``say`` or ``think`` flags
+    nothing (what is claimed about owning, handing over, amounts and times is the risk
+    detectors'); an uncovered mention of a person in ``say`` still does (#478)."""
+    things = [
+        _declares_linda_at_tavern(1, "say", "The key is old."),
+        _declares_linda_at_tavern(2, "think", "The key never mattered."),
+    ]
+    assert [b.flags for b in detect_render(things, (3, 0), env()).beats] == [(), ()]
+    people = [_declares_linda_at_tavern(1, "say", "Marcus is old.")]
+    assert [b.flags for b in detect_render(people, (3, 0), env()).beats] == [(UNCOVERED_MENTION,)]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_gesture_declares_nothing() -> None:
+    """ADR-248 (#1137): a ``do`` beat that declares no proposition is not ``incomplete`` (a
+    gesture has none; its mentions are checked ``present_at`` claims, as a narration beat's
+    are), while a ``say`` beat that declares none still is."""
+    gesture = DetectBeat(1, "do", "She glances at Marcus and folds her arms.", LINDA)
+    speech = DetectBeat(2, "say", "Fine.", LINDA)
+    found = detect_render([gesture, speech], (3, 0), env())
+    assert [b.flags for b in found.beats] == [(), ("incomplete",)]
+    assert [c.category for c in found.claims if c.beat == 1] == ["entity_mention"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
+    """ADR-249 (#1137): an ownership or handover verb whose object the story does not track
+    yet mints it (#479) when the phrase is definite ("her glass" → "the glass"): the claim is
+    checked like any claim and the beat is not flagged. Without the turn's introductions the
+    hit becomes no claim and flags, as an indefinite object ("a glass") always does."""
+    intro = Introductions()
+    beats = [
+        DetectBeat(1, "do", "Linda lifts her glass from the tray.", LINDA),
+        DetectBeat(2, "do", "Linda hands the lantern to Marcus.", LINDA),
+    ]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [(), ()]
+    assert sorted(e.canonical_name for e in intro.minted.values()) == ["the glass", "the lantern"]
+    glass, lantern = sorted(intro.minted, key=lambda i: intro.minted[i].canonical_name)
+    held = [(c.beat, c.proposition) for c in found.claims if c.proposition is not None]
+    assert [(b, p.subject_id, p.object_id, p.polarity) for b, p in held] == [
+        (1, LINDA, glass, Polarity.AFFIRMED),
+        (2, MARCUS, lantern, Polarity.AFFIRMED),
+        (2, LINDA, lantern, Polarity.NEGATED),
+    ]
+
+    alone = detect_render(beats[:1], (3, 0), env())
+    assert alone.beats[0].flags == ("possession",)
+    assert [c.category for c in alone.claims] == []
+    some = Introductions()
+    vague = DetectBeat(1, "do", "Linda takes a glass from the tray.", LINDA)
+    assert detect_render([vague], (3, 0), env(introductions=some)).beats[0].flags == ("possession",)
+    assert some.minted == {}
+    paid = DetectBeat(1, "do", "Linda pays the 50 gold toll at the gate.", LINDA)
+    detect_render([paid], (3, 0), env(introductions=some))
+    assert some.minted == {}  # an amount is no item to mint
+    for text in (
+        "Linda passes the jogger on the path.",  # no recipient: no handover (ADR-252)
+        "Linda hands over the coins.",
+        "Linda takes the coins from the table.",  # money is a tracked value, never an item
+    ):
+        detect_render([DetectBeat(1, "do", text, LINDA)], (3, 0), env(introductions=some))
+        assert some.minted == {}, text
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_idiom_holds_nothing() -> None:
+    """ADR-249 (#1137): an ownership verb whose object is in the possession table's
+    ``not_items`` ("holds Marcus's gaze", "lifts her chin", "takes a slow sip", "her chin
+    lifting", "take the ferry") claims no possession: no claim, no flag and nothing minted;
+    "holds the lantern" still claims one."""
+    intro = Introductions()
+    idioms = [
+        "Linda holds Marcus's gaze.",
+        "Linda lifts her chin.",
+        "Linda takes a slow sip.",
+        "Linda looks at Marcus, her chin lifting just a fraction.",
+        "Linda says they will take the ferry.",  # travel, not a thing held (S-SAME-TURN-BELIEF)
+        "Linda takes the stairs two at a time.",
+    ]
+    beats = [DetectBeat(i + 1, "do", t, LINDA) for i, t in enumerate(idioms)]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [()] * len(idioms)
+    assert [c.category for c in found.claims if c.category != "entity_mention"] == []
+    assert intro.minted == {}
+    held = detect_render(
+        [DetectBeat(1, "do", "Linda holds the lantern.", LINDA)], (3, 0), env(introductions=intro)
+    )
+    assert [c.category for c in held.claims] == ["possession"]
+    assert [e.canonical_name for e in intro.minted.values()] == ["the lantern"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__silent_speech_and_private_thought_are_not_read() -> None:
+    """ADR-250 (#1137): under ``gated`` extraction a ``say`` beat that declares nothing is
+    reported ``incomplete`` but not read by itself, and a person named in a ``think`` flags
+    nothing; a ``say`` naming a person no claim covers is still read (#478)."""
+    beats = [
+        DetectBeat(1, "say", "Fine. It was a long night.", LINDA),
+        _declares_linda_at_tavern(2, "think", "If Marcus pushes, he will crack first."),
+        _declares_linda_at_tavern(3, "say", "Marcus is my cousin."),
+    ]
+    detection = detect_render(beats, (3, 0), env())
+    assert [b.flags for b in detection.beats] == [("incomplete",), (), (UNCOVERED_MENTION,)]
+    assert [b.flagged for b in detection.beats] == [False, False, True]
+
+    models = _RecordingModels()
+    config = DetectionConfig(structured=True, level="entailment", extraction_mode="gated")
+    detector = ClaimDetector(config, env(), models=cast(Any, models), budget=TurnBudget())
+    outcome = await detector.render(beats, (3, 0), operation_id="op-silent")
+    assert outcome.extraction == {1: "skipped", 2: "skipped", 3: "ran"}
+    (_, inputs) = models.calls[0]
+    assert [b.text for b in inputs.beats] == ["Marcus is my cousin."]
 
 
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------

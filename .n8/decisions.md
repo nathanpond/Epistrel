@@ -16963,3 +16963,28 @@ P-12's paid run on claude-haiku-5-5 (Interactive, progressive, 3 primaries, 10 t
   - Applied to every preset, not only Interactive: more complete declarations also mean fewer extraction calls on Full.
   - The template hash is a fingerprint input, so there is no revision bump; evals INDEX regenerated.
 - **Rejected for now:** delivering before extraction (breaks NFR-PERF-7 step 7) and the coverage-rule change; both are the owner's fallback options.
+
+## /n8-exec M12 round 27 — 2026-12-07
+
+Branch `milestone/m12-round27` (off `main` at a813e868, after PR #1155 merged). Paid spend this round ≈ $0.30 (five P-12 seasons on Haiku 5.5); M12 total ≈ $15.10 of the $50 cap.
+
+### #1137 — the gate (ADR-248, commit 1516d67f)
+- **Evidence:** a capture of all 108 calls of one season (owner asked to see "what is returning vs what is being asked for"; local only, `build/perf/1137-calls/`). The flags asked for declarations no proposition can make: a vocative ("…, Wren."), a non-person entity ("the gala"), a gesture `do` with no claims.
+- **Owner decisions (2026-12-06/07):** "Addressee + untracked" (with gestures), then "People only" after I corrected my claim that "the gala" was untracked (it becomes an entity mid-season).
+- **Rules:** a vocative is no reference; only an uncovered *person* mention flags; `incomplete` is `say` only.
+- **Mutant:** dropping the list guard in `_vocative` fails the vocative test.
+- **Measured:** 3,532 / 4,720 / 4,972 ms p50 (three runs), against 4,263–5,456 before.
+
+### #1137 — the detector (ADR-249, commits bd35ad45, 3b7cd29a)
+- **Evidence:** the captured run showed the first line waiting on ownership verbs on untracked props ("lifts her glass") and idioms ("holds Wren's gaze", "her chin lifting").
+- **Owner decisions (2026-12-07):** "Can we stop flagging these, but then start tracking it?" → mint an untracked definite object (#479's rule, ADR-163) and treat a checked risk claim as done ("Mint, and checked = done"); keep flagging time words with no claim ("Leave it").
+- **Choices (mine):** the idiom list lives in `possession.json` as `not_items` (also read for transfer); a phrase is at most three words and ends at a preposition, conjunction or `-ly` adverb; a possessive name ("Wren's ring") is not minted; a `not_items` word right before the verb ("her chin lifting") is the idiom.
+- **Tests adapted (Rule 1, not weakened):** S-EXTRACT-ADVERSARIAL M4 gated now asserts no render extraction (the pocketed key is detected, checked, contradicted, repaired) and a shadow that reads both skipped beats; two `test_detection.py` tests flag beat 1 with a `say` that declares nothing instead.
+- **Mutants:** reverting the risky rule fails 2 tests; dropping the `not_items` check fails 1.
+- **Measured:** 4,991 ms (before the idiom fix), then 4,626 ms; the whole turn's p50 dropped from 19–21 s to 13.6 s. The first line now waits only for a person named in a `think` (8/10) or a `say` that declared nothing (7/10).
+
+### #1156 (filed, sev:high, M12)
+- Regeneration acceptance fell from 55.6% to ~28% (#1107's AC). Owner: "File and investigate".
+
+### Console
+- nathanpond/Epistrel-Console#385 filed: pass `?viewpoint=` on turn streams (ADR-244). Owner: "File a Console issue".

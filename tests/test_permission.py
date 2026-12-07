@@ -401,6 +401,13 @@ def test_toward_a_present_character_is_permitted() -> None:
     for relation in ("leans_toward", "looks_at", "glances_at", "stands_beside", "next_to"):
         found = toward(MALIK, relation, ETHAN, MALIK, free=True)
         assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    # ADR-253 (#1137, the P-12 evidence): waiting on or deferring to a present character.
+    for relation in ("is_waiting", "defers_speaking_to", "watches", "follows"):
+        found = toward(MALIK, relation, ETHAN, MALIK, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    # Still only Malik's own action: Ethan waiting stays Ethan's.
+    secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+    assert toward(ETHAN, "is_waiting", MALIK, MALIK, free=True) == secret
 
 
 def test_toward_a_present_character_stays_denied() -> None:
@@ -431,8 +438,9 @@ def test_toward_a_present_character_stays_denied() -> None:
 
 
 def test_action_verb() -> None:
-    """#979: a free relation's first token, lemmatized by the suffix table and the irregulars
-    map; anything not on ``OBSERVABLE_ACTION_VERBS`` fails."""
+    """#979: a free relation's first token (after a leading auxiliary, ADR-253), lemmatized by
+    the suffix table and the irregulars map; anything not on ``OBSERVABLE_ACTION_VERBS``
+    fails."""
     for name, lemma in (
         ("slides_cup_to", "slide"),
         ("gives_nod_to", "give"),
@@ -450,9 +458,26 @@ def test_action_verb() -> None:
         ("slid_mug_to", "slide"),
         ("leansToward", "lean"),
         ("whispers_to", "whisper"),
+        # ADR-253 (#1137): waiting on, deferring to or attending to another; an auxiliary first
+        ("is_waiting", "wait"),
+        ("is_waiting_for", "wait"),
+        ("defers_speaking_to", "defer"),
+        ("watches", "watch"),
+        ("keeps_watching", "watch"),
+        ("follows", "follow"),
+        ("approached", "approach"),
     ):
         assert pm.action_verb(name) == lemma, name
-    for name in ("is_sister_of", "loves", "remembers", "took_from", "trait", "present_with"):
+    for name in (
+        "is_sister_of",
+        "is_loyal_to",  # an auxiliary, then no action verb
+        "loves",
+        "remembers",
+        "took_from",
+        "trait",
+        "present_with",
+        "is",
+    ):
         assert pm.action_verb(name) is None, name
 
 

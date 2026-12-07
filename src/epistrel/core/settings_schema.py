@@ -541,10 +541,10 @@ class StorySettings(BaseModel):
 
     early_delivery: Annotated[EarlyDelivery | None, PROSPECTIVE] = None
     """Early delivery of a progressive turn's first speaker (#1164, ADR-258; NFR-PERF-9): under
-    ``lead`` the first primary's clean leading beats (verified on detection layers (a) and (b),
+    ``lead`` the first primary's clean leading beats (checked on detection layers (a) and (b),
     none flagged for extraction, no effects, reschedules, clock effects or skips, and unchanged
     by the State, due-event and perception settlement) commit and are delivered as soon as
-    they are verified; the rest of its render is extracted, checked, repaired and settled with
+    their checks pass; the rest of its render is extracted, checked, repaired and settled with
     them fixed, and commits as a second speaker stage of the same primary (its
     ``speaker_delivered`` carries ``continues: true``). ``off`` commits the first primary as one
     stage. ``None`` (the default): the story's profile decides, ``lead`` under the Interactive

@@ -815,7 +815,7 @@ SETTINGS_PATCH_DESCRIPTION = (
     "turn starts the next primary's render while the one before it is checked, and keeps it "
     "only when its prompt, rebuilt once that primary settles, is byte-identical; default "
     "`off`), `early_delivery` (`off` | `lead`: under `lead` a progressive turn's first speaker "
-    "delivers its clean leading beats as soon as they are verified, and the rest of its "
+    "delivers its clean leading beats as soon as their checks pass, and the rest of its "
     "render, once checked, as a second part whose `speaker_delivered` carries "
     "`continues: true`; null, the default, is `lead` under the Interactive preset with "
     "progressive delivery and `off` otherwise; `lead` without `delivery` `progressive` is "

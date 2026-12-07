@@ -77,14 +77,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from epistrel.core import world_clock
 from epistrel.core.commit import lifecycle, matching
 from epistrel.core.commit.lifecycle import open_clause, thunk_columns, thunk_of
 from epistrel.core.commit.sketch import ThunkSketch
@@ -271,6 +272,54 @@ async def load_env(
     the turn's input actor, whom every context's ``you`` may name
     (``ResolutionContext.addressed``). #191: the story's States and characters, which turn a
     stated balance into a ``state_value`` claim."""
+    opened = await open_env(
+        conn,
+        story_id,
+        read_set,
+        position=position,
+        speakers=speakers,
+        config=config,
+        registry=registry,
+        addressed=addressed,
+    )
+    return opened.env
+
+
+@dataclass(slots=True)
+class OpenEnv:
+    """#1137: a detection environment read ahead of the render it checks (``open_env``): its
+    speakers' contexts and protected indexes, and ``add`` to read more speakers' into it (a
+    narrated reactor, known only once the render is in). Its reads are recorded in the turn's
+    read set like ``load_env``'s."""
+
+    env: DetectionEnv
+    story_id: str
+    loaded: set[str]
+    add: Callable[[AsyncConnection, Sequence[str]], Awaitable[None]]
+
+    async def covering(self, db: AsyncEngine, speakers: Sequence[str]) -> DetectionEnv:
+        """The environment with every one of ``speakers`` read (the missing ones now, on a
+        connection of their own), its time basis carrying the in-turn times of the scope here
+        (``world_clock.with_in_turn``: the render's check runs in its ``render_scope``)."""
+        missing = [s for s in dict.fromkeys(speakers) if s not in self.loaded]
+        if missing:
+            async with db.connect() as conn:
+                await self.add(conn, missing)
+        return replace(self.env, basis=world_clock.with_in_turn(self.env.basis, self.story_id))
+
+
+async def open_env(
+    conn: AsyncConnection,
+    story_id: str,
+    read_set: StructuredReadSet,
+    *,
+    position: Position,
+    speakers: Sequence[str],
+    config: DetectionConfig | None = None,
+    registry: Registry | None = None,
+    addressed: str | None = None,
+) -> OpenEnv:
+    """``load_env``'s environment, open to more speakers (``OpenEnv.add``)."""
     config = config or await DetectionConfig.load(conn, story_id)
     registry = registry or await load(conn, story_id)
     basis = await load_time_basis(conn, story_id)
@@ -282,33 +331,42 @@ async def load_env(
     # The speakers share one canon read and one scene and relationships read (#452).
     reads: CanonReads = {}
     shared: SharedContext = {}
-    for speaker in dict.fromkeys([*speakers, NARRATOR]):
-        context = await load_context(
-            conn,
-            story_id,
-            position=position,
-            speaker=speaker,
-            index=index,
-            lookup=lookup,
-            shared=shared,
-            # #546: the speaker's holder's identities, as its protected index reads them.
-            identities=await speaker_identities(
-                lookup, story_id, speaker, through_position=(turn, 0)
-            ),
-        )
-        contexts[speaker] = (
-            context if addressed is None else replace(context, addressed=frozenset({addressed}))
-        )
-        protected[speaker] = await load_protected_index(
-            conn,
-            story_id,
-            speaker,
-            index=index,
-            through_position=(turn, 0),
-            max_terms=config.protected_index_max,
-            read_set=read_set,
-            reads=reads,
-        )
+    loaded: set[str] = set()
+
+    async def add(conn: AsyncConnection, wanted: Sequence[str]) -> None:
+        lookup.conn = conn
+        for speaker in wanted:
+            if speaker in loaded:
+                continue
+            context = await load_context(
+                conn,
+                story_id,
+                position=position,
+                speaker=speaker,
+                index=index,
+                lookup=lookup,
+                shared=shared,
+                # #546: the speaker's holder's identities, as its protected index reads them.
+                identities=await speaker_identities(
+                    lookup, story_id, speaker, through_position=(turn, 0)
+                ),
+            )
+            contexts[speaker] = (
+                context if addressed is None else replace(context, addressed=frozenset({addressed}))
+            )
+            protected[speaker] = await load_protected_index(
+                conn,
+                story_id,
+                speaker,
+                index=index,
+                through_position=(turn, 0),
+                max_terms=config.protected_index_max,
+                read_set=read_set,
+                reads=reads,
+            )
+            loaded.add(speaker)
+
+    await add(conn, list(dict.fromkeys([*speakers, NARRATOR])))
     scene_entity: str | None = None
     placement: dict[str, str] = {}
     try:
@@ -362,7 +420,7 @@ async def load_env(
     def protected_for(speaker: str) -> ProtectedIndex | None:
         return protected.get(speaker)
 
-    return DetectionEnv(
+    env = DetectionEnv(
         registry=registry,
         basis=basis,
         context_for=context_for,
@@ -375,6 +433,7 @@ async def load_env(
         scope_keys=scope_keys,
         unconscious=unconscious,
     )
+    return OpenEnv(env=env, story_id=story_id, loaded=loaded, add=add)
 
 
 # -- layer (c) -------------------------------------------------------------------------------
@@ -1368,6 +1427,7 @@ __all__ = [
     "ClaimDetector",
     "DetectionConfig",
     "DetectionOutcome",
+    "OpenEnv",
     "ShadowPayload",
     "apply_dependences",
     "asserter_for",
@@ -1383,6 +1443,7 @@ __all__ = [
     "locate_quote",
     "mentions_of",
     "missed_claims",
+    "open_env",
     "record_metrics",
     "shadow_owed",
     "shadow_sampled",

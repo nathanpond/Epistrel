@@ -521,6 +521,25 @@ async def test_u_22__uncovered_mention_flag() -> None:
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__narration_outside_the_quotes_is_scene() -> None:
+    """ADR-254 (#1137): a ``say`` beat that quotes its speech narrates the scene outside the
+    quotes: a person named there is a checked scene mention (``present_at``), as in ``do``, and
+    flags nothing; a name inside the quotes, or in a ``say`` beat with no quotes, still flags."""
+    beats = [
+        _declares_linda_at_tavern(1, "say", 'Linda looks at Marcus. "Nothing happened."'),
+        _declares_linda_at_tavern(2, "say", 'Linda shrugs. "Ask Marcus about it."'),
+        _declares_linda_at_tavern(3, "say", "Linda looks at Marcus. Nothing happened."),
+        _declares_linda_at_tavern(4, "say", "Linda looks at Marcus. \u201cNothing.\u201d"),
+    ]
+    found = detect_render(beats, (3, 0), env())
+    assert [b.flags for b in found.beats] == [(), (UNCOVERED_MENTION,), (UNCOVERED_MENTION,), ()]
+    scene = [
+        c.beat for c in found.claims if c.layer == "detector" and c.category == "entity_mention"
+    ]
+    assert scene == [1, 4]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
 async def test_u_22__a_name_said_to_its_hearer_is_no_reference() -> None:
     """ADR-248 (#1137): a person's name said to them (a vocative: "…, Marcus." "I was there,
     Marcus, same as you." "Marcus, listen.") is no reference, so it does not flag the beat;

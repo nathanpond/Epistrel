@@ -1441,6 +1441,20 @@ def _vocative(beat: _Beat, mention: Mention) -> bool:
     return not any(m.span[0] == nxt for m in beat.mentions if m.kind is not MentionKind.PRONOUN)
 
 
+_QUOTED = re.compile('"[^"]*"|\u201c[^\u201d]*\u201d')
+
+
+def _narrated(beat: _Beat, span: tuple[int, int]) -> bool:
+    """ADR-254 (#1137): a ``say`` beat whose text quotes its speech ("Ada sets down her glass and
+    looks from Brann to Corin. \u201cNothing happened.\u201d") narrates the scene outside the
+    quotes: a mention there is a scene mention, as in ``do``. A ``say`` beat with no quotes is
+    speech throughout."""
+    if beat.channel != "say":
+        return False
+    quoted = [q.span() for q in _QUOTED.finditer(beat.text)]
+    return bool(quoted) and not any(a <= span[0] and span[1] <= b for a, b in quoted)
+
+
 def _mentions(
     beat: _Beat, covered: set[str], scene_entity: str | None, *, seed: bool
 ) -> list[tuple[str, ClaimSketch | Unnormalizable, tuple[int, int]]]:
@@ -1472,11 +1486,12 @@ def _mentions(
             continue
         if entity == scene_entity:
             continue
-        if beat.channel not in SCENE_CHANNELS and _vocative(beat, m):
+        scene = beat.channel in SCENE_CHANNELS or _narrated(beat, m.span)
+        if not scene and _vocative(beat, m):
             continue  # said to its hearer, no reference (ADR-248); a later mention still counts
         seen.add(entity)
         beat.hit("entity_mention")
-        if beat.channel not in SCENE_CHANNELS:
+        if not scene:
             # A reference with no claim: only extraction can read it, when it names a person
             # (ADR-248: a place, item, organization or event flags nothing).
             if beat.channel in MENTION_FLAG_CHANNELS and _kind_of(beat, entity) in (

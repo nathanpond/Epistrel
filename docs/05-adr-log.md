@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -283,7 +283,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 215 | A subject image may take earlier subject images of its subject as reference images | Current | — |
 | 216 | A line copied from another speaker in the same turn is regenerated once, else dropped | Current | — |
 | 217 | Only characters at the turn actor's place react, and a name alone is not a line | Amended | 220 |
-| 218 | A character may act toward the player's character or a character present with it | Amended | 220 |
+| 218 | A character may act toward the player's character or a character present with it | Amended | 220, 253 |
 | 219 | An extraction claim whose mention names nothing the story holds passes silently | Current | — |
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
@@ -309,11 +309,13 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 243 | A progressive turn holds back a part with a safe fallback line until a later line of its speaker could no longer drop it | Current | — |
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
-| 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250 |
+| 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250, 254 |
 | 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252 |
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 | 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Current | — |
 | 252 | A handover with no recipient mints nothing, and money is never an item | Current | — |
+| 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
+| 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
 
 ---
 
@@ -2635,6 +2637,7 @@ Tuning and its exit certification come after every milestone that may change a p
 ### ADR-218 — A character may act toward the player's character or a character present with it
 **Status:** Accepted. Amends FR-VERIFY-11 (the exceptions to who may introduce a claim naming another character) and ADR-032 (4), the novelty permissions; extends #519's hand-over exception, which it subsumes.
 **Amended by:** ADR-220 — a greeting may name several present characters (the "exactly one modeled character" clause), and the present set is read as the turn starts, after anything written between the turns.
+**Amended by:** ADR-253 — waiting on, deferring to and attending to another are observable actions, and a relation name's leading auxiliary ("is_waiting") is skipped.
 **Context:** #979, found by #939's E-06 run on hosted `claude-haiku-5-5` (Full, 3 seeds, `docs/evals/full-bca1e50d0af4-2026-11-21.md`): 62 of 600 case-seeds (10.3%) ended in the safe fallback with a `player_character` denial. Maren pours a mug of cider and slides it toward Wren (the player's character); the claim names Wren, so FR-VERIFY-11 denied it as "the player character's actions", the repair could not keep the action without naming him, and the beat fell back. In the trace these beats reach the permission check as free relations the extraction backstop names (`slides_cup_to`, `gives_nod_to`, `turns_toward`, `present_with`, `serves_drink_to`), auto-registered with the weakest semantics, not as core predicates. #1014's real-use report showed the same for two AI characters at one place ("Malik leans toward Ethan", denied `other_character_secret`).
 **Decision:** The owner's option (a) on #979 (2026-11-23), widened to present characters (round two: own position; round three: free relations by a verb allowlist), applied by #979 (`core.verify.permission`, "The toward-another-character exception"). A `character` render's claim is permitted when all of these hold:
 - it is affirmed, present-time (its valid time does not end before the turn starts), on a `do` or `say` beat (never `think`), and not the reactive fallback (a reactive render's claim re-run as the narrator's own render);
@@ -3230,6 +3233,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 
 **Status:** Accepted. Amends ADR-158.
 **Amended by:** ADR-250 — a person named in a `think` flags nothing, and `incomplete` alone sends a beat to no extraction.
+**Amended by:** ADR-254 — in a `say` beat that quotes its speech, a name outside the quotes is a scene mention.
 **Context:** #1137 (NFR-PERF-9: the first visible message within 3.5 s on Haiku). The P-12 breakdown (`docs/perf.md`) showed the first speaker's render flagged for gated extraction on every turn of every Haiku run, so its delivery waited for a second, serial `extraction_backstop` call (about 1.4 to 1.8 s). A capture of every call's prompt and answer (108 calls; owner-requested on 2026-12-06) showed why: the flags asked the render to declare what no proposition can say. `uncovered_mention` (#478) fired on a name said to its hearer ("Nothing happened that anyone needs to be worried about, Wren." with `addressee: Wren` declared), and on a non-person entity the story had picked up ("the gala", flagged even in the player's own question); `incomplete` fired on `do` beats that were gestures ("She glances sideways at Brann and Corin…"; 31 of 41 such beats declared nothing). A render steer asking for declarations in speech and gestures in `do` beats was measured and changed nothing (reverted, `docs/perf.md`). The owner chose, on 2026-12-06, to fix the gate: names said to their hearer, people only, and gestures.
 **Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`).
 - **A vocative is no reference.** In `say` and `think`, a person's name set off as said to them flags nothing and counts as no mention hit: after a comma and before the clause's end, a comma or a closing quote ("…, Wren." "I was there, Wren, same as you."), or opening a sentence with a comma after it ("Wren, listen.") when another name does not follow that comma (a list: "Brann, Corin and I left" is a reference). A possessive or contraction ("Ada's right") is a reference. A later mention of the same person in the beat still counts.
@@ -3329,3 +3333,33 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 **Consequences:**
 - A no-recipient handover with an untracked object again makes no claim. When the object is a risk word, the hit flags the beat as before ADR-249.
 - Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged` ("passes the jogger", "hands over the coins", "takes the coins" mint nothing; both rules mutation-checked); `tests/scenario/test_s_modeling.py`, `tests/scenario/test_s_effect_prose.py` (pass again).
+
+### ADR-253 — Waiting on, deferring to and attending to a present character are the speaker's own actions
+
+**Status:** Accepted. Amends ADR-218.
+**Context:** #1137. A captured P-12 season on Haiku 5.5 (2026-12-07, local only) had two `other_character_secret` denials, both Corin's own behaviour toward Brann, who was present: "I'll wait to see what Brann's willing to share" declared `Corin | is_waiting | Brann` and `Corin | defers_speaking_to | Brann`. ADR-218's exception admits a free relation only when its first token lemmatizes to an `OBSERVABLE_ACTION_VERBS` entry, and `is` and `defer` are not ones. Each denial repaired the line and delayed the turn. The owner chose on 2026-12-07 to "add wait/defer + 'is_'".
+**Decision:** applied by #1137 (FR-VERIFY-11; `core.verify.permission`).
+- `OBSERVABLE_ACTION_VERBS` gains wait, defer, listen, watch, follow, join, face and approach.
+- `action_verb` skips a leading auxiliary (is, are, was, were, am, be, being, keeps, kept) before lemmatizing, so "is_waiting" reads "wait" and "keeps_watching" reads "watch". An auxiliary followed by no listed verb ("is_sister_of", "is_loyal_to") still fails.
+- Every other condition of ADR-218 is unchanged: the subject is the render's own character, the object is one present modeled character, and the claim is affirmed, current, on a `do` or `say` beat and `action_texture` (never canonized).
+
+**Alternatives considered:** leaving the list as it was, so the repair rewrites each such line; a lemmatizer dependency, rejected for the reasons in ADR-218.
+
+**Consequences:**
+- A character may say it waits for, defers to, watches or follows a present character. A claim about the other character (Brann waiting) is still denied.
+- Tests: `tests/test_permission.py::test_action_verb` (the new lemmas and the auxiliary rule, with complements, mutation-checked) and `::test_toward_a_present_character_is_permitted`.
+
+### ADR-254 — In a spoken beat that quotes its speech, a name outside the quotes is a scene mention
+
+**Status:** Accepted. Amends ADR-248.
+**Context:** #1137. On a P-12 season on Haiku 5.5 (2026-12-07, 5,469 ms first-delivery p50), the first line waited for gated extraction on 9 of 10 turns. Haiku narrated inside the `say` beat, and its opener repeated: 'Ada sets down her glass slowly and looks from Brann to Corin before answering. "Nothing happened that we agreed to talk about tonight, Wren."'. The names outside the quotes counted as speech mentions with no claim (`uncovered_mention`). In a `do` beat or narration, the same names are checked `present_at` claims. The owner chose on 2026-12-07: "Yes, outside quotes = scene".
+**Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`).
+- A `say` beat whose text holds quoted speech ("…" or “…”) narrates the scene outside the quotes. A person named there is a scene mention: a `present_at` claim against the scene's place, checked like a `do` beat's, which flags nothing.
+- A name inside the quotes, or anywhere in a `say` beat with no quotes, is speech as before (ADR-248, ADR-250).
+
+**Alternatives considered:** keeping such lines on extraction; asking the model to split narration into `do` beats (the prompt already does, and Haiku still mixes them).
+
+**Consequences:**
+- A misplaced person in the narration part of a `say` beat ("looks at Marcus" when Marcus is elsewhere) is contradicted and repaired, as in a `do` beat, instead of being left to extraction.
+- Time words in the narration ("tonight") still flag, as the owner kept.
+- Tests: `tests/test_u_22.py::test_u_22__narration_outside_the_quotes_is_scene` (straight and curly quotes; inside the quotes and an unquoted `say` still flag; mutation-checked).

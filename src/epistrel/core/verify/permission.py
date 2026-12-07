@@ -327,6 +327,15 @@ OBSERVABLE_ACTION_VERBS: frozenset[str] = frozenset(
         "address",
         "introduce",
         "thank",
+        # ADR-253 (#1137): a character's own waiting on, deferring to or attending to another
+        "wait",
+        "defer",
+        "listen",
+        "watch",
+        "follow",
+        "join",
+        "face",
+        "approach",
     }
 )
 """#979 (owner, round three): the lemmatized first tokens of a free relation that is the
@@ -666,13 +675,18 @@ def _bench_present(
     )
 
 
+_AUXILIARIES = frozenset({"is", "are", "was", "were", "am", "be", "being", "keeps", "kept"})
+
+
 def action_verb(name: str) -> str | None:
     """#979: the ``OBSERVABLE_ACTION_VERBS`` lemma of a relation name's first token (split on
-    ``_`` and camelCase), or ``None``: the token itself, an irregular form (``IRREGULAR_VERBS``),
-    or the token with ``-ing``, ``-ed``, ``-es`` or ``-s`` stripped (in that order), tried as is,
-    with a doubled final consonant undone and with ``e`` added (glances → glance, nodded → nod,
-    passes → pass)."""
+    ``_`` and camelCase; ADR-253: after a leading auxiliary, "is_waiting"), or ``None``: the
+    token itself, an irregular form (``IRREGULAR_VERBS``), or the token with ``-ing``, ``-ed``,
+    ``-es`` or ``-s`` stripped (in that order), tried as is, with a doubled final consonant
+    undone and with ``e`` added (glances → glance, nodded → nod, passes → pass)."""
     tokens = [t for t in _TOKENS.split(name) if t]
+    if len(tokens) > 1 and tokens[0].casefold() in _AUXILIARIES:
+        tokens = tokens[1:]  # ADR-253: "is_waiting" is "waiting"
     if not tokens:
         return None
     word = tokens[0].casefold()

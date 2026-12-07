@@ -772,7 +772,7 @@ class KeyedLookup:
         return rows
 
     async def restatements(
-        self, story_id: str, entity_ids: Sequence[str], *, before_turn: int
+        self, story_id: str, entity_ids: Sequence[str], *, before_turn: int, since_turn: int = 0
     ) -> list[Restatement]:
         """The active committed turns before ``before_turn`` whose claims restated canon
         naming any of ``entity_ids`` (``core.resolution.restated``, one statement), each
@@ -781,7 +781,9 @@ class KeyedLookup:
         ``core.resolution.lapse.recheck``."""
         from epistrel.core.resolution import restated
 
-        rows = await restated.restatements(self.conn, story_id, entity_ids, before_turn=before_turn)
+        rows = await restated.restatements(
+            self.conn, story_id, entity_ids, before_turn=before_turn, since_turn=since_turn
+        )
         for row in rows:
             self.retrieved(OPERATIONS_TABLE, row.operation_id, row.version)
         return rows

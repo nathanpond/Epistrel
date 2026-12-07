@@ -1024,6 +1024,22 @@ def test_u_22__what_never_lapses() -> None:
 
 
 @pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__the_restatement_scan_starts_inside_the_window() -> None:
+    """#1160: the restatements read starts at the first turn still inside the window (a turn
+    before it cannot keep an object), found by binary search on the clock."""
+
+    class Ten:  # the stand-in clock: ten story minutes a turn
+        def at(self, position: tuple[int, int]) -> int:
+            return position[0] * 10
+
+    clock = cast(Any, Ten())
+    assert lapse.window_start(clock, 200, 60, 20) == 15  # turns 15..19 start < 60 min before
+    assert lapse.window_start(clock, 200, 5, 20) == 20  # none inside: nothing to scan
+    assert lapse.window_start(clock, 200, 10_000, 20) == 0  # all inside
+    assert lapse.window_start(clock, 0, 60, 0) == 0
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
 def test_u_22__the_lapse_window_and_scene() -> None:
     """The window is ``object_lapse_minutes`` or more story minutes since the last mention; a
     clock that runs back passes nothing; the scene ended when both places are known and

@@ -155,6 +155,20 @@ def window_passed(last_minute: int, now_minute: int, minutes: int) -> bool:
     return now_minute - last_minute >= minutes
 
 
+def window_start(basis: TimeBasis, now_minute: int, minutes: int, turn: int) -> int:
+    """The first turn before ``turn`` whose start is still inside the window (fewer than
+    ``minutes`` story minutes before ``now_minute``), or ``turn`` when none is. The active
+    timeline's clock does not run back, so a binary search finds it."""
+    low, high = 0, turn
+    while low < high:
+        mid = (low + high) // 2
+        if window_passed(basis.at((mid, 0)), now_minute, minutes):
+            low = mid + 1
+        else:
+            high = mid
+    return low
+
+
 def scene_ended(last_place: str | None, current_place: str | None) -> bool:
     """Whether the scene its object was last mentioned in has ended: both places are known and
     differ."""
@@ -261,12 +275,26 @@ async def lapsed(
     for row in rows:
         for name in row.names:
             by_entity.setdefault(name, []).append(row)
-    restated: dict[str, int] = {}
-    for again in await lookup.restatements(story_id, ids, before_turn=turn):
-        for name in again.names:
-            restated[name] = max(restated.get(name, 0), again.narrative_turn)
     directed = await _directed(conn, story_id, ids)
     now = basis.at((turn, 0))
+    # A restatement matters only for an object some current fact still names, and only if it is
+    # later than that fact and inside the window: the scan starts at the earliest such turn.
+    open_ids = [
+        e
+        for e in ids
+        if by_entity.get(e) and e not in directed and not important(by_entity[e], OWNS)
+    ]
+    restated: dict[str, int] = {}
+    if open_ids:
+        since = max(
+            min(turn_of(last_mention(by_entity[e]) or (0, 0)) for e in open_ids),
+            window_start(basis, now, minutes, turn),
+        )
+        for again in await lookup.restatements(
+            story_id, open_ids, before_turn=turn, since_turn=since
+        ):
+            for name in again.names:
+                restated[name] = max(restated.get(name, 0), again.narrative_turn)
     out: set[str] = set()
     pending: dict[str, int] = {}
     for entity in ids:
@@ -364,5 +392,6 @@ __all__ = [
     "recorded",
     "scene_ended",
     "window_passed",
+    "window_start",
     "without",
 ]

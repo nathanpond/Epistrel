@@ -58,7 +58,7 @@ _QUERY = text(
     "THEN v.verdict->'evidence_ids' ELSE '[]'::jsonb END) AS e(pid) "
     "JOIN propositions p ON p.id = e.pid "
     "WHERE o.story_id = :story AND o.kind = 'turn' AND o.status = 'committed' "
-    "AND o.membership = 'active' AND o.narrative_turn < :turn "
+    "AND o.membership = 'active' AND o.narrative_turn >= :since AND o.narrative_turn < :turn "
     "AND v.verdict->>'kind' = ANY(:kinds) "
     "AND (p.subject_id = ANY(:ids) OR p.object_id = ANY(:ids) OR p.object_set ?| :ids) "
     "ORDER BY o.narrative_turn, o.operation_id"
@@ -69,18 +69,30 @@ _QUERY = text(
 
 
 async def restatements(
-    conn: AsyncConnection, story_id: str, entity_ids: Sequence[str], *, before_turn: int
+    conn: AsyncConnection,
+    story_id: str,
+    entity_ids: Sequence[str],
+    *,
+    before_turn: int,
+    since_turn: int = 0,
 ) -> list[Restatement]:
-    """The active committed turns before ``before_turn`` whose ``supported`` verdicts cite a
-    proposition naming one of ``entity_ids`` (its subject, object or a set member): one
-    statement, one entry per turn, in turn order."""
+    """The active committed turns from ``since_turn`` up to (not including) ``before_turn``
+    whose ``supported`` verdicts cite a proposition naming one of ``entity_ids`` (its subject,
+    object or a set member): one statement, one entry per turn, in turn order. ``since_turn``
+    bounds the scan (a turn before it cannot move a lapse decision; ``core.resolution.lapse``)."""
     if not entity_ids:
         return []
     wanted = sorted(set(entity_ids))
     keep = set(wanted)
     rows = await conn.execute(
         _QUERY,
-        {"story": story_id, "turn": before_turn, "ids": wanted, "kinds": list(RESTATING_KINDS)},
+        {
+            "story": story_id,
+            "turn": before_turn,
+            "since": since_turn,
+            "ids": wanted,
+            "kinds": list(RESTATING_KINDS),
+        },
     )
     by_op: dict[str, tuple[int, str, set[str]]] = {}
     for row in rows:

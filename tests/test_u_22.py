@@ -270,7 +270,9 @@ async def test_u_22__all_declared() -> None:
 
     bare = DetectBeat(1, "do", "She pockets the key.", LINDA)
     flagged = detect_render([bare], (3, 0), env())
-    assert flagged.beats[0].flags == ("possession", "incomplete")
+    assert flagged.beats[0].flags == ("possession",)  # ADR-248: a `do` is never incomplete
+    spoken = DetectBeat(1, "say", "I pocketed the key.", LINDA)
+    assert detect_render([spoken], (3, 0), env()).beats[0].flags == ("possession", "incomplete")
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
@@ -510,6 +512,64 @@ async def test_u_22__uncovered_mention_flag() -> None:
     assert [c.category for c in unflagged.claims if c.beat == 3 and c.layer == "detector"] == [
         "entity_mention"
     ]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_name_said_to_its_hearer_is_no_reference() -> None:
+    """ADR-248 (#1137): a person's name said to them (a vocative: "…, Marcus." "I was there,
+    Marcus, same as you." "Marcus, listen.") is no reference, so it does not flag the beat;
+    the same name used as a reference does ("Marcus is my cousin.", a possessive, a list, or a
+    later mention after a vocative one)."""
+    said_to = [
+        "Nothing happened that you need to worry about, Marcus.",
+        "I was there, Marcus, same as you.",
+        "Marcus, listen to me.",
+        '"Nothing happened, Marcus," she says.',
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(said_to)]
+    assert [b.flags for b in detect_render(beats, (3, 0), env()).beats] == [()] * len(said_to)
+
+    references = [
+        "Marcus is my cousin.",
+        "Well, Marcus's ring is gone.",
+        "Marcus, Linda and I left early.",
+        "Nothing happened, Marcus. Marcus never forgave me.",
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(references)]
+    found = detect_render(beats, (3, 0), env()).beats
+    assert [UNCOVERED_MENTION in b.flags for b in found] == [True] * len(references)
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__only_a_person_mention_flags() -> None:
+    """ADR-248 (#1137): an uncovered mention of a place or an item in ``say`` or ``think`` flags
+    nothing (what is claimed about owning, handing over, amounts and times is the risk
+    detectors'); an uncovered mention of a person still does (#478)."""
+    things = [
+        _declares_linda_at_tavern(1, "say", "The key is old."),
+        _declares_linda_at_tavern(2, "think", "The key never mattered."),
+    ]
+    assert [b.flags for b in detect_render(things, (3, 0), env()).beats] == [(), ()]
+    people = [
+        _declares_linda_at_tavern(1, "say", "Marcus is old."),
+        _declares_linda_at_tavern(2, "think", "Marcus never mattered."),
+    ]
+    assert [b.flags for b in detect_render(people, (3, 0), env()).beats] == [
+        (UNCOVERED_MENTION,),
+        (UNCOVERED_MENTION,),
+    ]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_gesture_declares_nothing() -> None:
+    """ADR-248 (#1137): a ``do`` beat that declares no proposition is not ``incomplete`` (a
+    gesture has none; its mentions are checked ``present_at`` claims, as a narration beat's
+    are), while a ``say`` beat that declares none still is."""
+    gesture = DetectBeat(1, "do", "She glances at Marcus and folds her arms.", LINDA)
+    speech = DetectBeat(2, "say", "Fine.", LINDA)
+    found = detect_render([gesture, speech], (3, 0), env())
+    assert [b.flags for b in found.beats] == [(), ("incomplete",)]
+    assert [c.category for c in found.claims if c.beat == 1] == ["entity_mention"]
 
 
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------

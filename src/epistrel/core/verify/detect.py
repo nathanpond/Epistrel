@@ -52,14 +52,19 @@ as a new claim. A claim that fills an open thunk's slot names it (``matched_thun
 survives verification.
 
 **Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES``; when it
-is a ``say``/``think`` beat with an uncovered entity mention (``UNCOVERED_MENTION``, #478: a
-named entity that is not the speaker or the scene and that no declared proposition or detector
-claim of the beat covers; in these channels the mention becomes no claim, so a beat that
-declared ``Linda located_at tavern`` and says "Cal and I were married once." is otherwise never
-read); or when it is a ``say``/``do`` beat that declared no proposition (an incomplete
-structural parse, ``INCOMPLETE``). ``gated`` extraction runs only on flagged beats. An
-uncovered mention in a scene channel (``do``, narration, ``latent``, a message) does not flag:
-it is already a ``present_at`` claim that is checked.
+is a ``say``/``think`` beat with an uncovered person mention (``UNCOVERED_MENTION``, #478: a
+named person who is not the speaker and whom no declared proposition or detector claim of the
+beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
+located_at tavern`` and says "Cal and I were married once." is otherwise never read); or when
+it is a ``say`` beat that declared no proposition (an incomplete structural parse,
+``INCOMPLETE``). ``gated`` extraction runs only on flagged beats. An uncovered mention in a
+scene channel (``do``, narration, ``latent``, a message) does not flag: it is already a
+``present_at`` claim that is checked. ADR-248 (#1137) narrowed both flags to what a declaration
+can cover: a name said to its hearer (a vocative: "Nothing happened, Wren.") is no reference; a
+place, item, organization or event mentioned in speech or thought flags nothing (what is
+claimed about owning, handing over, amounts and times is the risk detectors'); and a ``do``
+beat is not incomplete for declaring nothing (a gesture has no proposition), as a narration
+beat never was.
 
 **Seeds** (``detect_seed``, #149's publish check and genesis): the same detectors over a seed's
 text, speaker ``narrator``, at position 0, with no protected content; an unresolved capitalized
@@ -151,13 +156,18 @@ ELAPSED = "elapsed"
 (``BeatDetection.elapsed``): no claim and no flag; ``core.states.completeness.undeclared_skips``
 reads it as an undeclared skip when the beat declares no time advance."""
 INCOMPLETE = "incomplete"
-"""The flag of a ``say``/``do`` beat that declared no proposition."""
+"""The flag of a ``say`` beat that declared no proposition."""
 UNCOVERED_MENTION = "uncovered_mention"
-"""The flag of a ``say``/``think`` beat naming an entity that no declared proposition, no
+"""The flag of a ``say``/``think`` beat naming a person that no declared proposition, no
 detector claim, the speaker nor the scene covers (#478): that mention becomes no claim, so only
-extraction can read what the beat says about the entity."""
-STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say", "do"})
-"""The beats whose structure must declare their propositions (empty: an incomplete parse)."""
+extraction can read what the beat says about them. A name said to its hearer (a vocative:
+"…, Wren.") and a place, item, organization or event flag nothing (ADR-248, #1137)."""
+STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The beats whose structure must declare their propositions (empty: an incomplete parse). A
+``do`` beat is not one (ADR-248, #1137): like a narration beat, what it names is a checked
+``present_at`` claim and what it does a detector reads; a gesture declares nothing."""
+FLAGGED_MENTION_KINDS: frozenset[str] = frozenset({"person"})
+"""The entity kinds whose uncovered mention flags a ``say``/``think`` beat (ADR-248)."""
 SCENE_CHANNELS: frozenset[str] = frozenset({"do", "narration", "latent", "message"})
 """The beats whose uncovered mention says the entity takes part in the scene (``present_at``);
 in ``say`` and ``think`` a mention is the speaker's reference, a hit with no claim."""
@@ -1297,6 +1307,32 @@ def _clock_statements(
     return found
 
 
+_OPENERS = frozenset("\"'\u201c\u2018(")
+_ENDERS = frozenset(".!?;:")
+_AFTER_VOCATIVE = frozenset(",.!?;:\"'\u201d\u2019)\u2014\u2013-")
+
+
+def _vocative(beat: _Beat, mention: Mention) -> bool:
+    """ADR-248 (#1137): whether ``mention`` is a name said to its hearer, not a reference to them:
+    set off by a comma before it and the clause's end or a comma after it ("…, Wren." "I was
+    there, Wren, same as you."), or opening a sentence with a comma after it ("Wren, listen.")
+    when another name does not follow that comma (a list: "Brann, Corin and I left")."""
+    start, end = mention.span
+    before = beat.text[:start].rstrip()
+    after = beat.text[end:].lstrip()
+    if after[:1] in ("'", "\u2019") and after[1:2].isalpha():
+        return False  # a possessive or contraction ("Ada's right"): a reference
+    if before.endswith(","):
+        return not after or after[0] in _AFTER_VOCATIVE
+    opens = not before or before[-1] in _OPENERS or before[-1] in _ENDERS
+    if not (opens and after.startswith(",")):
+        return False
+    rest = end + (len(beat.text[end:]) - len(after)) + 1
+    following = beat.text[rest:]
+    nxt = rest + (len(following) - len(following.lstrip()))
+    return not any(m.span[0] == nxt for m in beat.mentions if m.kind is not MentionKind.PRONOUN)
+
+
 def _mentions(
     beat: _Beat, covered: set[str], scene_entity: str | None, *, seed: bool
 ) -> list[tuple[str, ClaimSketch | Unnormalizable, tuple[int, int]]]:
@@ -1328,10 +1364,15 @@ def _mentions(
             continue
         if entity == scene_entity:
             continue
+        if beat.channel not in SCENE_CHANNELS and _vocative(beat, m):
+            continue  # said to its hearer, no reference (ADR-248); a later mention still counts
         seen.add(entity)
         beat.hit("entity_mention")
         if beat.channel not in SCENE_CHANNELS:
-            beat.uncovered = True  # a reference with no claim: only extraction can read it
+            # A reference with no claim: only extraction can read it, when it names a person
+            # (ADR-248: a place, item, organization or event flags nothing).
+            if _kind_of(beat, entity) in FLAGGED_MENTION_KINDS:
+                beat.uncovered = True
             continue
         if scene_entity is None or seed:
             continue
@@ -1749,6 +1790,7 @@ __all__ = [
     "DETECTOR_CATEGORIES",
     "ELAPSED",
     "ELAPSED_PATTERNS",
+    "FLAGGED_MENTION_KINDS",
     "INCOMPLETE",
     "LAYERS",
     "MESSAGE",

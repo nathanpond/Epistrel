@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -310,14 +310,15 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 | 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250, 254 |
-| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252, 255 |
+| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252, 255, 257 |
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 | 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255 |
-| 252 | A handover with no recipient mints nothing, and money is never an item | Current | — |
+| 252 | A handover with no recipient mints nothing, and money is never an item | Amended | 257 |
 | 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
 | 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
 | 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
+| 257 | A request or offer is not a transfer or possession claim | Current | — |
 
 ---
 
@@ -3259,11 +3260,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 **Amended by:** ADR-251 — a phrase holding an amount ("the 50 gold toll") is not minted, and travel and abstract objects ("take the ferry", "take the chance") are idioms.
 **Amended by:** ADR-252 — a handover with no recipient mints nothing, and money is never minted.
 **Amended by:** ADR-255 — an object the turn mints lapses by importance (FR-VERIFY-16): it is tracked while it matters, not for good.
+**Amended by:** ADR-257 — an ownership or handover verb asked for or offered in speech ("Hand me the lantern", "I'll throw in the wick") is no claim and no flag, and mints nothing.
 **Context:** #1137 (NFR-PERF-9). After ADR-248 the first speaker's render still went to gated extraction on 9 of 10 Haiku turns (P-12 p50 3,532, 4,720 and 4,972 ms on three runs, 2026-12-07). A captured run showed why: an ownership verb in a gesture ("Ada lifts her glass from a passing tray…", "…holds Wren's gaze", "keeping her eyes on Corin", "takes a slow sip"). The possession detector builds a claim only when a tracked item follows the verb; "her glass" is not tracked, so the hit became no claim and flagged the beat. And a hit that did become a checked claim ("She pockets the key") flagged the beat too, so its line waited for a model to re-read what the detector had already checked. The owner asked, on 2026-12-07, that an untracked object be tracked from its first mention instead of flagged ("so we aren't flagging unnecessarily but can still keep continuity for future messages"), and chose that a checked risk claim is done; time words with no claim ("tonight") keep flagging.
 **Decision:** applied by #1137 (FR-VERIFY-11,13; `core.verify.detect`, `detectors/possession.json`).
-- **An untracked definite object is minted.** When no tracked item follows an ownership or handover verb (the `possession` and `transfer` tables), a definite phrase after it ("her glass", "the lantern"; up to three words, ending at a preposition, conjunction or adverb) *[amended by ADR-251: and holding no number]* is the claim's object text, and `normalize` mints it as #479 mints an extraction's (ADR-163's guard rails, #479: nothing the story holds matches, an item slot, not an indefinite). The claim is checked like any other (`novel` on first mention); only a canonized claim creates the item, which later claims then resolve to and are checked against. An indefinite object ("a glass") is never minted and the hit still becomes no claim.
+- **An untracked definite object is minted.** When no tracked item follows an ownership or handover verb (the `possession` and `transfer` tables), a definite phrase after it ("her glass", "the lantern"; up to three words, ending at a preposition, conjunction or adverb) *[amended by ADR-251: and holding no number]* is the claim's object text, and `normalize` mints it as #479 mints an extraction's (ADR-163's guard rails, #479: nothing the story holds matches, an item slot, not an indefinite). The claim is checked like any other (`novel` on first mention); only a canonized claim creates the item, which later claims then resolve to and are checked against. An indefinite object ("a glass") is never minted and the hit still becomes no claim. *[amended by ADR-257: a verb asked for or offered in a `say` or `think` beat ("Bring the map over", "I'll take the glass") makes no claim, so nothing is minted]*
 - **An idiom claims nothing.** A phrase whose head is in the possession table's `not_items` ("holds Wren's gaze", "lifts her chin", "takes a slow sip", "keeps her voice level") is no possession: no claim, no flag, nothing minted; the hit counts as noise.
-- **A checked risk claim is done.** A risk-category claim the detector normalized is verified by the gate like any claim and no longer flags its beat for extraction. A beat is flagged by a risk hit only when the hit became no proposition, or for protected content (always). `uncovered_mention` and `incomplete` (ADR-248) are unchanged, as is the time detector's flag for a time phrase no claim takes.
+- **A checked risk claim is done.** A risk-category claim the detector normalized is verified by the gate like any claim and no longer flags its beat for extraction. A beat is flagged by a risk hit only when the hit became no proposition, or for protected content (always). `uncovered_mention` and `incomplete` (ADR-248) are unchanged, as is the time detector's flag for a time phrase no claim takes. *[amended by ADR-257: a possession or transfer verb asked for or offered in speech is no hit that flags, like one in a question or under a modal; "Here, take it" is a handover and still flags]*
 
 **Alternatives considered:**
 - Flagging untracked-object hits as before: the second pass could only report them as noise, and the first line waited for it on 9 of 10 turns.
@@ -3323,11 +3325,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-252 — A handover with no recipient mints nothing, and money is never an item
 
 **Status:** Accepted. Amends ADR-249.
+**Amended by:** ADR-257 — a give-direction verb asked for or offered in speech ("Hand over the coins", "I'll hand the lantern to Marcus") makes no claim and flags nothing, recipient or not.
 **Context:** #1137. CI on PR #1157 failed two scenarios that pass on `main`. In both, ADR-249 minted an untracked object after a handover verb where no handover happened:
 - S-MODELING: "Jenni passes the jogger on the path" minted "the jogger" as an item, an entity the scenario requires never to exist;
 - S-EFFECT-PROSE: "Cal hands over the coins" minted "the coins" as an item Cal gave away without holding it, so the repaired beat was repaired again and dropped. Money is a tracked State there, changed through effects.
 **Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`, `detectors/possession.json`).
-- **No recipient, no handover.** A give-direction transfer verb ("hand", "pass", "give"…) mints an untracked object only when the clause names a recipient ("hands the lantern to Marcus"). With none ("passes the jogger", "hands over the coins") the hit makes no claim, as before ADR-249. Take-direction verbs are unchanged.
+- **No recipient, no handover.** A give-direction transfer verb ("hand", "pass", "give"…) mints an untracked object only when the clause names a recipient ("hands the lantern to Marcus"). With none ("passes the jogger", "hands over the coins") the hit makes no claim, as before ADR-249. Take-direction verbs are unchanged. *[amended by ADR-257: a verb asked for or offered in a `say` or `think` beat makes no claim and mints nothing even with a recipient ("Hand the lantern to Marcus")]*
 - **Money is no item.** A phrase whose head is in the possession table's `money_words` (coin, coins, gold, silver, copper, cash, money, payment, fee, toll, wage, price, change) is never minted, like an amount (ADR-251): State effects and the quantity detectors own it.
 
 **Alternatives considered:**
@@ -3335,7 +3338,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Reverting ADR-249's mint for transfers: it would bring back the gated extraction ADR-249 removed for "hands the lantern to Marcus".
 
 **Consequences:**
-- A no-recipient handover with an untracked object again makes no claim. When the object is a risk word, the hit flags the beat as before ADR-249.
+- A no-recipient handover with an untracked object again makes no claim. When the object is a risk word, the hit flags the beat as before ADR-249. *[amended by ADR-257: not when the handover is asked for or offered in speech ("Hand over the coins"): that hit flags nothing]*
 - Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged` ("passes the jogger", "hands over the coins", "takes the coins" mint nothing; both rules mutation-checked); `tests/scenario/test_s_modeling.py`, `tests/scenario/test_s_effect_prose.py` (pass again).
 
 ### ADR-253 — Waiting on, deferring to and attending to a present character are the speaker's own actions
@@ -3418,3 +3421,31 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Each paid run costs about twice a gala season: the estimate is about $0.06 (99 model calls), and on Haiku the input tokens run about four times the estimate and the output tokens about half of it (the gala seasons cost $0.05 to $0.08 against a $0.03 estimate), so roughly $0.10 to $0.20, well under the default $2 cap.
 - Four measured turns per scenario make each scenario's p90 its slowest turn; the pooled figures (20 turns without the stress case) are the ones to read.
 - No engine code, prompt, schema or model parameter changes.
+
+### ADR-257 — A request or offer is not a transfer or possession claim
+
+**Status:** Accepted. Amends ADR-249 and ADR-252.
+**Context:** #1137 (NFR-PERF-9). A multi-scenario P-12 run on Haiku (ADR-256; 2026-12-07: inn, market, camp, forge, ship) flagged 17 beats for `transfer` and 15 for `possession`, and each flagged beat's line waited about 1.8 s for the `extraction_backstop` call. Many of those hits were requests and offers, which state no change of hands: "Give me a count before we decide anything.", "Bring the map over here where the light's better.", "Hold it steady while I lean over.", "Hand me the lantern.", "Ten, and I'll throw in the wick." The verb has no subject before it, so the hit became no claim and flagged the beat (ADR-249). When it had one, the claim was wrong: "Marcus, hand me the key." claimed that Marcus had handed it over, and "Let me take the key." claimed that the speaker held it. The owner chose on 2026-12-07: "Requests aren't claims".
+**Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`'s `_requested`, the `requests` lists of `detectors/possession.json`).
+- **What a request or an offer is.** A `possession` or `transfer` verb in its base form ("hand", never "hands", "handed" or "handing") is asked for or offered, not done, when:
+  - it is an imperative: it opens its sentence, or the quotation it is in, with only `leads` before it ("please", "just", "now", "then", "and", "don't", "do not", "never", …) and, in earlier comma-set parts of the sentence, an address of capitalized words ("Dov, hand me the lantern", "Marcus, hold this");
+  - its clause opens with `openers` ("let me", "let's", "let us");
+  - its clause holds one of `offers` before it: a question asking for it ("can / could / would / will / won't / can't you …"), an offer or an intention ("I'll / I will / I'd / I would / I can / I could …", "we'll / we will / we can / we could …", "shall I / should I / want me to / allow me to …", "I'm going to / I am going to / I'm gonna …");
+  - it follows `coordinators` ("and", "or", "then") after a verb of its sentence already read as a request ("Hand me the map and hold the lantern").
+- **No claim, no flag, nothing minted.** Such a verb is read as a question's or a modal's is: the hit is counted (`hits`) and dropped (`noise`), makes no claim, flags nothing, and mints no untracked object (ADR-249), whatever follows it, a recipient included (ADR-252). A negated request ("Don't give him anything") is still a request.
+- **Speech only.** The rule reads `say` and `think` beats, whose words are the speaker's. A `do` beat's bare verb is the act itself (a player's input "take the lantern", a terse gesture), and narration, `latent` beats and composed messages are read as before.
+- **"Here, take it" is a handover.** An imperative led by a `handover` word ("Here, take it.", "Here, take the key.") is an act happening now: the speaker holds the thing out. It is read as before (no subject in speech, so the hit makes no claim and flags the beat), so extraction can read who now holds what.
+- **Done or ongoing statements are unchanged**, in any person: "Ada gives Wren the key.", "I gave him the coins.", "She hands over the lantern.", "I hand Marcus the key.", "I'm taking the key.", "I'd given you the key." (a past perfect, not an offer: not a base form).
+- **Other categories are unchanged.** An amount in a request still flags (`quantity`: "Give me forty silver."), a time phrase still does (`time`), a person a request names still counts as an uncovered mention ("Hand Linda the key." flags `uncovered_mention`), and protected content is matched as before. A movement verb is no possession or transfer verb ("Marcus, go to the tavern." is still a `located_at` claim).
+
+**Alternatives considered:**
+- Adding the offers to the cues' `modals`: every detector and the effect-prose check (`core.states.effects`) read that list, so time, quantity and effect cues would change too.
+- Keeping a request's claim and only not flagging it: "Marcus, hand me the key." would still be checked as Marcus having handed it over, and could mint an object no one holds.
+- Reading "Here, take it" as a request: the speaker is handing the thing over as they speak, so it is the one imperative that narrates a change of hands, and extraction should still read it.
+- Covering a request's person mentions so `uncovered_mention` does not flag "Hand Linda the key": out of scope (the owner's choice named the transfer and possession flags); left for a later run's evidence.
+
+**Consequences:**
+- Fewer spoken beats wait for gated extraction: requests and offers to hand over, bring, hold or take things are common in ordinary scenes. The shadow sample (ADR-158) measures what that misses.
+- A request joined to a statement in one sentence still flags ("Linda took the key, hand it over."), as does one coordinated after a verb no table lists ("Come here and hold this.", "I'll wrap it, then hand it over."); "I'd" before a base verb is read as "I would", and "I can" or "I could" before one as an offer, even where they state an ability ("I can hold my own").
+- No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
+- Tests: `tests/test_u_22.py::test_u_22__a_request_or_offer_claims_nothing` (32 request forms, each paired with its statement form, which still flags or claims), `::test_u_22__the_requests_of_the_run_flag_nothing` (the run's requests, "Here, take it", a `do` beat's bare verb, nothing minted, a request's amount and a movement verb unchanged), `::test_u_22__a_request_beside_a_handover` (a request and a handover in one beat still flag and are read under `gated`). Each rule, list and lead word was mutation-checked.

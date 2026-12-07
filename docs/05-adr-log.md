@@ -18,7 +18,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243, 244 |
 | FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242, 255 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -310,12 +310,13 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 | 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250, 254 |
-| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252 |
+| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252, 255 |
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
-| 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Current | — |
+| 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255 |
 | 252 | A handover with no recipient mints nothing, and money is never an item | Current | — |
 | 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
+| 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
 
 ---
 
@@ -3256,6 +3257,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 **Status:** Accepted. Amends ADR-158.
 **Amended by:** ADR-251 — a phrase holding an amount ("the 50 gold toll") is not minted, and travel and abstract objects ("take the ferry", "take the chance") are idioms.
 **Amended by:** ADR-252 — a handover with no recipient mints nothing, and money is never minted.
+**Amended by:** ADR-255 — an object the turn mints lapses by importance (FR-VERIFY-16): it is tracked while it matters, not for good.
 **Context:** #1137 (NFR-PERF-9). After ADR-248 the first speaker's render still went to gated extraction on 9 of 10 Haiku turns (P-12 p50 3,532, 4,720 and 4,972 ms on three runs, 2026-12-07). A captured run showed why: an ownership verb in a gesture ("Ada lifts her glass from a passing tray…", "…holds Wren's gaze", "keeping her eyes on Corin", "takes a slow sip"). The possession detector builds a claim only when a tracked item follows the verb; "her glass" is not tracked, so the hit became no claim and flagged the beat. And a hit that did become a checked claim ("She pockets the key") flagged the beat too, so its line waited for a model to re-read what the detector had already checked. The owner asked, on 2026-12-07, that an untracked object be tracked from its first mention instead of flagged ("so we aren't flagging unnecessarily but can still keep continuity for future messages"), and chose that a checked risk claim is done; time words with no claim ("tonight") keep flagging.
 **Decision:** applied by #1137 (FR-VERIFY-11,13; `core.verify.detect`, `detectors/possession.json`).
 - **An untracked definite object is minted.** When no tracked item follows an ownership or handover verb (the `possession` and `transfer` tables), a definite phrase after it ("her glass", "the lantern"; up to three words, ending at a preposition, conjunction or adverb) *[amended by ADR-251: and holding no number]* is the claim's object text, and `normalize` mints it as #479 mints an extraction's (ADR-163's guard rails, #479: nothing the story holds matches, an item slot, not an indefinite). The claim is checked like any other (`novel` on first mention); only a canonized claim creates the item, which later claims then resolve to and are checked against. An indefinite object ("a glass") is never minted and the hit still becomes no claim.
@@ -3270,7 +3272,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 
 **Consequences:**
 - Fewer beats are read by the `extraction_backstop` under `gated`: a beat whose only risk is a claim the detector checked is not re-read for details the detector missed around it (an amount nearby, a giver the table does not name). The shadow sample (ADR-158) measures what that misses.
-- Props a speaker handles become entities of the story once their claim is canonized ("the glass"); a junk phrase that slips past `not_items` mints a junk item, as an extraction's can today (#481 tracks merging).
+- Props a speaker handles become entities of the story once their claim is canonized ("the glass"); a junk phrase that slips past `not_items` mints a junk item, as an extraction's can today (#481 tracks merging). *[revised per ADR-255: props a speaker handles become entities of the story once their claim is canonized, and an unimportant one lapses once its window passes or its scene ends; a junk item lapses the same way]*
 - No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
 - Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged`, `::test_u_22__an_idiom_holds_nothing`, and `::test_u_22__all_declared` (a bare `do` possession claim flags nothing). `tests/scenario/test_s_extract_adversarial.py::test_s_extract_adversarial__m4[gated]` (the pocketed key is detected, checked, contradicted and repaired with no render extraction; the shadow sample reads both skipped beats) and `tests/integration/test_detection.py` (two tests now flag beat 1 by a `say` that declares nothing).
 
@@ -3295,11 +3297,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-251 — A declared claim's untracked object in an auto-registered relation is minted as `other`
 
 **Status:** Accepted. Amends ADR-163, ADR-165 and ADR-249.
+**Amended by:** ADR-255 — an indefinite object ("a tray") mints as "the tray", and what this ADR mints lapses by importance (FR-VERIFY-16).
 **Context:** #1137 (NFR-PERF-9). After ADR-250 every Haiku turn's first line still waited for gated extraction for one reason (P-12 `15e8a8fe`, 4,726 ms p50): a person named in speech with a claim about them ("Ask Brann, he was the one who left early."). Haiku declared it (`Brann | left | the gala early`), but `left` is no registered relation and "the gala" was no entity then, so the declaration normalized to `uncertain` (`untracked_weak`, surfaced) and covered nothing; the mention of Brann then flagged the beat and extraction re-found the same claim. #479 mints an untracked place, item or event only in a slot of that type, and an auto-registered relation's slots are `any`. The owner asked on 2026-12-07 to "mint the object, let it pass the first time and be tracked afterwards", and approved the guard below ("Yes, with the guard").
 **Decision:** applied by #1137 (FR-VERIFY-13, FR-VERIFY-11; `core.verify.normalize`, `core.verify.introduce`).
 - **What mints.** A **declared** claim whose relation is an auto-registered story predicate (layer `auto`, #131) and whose object names nothing the story holds (`no_mention` or `unknown_name`) mints the object when its text is a short definite noun phrase (`declared_object`): "the" or a possessive, then one to three words once a trailing time word or `-ly` adverb is dropped, none of them a copula, auxiliary, wh-word, conjunction, preposition, indefinite or `-ed` verb form. The minted name is "the" plus those words ("the gala early" and "her gala" are both "the gala"); its kind is `other`, since the relation says nothing about it (`kind_for`). A repeat in the same turn reuses the id; once committed, the story's index resolves it.
 - **Registration.** An unregistered relation whose only unresolved argument is such an object registers untyped (`any`), so the second normalization mints it (`RegisterPredicate`), where it previously stopped at `uncertain`.
-- **What does not.** A clause ("the gala ended uneventfully"), an indefinite ("a gala"), a bare proper name ("Crossroads Inn"), a phrase longer than three words, a detected claim, an extraction claim (`ClaimSketch.extracted`: the backstop's texture is not tracked this way, ADR-219), and any core or author relation (`knows the ferryman` keeps #479's rule: a person or `any` slot of a core relation never mints).
+- **What does not.** A clause ("the gala ended uneventfully"), an indefinite ("a gala"), a bare proper name ("Crossroads Inn"), a phrase longer than three words, a detected claim, an extraction claim (`ClaimSketch.extracted`: the backstop's texture is not tracked this way, ADR-219), and any core or author relation (`knows the ferryman` keeps #479's rule: a person or `any` slot of a core relation never mints). *[superseded by ADR-255 for the indefinite: "a gala" mints as "the gala" unless the phrase is an amount, a quantity, money, an idiom's head or an open phrase]*
 
 - **ADR-249's detector mint skips an amount.** A phrase after an ownership or handover verb that holds a digit or a number word ("pays the 50 gold toll") is no item: the quantity detectors and declared state effects own it, as before ADR-249. Found by `tests/scenario/test_s_state_completeness.py`, whose regeneration narrating a declared toll was rejected after ADR-249 minted "the 50 gold toll" as an item the player was handing over without holding it. A number after the noun ends the phrase instead ("takes the stairs two at a time").
 - **ADR-249's idioms cover travel and abstract objects.** `not_items` gains ways of going (ferry, bus, train, boat, cab, taxi, coach, tram, subway, lift, elevator, road, path, route, trail, shortcut, stairs, exit, way) and abstract objects of "take" (advice, bait, bet, blame, chance, credit, hint, lead, oath, offer, plunge, risk, shot, side, stand, vow). Found by `tests/scenario/test_s_same_turn_belief.py`: "…so we'll take the ferry" minted "the ferry" as an item Jenni held.
@@ -3363,3 +3366,30 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - A misplaced person in the narration part of a `say` beat ("looks at Marcus" when Marcus is elsewhere) is contradicted and repaired, as in a `do` beat, instead of being left to extraction.
 - Time words in the narration ("tonight") still flag, as the owner kept.
 - Tests: `tests/test_u_22.py::test_u_22__narration_outside_the_quotes_is_scene` (straight and curly quotes; inside the quotes and an unquoted `say` still flag; mutation-checked).
+
+### ADR-255 — Scene objects lapse by importance, and a declared indefinite object mints
+
+**Status:** Accepted. Amends ADR-249, ADR-251 and the indefinite rule of FR-COMMIT-5 (`normalize.open_phrase`: an indefinite leaves its argument open) for a declared claim's object in an auto-registered relation.
+**Context:** #1160, for #1137 (NFR-PERF-9). In the captured P-12 seasons on Haiku 5.5 (2026-12-07), openers declared claims such as `Brann | spilled | a tray`. The object was an indefinite, so ADR-251 did not mint it; the claim stayed `uncertain(unresolved_entity)`, covered nobody for the extraction gate, and its line waited about 1.5 s for an extraction call. Minting indefinites had been held back because minted entities persist for good and pile up: an old "tray" from another scene would match or contradict a new one. The owner, 2026-12-07: "We are tracking small, seemingly innocuous objects in order to provide continuity … that's like a short-lived tracking … after an hour or so … it's available for story use again", and chose "lapse by importance, whichever comes first".
+**Decision:** applied by #1160 (FR-VERIFY-16; `core.resolution.lapse`, `core.verify.introduce`, `core.canon.canonize`, `orchestrator.verify.extraction`, `core.retrieval.pipeline`; migration 0157).
+- **Minted objects are marked.** `entities.minted` is set only by `canonize.introduce`, the commit of an object a turn minted (#479, ADR-249, ADR-251). An author's, a scenario's or a rewrite's entity, and every entity from before migration 0157, is unmarked and never lapses.
+- **Lapse is derived when it is read.** When a turn builds its name index (the detection environment, `extraction.open_env`) and its render context (`retrieval.retrieve(lapse_objects=True)`, the two turn-time retrievals), a minted `item` or `other` that is not important is left out once it has lapsed. Nothing is deleted or closed (invariant 6). Other readers (the API, canon tools, consolidation, the protected index) see every entity.
+- **Important** (never lapses): a name (not a description starting with a determiner, a capitalized later word, or an alias an author or scenario gave); owned (a possessive name, "Ada's ring", or a current `owns` fact); a current fact naming it that is `author_locked`, visibility-scoped (not `objective`/`public`), or the author's or scenario's (provenance `author`/`seed`: an applied directive or an edit); or named by a pending directive's parsed changes. A possessive pronoun ("her glass") names no owner and does not count. There is no plot-thread record in the engine yet, so none is consulted.
+- **Whichever comes first.** It lapses when its last mention (the latest current fact naming it, at the turn and beat it was written) is `object_lapse_minutes` (a new interpretive story setting, 1 to 10,080, default 60) or more story minutes before the turn on the world clock (the stand-in's ten minutes a turn when the clock is off); or when the scene's place as the turn starts is known and differs from the scene's place at the turn of its last mention; or when no current fact names it (a rewind, swap or fork that left its claims out). A new fact about it restarts the window.
+- **A lapsed object is never revived by name.** "The tray" then resolves to nothing, so the turn mints a fresh tray, and a claim that would have contradicted the old one ("Maren does not hold the tray") is `novel`. Past events about the old tray stay its history.
+- **Concurrency.** The facts a decision rests on are read in one statement through `KeyedLookup.mentions` and the scenes through `KeyedLookup.scene`, recorded in the turn's read set as retrieved rows. Each decision is remembered with the read set, and `lapse.recheck`, a `REBASE_CHECKS` entry, recomputes it at commit against current state; a differing decision regenerates the turn (FR-CONC-4). `object_lapse_minutes` is a structured turn's configuration dependency, so changing it re-checks the turn (FR-CONC-16).
+- **A declared indefinite object mints.** `declared_object` also takes "a"/"an" and one to three words ("a tray" → "the tray"), with ADR-251's guard rails: only a declared claim of the render in an auto-registered relation, never an extraction claim or a core or author relation; and never an open phrase ("a stranger"), a quantity or open reference ("a few", "a dozen", "an unknown"), an amount, money or an idiom's head (`detect.no_item`, ADR-249, ADR-252). "Some ale" and "something" stay open.
+
+**Alternatives considered:**
+- A recorded lapse marker written when an object lapses: a write per object per turn, and a rewind or fork would have to undo it; deriving it reads the timeline it is on.
+- Recording the mint's place and story time on the entity: a re-mention elsewhere would leave it stale; the latest current fact and the scene at its turn say the same and follow the timeline.
+- A wildcard query key for "any fact naming the object": a change to the change-index query; the rebase re-check covers the same changes and the configuration change too.
+- Counting a claim that only repeats canon (`supported`) as a mention: it writes nothing, so there is no record to read; only a new or changed fact restarts the window (see Consequences).
+
+**Consequences:**
+- Fewer declared claims stay `uncertain`: "Brann spilled a tray" now normalizes and covers Brann for the extraction gate. Inside the window, "a tray" still resolves to a tracked tray of the same description (the resolver matches descriptors), as "the tray" does.
+- A claim that only repeats a fact about the object (verdict `supported`) writes no fact, so it does not restart the window: a prop handled every turn without any change lapses after the window and is minted afresh. Each turn's verification is unaffected, since the repeated claim is about the tracked one until then.
+- The captured `Corin | was blamed for | the spill` was in P-12's untraced warm-up turn; replayed, it registers `was_blamed_for` and mints "the spill" under ADR-251, and is then denied (`other_character_secret`: Ada asserting a fact about Corin), so it does not cover Corin either. The measured turn's failing claim about Corin was another one, whose object was a six-word phrase with a preposition; it still does not mint.
+- Every turn reads the facts naming the story's unimportant minted objects once (one statement), and the scene at each distinct turn of a last mention inside the window.
+- No prompt, template, schema or model parameter changes; no model call sends anything different. Migration 0157 adds `entities.minted`.
+- Tests: `tests/test_u_22.py::test_u_22__a_declared_indefinite_object_mints`, `::test_u_22__an_indefinite_mints_only_from_the_renders_own_auto_claim`, `::test_u_22__what_never_lapses`, `::test_u_22__the_lapse_window_and_scene`, `::test_u_22__a_lapsed_object_leaves_the_index`; `tests/integration/test_m12_1160_lapse.py` (the dishwasher case inside and past the window and after the scene moved, a new fact restarting the window and its complement, owned and named objects, a rewind, a declared indefinite, and the rebase re-check), each rule mutation-checked; `tests/test_introduce.py` and `tests/integration/test_introduced_entities.py` now use objects that do not mint ("some stools", "some counters") where ADR-163/165 cases used an indefinite.

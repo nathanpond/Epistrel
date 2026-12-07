@@ -12,26 +12,32 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from epistrel.core.canon.facts import Mention
 from epistrel.core.propositions.model import (
     Granularity,
     Instant,
     Interval,
+    Layer,
     LiteralKind,
     Polarity,
+    Predicate,
     Proposition,
 )
 from epistrel.core.propositions.vocabulary import CORE_BY_NAME
+from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import load_index
 from epistrel.core.resolution.entities import (
     NARRATOR,
     EntityEntry,
     EntityIndex,
     ResolutionContext,
+    resolve_reference,
 )
 from epistrel.core.resolution.time import TimeBasis
 from epistrel.core.states import StateDefinition
@@ -48,7 +54,8 @@ from epistrel.core.verify.detect import (
     tables,
     unresolved,
 )
-from epistrel.core.verify.introduce import Introductions
+from epistrel.core.verify.introduce import Introductions, declared_object
+from epistrel.core.verify.normalize import ClaimSketch, Unnormalizable, normalize
 from epistrel.core.verify.permission import EntityInfo
 from epistrel.core.verify.protected import (
     PrivateRecord,
@@ -857,3 +864,181 @@ async def test_u_22__unreliable_instrument_reading(text: str) -> None:
 async def test_u_22__working_instrument_reading() -> None:
     """The complement of #643: a working watch's reading states the time."""
     assert _times("Tom Harrow checks his watch: a quarter past three.") != []
+
+
+# -- FR-VERIFY-16 (#1160, ADR-255): scene objects lapse by importance ---------------------------
+
+_LAPSE_TRAY = "01JD00000000000000000000T1"
+_LAPSE_ADA = "01JD00000000000000000000A1"
+_OWNS = CORE_BY_NAME["owns"].id
+_POLISHES = vs.registry_of(
+    extra=[Predicate(id="01JA0000000000000000000PXS", story_id=vs.STORY, name="polishes",
+                     layer=Layer.AUTO, qualifiers=None)]
+)  # fmt: skip
+
+
+def _declared(obj: str, *, relation: str = "polishes", extracted: bool = False) -> Any:
+    minted = Introductions()
+    found = normalize(
+        ClaimSketch(subject_text="Ada", relation_text=relation, object_text=obj,
+                    declared=True, extracted=extracted),
+        "narrator",
+        3,
+        registry=_POLISHES,
+        context=ResolutionContext(EntityIndex([EntityEntry(_LAPSE_ADA, "person", "Ada")])),
+        basis=TimeBasis(minute_zero=0),
+        introduce=minted,
+    )  # fmt: skip
+    return found, minted
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("a tray", "the tray"),
+        ("an old tray", "the old tray"),
+        ("a tray early", "the tray"),
+        ("some ale", None),  # an amount stays open (FR-COMMIT-5)
+        ("something", None),
+        ("a few coins", None),  # a quantity
+        ("a dozen eggs", None),
+        ("a 50 gold toll", None),  # an amount (ADR-251)
+        ("a coin", None),  # money (ADR-252)
+        ("a chance", None),  # an idiom's head (ADR-249)
+        ("a stranger", None),  # an open phrase
+        ("an unknown man", None),
+        ("a tray at the gala", None),  # a clause
+        ("the tray", "the tray"),  # ADR-251's definite object, unchanged
+    ],
+)
+def test_u_22__a_declared_indefinite_object_mints(text: str, name: str | None) -> None:
+    """ADR-255: a declared claim's indefinite object in an auto relation mints, named "the …";
+    an amount, money, an idiom and an open phrase do not."""
+    assert declared_object(text) == name
+    found, minted = _declared(text)
+    if name is None:
+        assert isinstance(found, Unnormalizable), text
+        assert minted.minted == {}
+        return
+    assert isinstance(found, Proposition), text
+    (entry,) = minted.minted.values()
+    assert (entry.kind, entry.canonical_name, found.object_id) == ("other", name, entry.id)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__an_indefinite_mints_only_from_the_renders_own_auto_claim() -> None:
+    """The complements: an extraction claim and a core relation never mint an indefinite."""
+    found, minted = _declared("a tray", extracted=True)
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+    found, minted = _declared("a stranger", relation="knows")
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+    found, minted = _declared("a tray", relation="knows")
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+
+
+def _entry(name: str, kind: str = "item", **more: Any) -> EntityEntry:
+    return EntityEntry(_LAPSE_TRAY, kind, name, minted=more.pop("minted", True), **more)
+
+
+def _mention(**more: Any) -> Mention:
+    fields: dict[str, Any] = {
+        "id": "01JD00000000000000000000F1",
+        "tx_from": datetime(2026, 1, 1, tzinfo=UTC),
+        "names": (_LAPSE_TRAY,),
+        "predicate_id": "01JA0000000000000000000PXS",
+        "object_id": _LAPSE_TRAY,
+        "narrative_turn": 3,
+        "beat": 1,
+        "scope": "objective",
+        "author_locked": False,
+        "provenance": "render",
+    }
+    fields.update(more)
+    return Mention(**fields)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__what_never_lapses() -> None:
+    """The importance rules: a description a turn minted may lapse; a name, a possessive, a
+    character, a place or event, an author's object, and one in an ownership, protected,
+    secret or author's fact never do."""
+    tray = _entry("the tray")
+    assert lapse.candidates(EntityIndex([tray])) == [tray]
+    never = [
+        _entry("the tray", minted=False),  # not minted: an author's or a scenario's
+        _entry("Excalibur"),  # a name
+        _entry("the Silver Chalice"),
+        _entry("Ada's ring"),  # owned by name
+        _entry("Ada\u2019s ring"),
+        _entry("the tray", kind="place"),
+        _entry("the tray", kind="event"),
+        _entry("the tray", kind="person"),
+        _entry("the tray", character_id=_LAPSE_ADA),
+        _entry("the tray", aliases=(("the old tray", "scenario_entity"),)),
+    ]
+    for entry in never:
+        assert lapse.candidates(EntityIndex([entry])) == [], entry
+    assert lapse.candidates(EntityIndex([_entry("her glass")])) != []  # no owner named
+    assert lapse.candidates(EntityIndex([_entry("the tray", aliases=(("tray", "detected"),))]))
+    assert lapse.candidates(EntityIndex([_entry("the tray", kind="other")]))
+
+    assert not lapse.important([_mention()], _OWNS)
+    assert not lapse.important([], _OWNS)
+    for fact in (
+        _mention(predicate_id=_OWNS),  # Ada owns it
+        _mention(scope="characters"),  # a secret
+        _mention(scope="engine"),
+        _mention(author_locked=True),  # protected
+        _mention(provenance="author"),  # an author's fact (a directive, an edit)
+        _mention(provenance="seed"),
+    ):
+        assert lapse.important([_mention(), fact], _OWNS), fact
+    assert not lapse.important([_mention(scope="public"), _mention(provenance="player")], _OWNS)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__the_lapse_window_and_scene() -> None:
+    """The window is ``object_lapse_minutes`` or more story minutes since the last mention; a
+    clock that runs back passes nothing; the scene ended when both places are known and
+    differ; the last mention is the latest (turn, beat), none when nothing names it."""
+    assert not lapse.window_passed(600, 659, 60)
+    assert lapse.window_passed(600, 660, 60)
+    assert lapse.window_passed(600, 661, 60)
+    assert not lapse.window_passed(600, 500, 60)
+    assert lapse.window_passed(0, 10, 10)
+    assert not lapse.window_passed(0, 10, 11)
+
+    assert lapse.scene_ended("kitchen", "yard")
+    assert not lapse.scene_ended("kitchen", "kitchen")
+    assert not lapse.scene_ended(None, "yard")
+    assert not lapse.scene_ended("kitchen", None)
+
+    assert lapse.last_mention([]) is None
+    found = [
+        _mention(narrative_turn=3, beat=4),
+        _mention(narrative_turn=5, beat=1),
+        _mention(narrative_turn=5, beat=2),
+        _mention(narrative_turn=None, beat=None),
+    ]
+    assert lapse.last_mention(found) == (5, 2)
+    assert lapse.last_mention([_mention(narrative_turn=None, beat=None)]) == (0, 0)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__a_lapsed_object_leaves_the_index() -> None:
+    """``lapse.without``: the lapsed entry no longer resolves, every other one does; with
+    nothing lapsed the index is the same object."""
+    tray = _entry("the tray")
+    ada = EntityEntry(_LAPSE_ADA, "person", "Ada")
+    index = EntityIndex([tray, ada])
+    assert lapse.without(index, ()) is index
+    kept = lapse.without(index, {_LAPSE_TRAY})
+    assert kept.get(_LAPSE_TRAY) is None
+    assert kept.get(_LAPSE_ADA) == ada
+    assert resolve_reference("the tray", "narrator", ResolutionContext(kept)).entity_id is None
+    found = resolve_reference("the tray", "narrator", ResolutionContext(index))
+    assert found.entity_id == _LAPSE_TRAY

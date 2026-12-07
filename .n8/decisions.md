@@ -17043,3 +17043,18 @@ Branch `milestone/m12-round28`. Owner decisions (2026-12-07), all `Refs #1137`:
   - a new requirement, assigned to M12;
   - #1158 (streaming), which targets the same 1.5 s, so the two are to be sequenced;
   - M13 (Audit) plans that assume minted entities are permanent.
+
+## /n8-exec M12 round 29 — 2026-12-07 (#1160)
+
+Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the #1160 comment. Implemented by a worktree agent; I reviewed and integrated it.
+- **Choices under Claude's Discretion:**
+  - Lapse is derived when the index is read, never stored. A nullable `entities.minted` column (migration 0157) marks what a turn minted; entities from before 0157 never lapse.
+  - "Named" means a name with no leading determiner, a capitalized later word, or an author or scenario alias. "Owned" means a possessive name or a current `owns` fact. "Protected" means `author_locked` or a non-public scope. "Author's" means provenance author or seed, or a pending directive naming the object.
+  - The scene ends when the place the turn starts in is known and differs from the place of the last mention.
+  - Lapse applies only at turn time (the detection env and the render context). The protected index and the API see every entity.
+  - `object_lapse_minutes` is an interpretive story setting: 1–10,080, default 60.
+- **Known gaps, to raise with the owner, not fixed:**
+  - A mention that only repeats canon (a supported claim) writes no fact, so it does not restart the window. The AC says "each new mention restarts its window".
+  - "a tray at the gala" (a clause) and the 6-word Corin object from the A/B capture still don't mint. "the spill" mints, but permission then denies Ada's claim about Corin (`other_character_secret`).
+  - So #1160 alone would not have removed the extraction call on the opener that missed P-12 on 2026-12-07.
+  - ADR-251's definite objects still skip the money and idiom guard.

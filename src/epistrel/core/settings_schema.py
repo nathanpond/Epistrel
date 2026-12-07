@@ -284,6 +284,17 @@ Speculate = Literal["off", "on"]
 when its prompt, rebuilt once that primary settles, is byte-identical."""
 DEFAULT_SPECULATE: Speculate = "off"
 SPECULATE_ON: Speculate = "on"
+EarlyDelivery = Literal["off", "lead"]
+"""#1164 (ADR-258): early delivery of a progressive turn's first speaker. ``off``: the first
+primary commits as one stage once its whole render settled (the behaviour before ADR-258);
+``lead``: its clean leading beats (``orchestrator.structured.progressive.lead_prefix``) commit
+and are delivered before the rest of the render is extracted, and the rest commits as a second
+speaker stage of the same primary."""
+EARLY_DELIVERY_OFF: EarlyDelivery = "off"
+EARLY_DELIVERY_LEAD: EarlyDelivery = "lead"
+EARLY_DELIVERY_CONFLICT = "early_delivery_conflict"
+"""#1164 (ADR-258): the 422 reason for ``early_delivery = lead`` without ``delivery =
+progressive``."""
 MAX_PRIMARIES_LIMIT = 6
 """The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
 the highest ``max_primaries``."""
@@ -528,6 +539,19 @@ class StorySettings(BaseModel):
     renders each primary after the one before it settles. No effect in a ``simultaneous``
     turn, with one primary, or under Lite. Prospective."""
 
+    early_delivery: Annotated[EarlyDelivery | None, PROSPECTIVE] = None
+    """Early delivery of a progressive turn's first speaker (#1164, ADR-258; NFR-PERF-9): under
+    ``lead`` the first primary's clean leading beats (verified on detection layers (a) and (b),
+    none flagged for extraction, no effects, reschedules, clock effects or skips, and unchanged
+    by the State, due-event and perception settlement) commit and are delivered as soon as
+    they are verified; the rest of its render is extracted, checked, repaired and settled with
+    them fixed, and commits as a second speaker stage of the same primary (its
+    ``speaker_delivered`` carries ``continues: true``). ``off`` commits the first primary as one
+    stage. ``None`` (the default): the story's profile decides, ``lead`` under the Interactive
+    preset with ``delivery = progressive`` and ``off`` otherwise. An explicit ``lead`` needs
+    ``delivery = progressive`` (else 422 ``validation_error``, ``reason:
+    early_delivery_conflict``). No effect under Lite. Prospective."""
+
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the
     owner's round-two decision): ``character`` (the default) applies the audience filter, so a
@@ -626,6 +650,12 @@ class StorySettings(BaseModel):
             raise PydanticCustomError(
                 DELIVERY_MODE_CONFLICT,
                 "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        if self.early_delivery == EARLY_DELIVERY_LEAD and self.delivery != PROGRESSIVE_DELIVERY:
+            # #1164 (ADR-258): only a progressive turn delivers before it completes.
+            raise PydanticCustomError(
+                EARLY_DELIVERY_CONFLICT,
+                "early_delivery 'lead' needs delivery 'progressive'",
             )
         return self
 

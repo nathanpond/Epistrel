@@ -50,6 +50,20 @@ the stages committed); a rebase while a later stage runs regenerates from that s
 ADR-239) on a story with a ``synchronous`` write-capable provider's State, whose effects stage
 a turn of their own (``effects_conflict``).
 
+**Early delivery** (#1164, ADR-258; NFR-PERF-9): under the story setting ``early_delivery =
+lead`` (``early_delivery_of``: the Interactive preset's default with progressive delivery) the
+first primary's render may commit in two speaker stages. Its **lead** (``lead_prefix``) is the
+longest run of its beats from the first in which every beat is a ``say``, ``do``, ``narration``
+or ``think`` (no ``latent``, no narrated reaction, no co-author narration), carries no effects,
+reschedules, clock advances or skips, sits in a detection group phase A settled with no beat of
+it read by the extraction (``TurnCheck.prefix_ok``), has no violation, copied line or
+hallucination once verified, and is unchanged by the State, due-event and perception
+settlement run over the lead alone; it holds a ``say`` or ``do`` of the speaker, and the
+narrator's group needing extraction leaves none. The lead commits and is delivered before the
+rest of the render is extracted; the rest is checked, repaired and settled with the lead a fixed
+overlay, and commits as a second stage of the same primary (``continues``). With no lead the
+primary is one stage, as before. ``Lead.report`` is ``turn_report.multi.lead`` (codes only).
+
 ``observe_settles`` is a test hook: it collects each primary's beats at its settle, for the
 invariant that they equal its beats in the committed turn. Pure apart from it; logs nothing.
 """
@@ -64,14 +78,18 @@ from typing import Any
 from epistrel.core.epistemic import audience as audience_rules
 from epistrel.core.epistemic import perception
 from epistrel.core.errors import InvalidRequest
+from epistrel.core.seeds.profiles import INTERACTIVE_PRESET_ID
 from epistrel.core.settings_schema import (
     DEFAULT_DELIVERY,
     DELIVERY_EFFECTS_CONFLICT,
+    EARLY_DELIVERY_LEAD,
+    EARLY_DELIVERY_OFF,
     PROGRESSIVE_DELIVERY,
     StorySettings,
 )
 from epistrel.core.turns.assembly import SEPARATOR, Beat, deterministic_assembly
 from epistrel.core.world_clock.timing import TurnTiming
+from epistrel.observability.metrics import PROGRESSIVE_LEADS
 
 WHOLE = DEFAULT_DELIVERY
 PROGRESSIVE = PROGRESSIVE_DELIVERY
@@ -287,21 +305,174 @@ def effects_conflict(states: Sequence[str]) -> InvalidRequest:
     )
 
 
+# -- early delivery (#1164) ---------------------------------------------------------------------
+
+LEAD = EARLY_DELIVERY_LEAD
+OFF = EARLY_DELIVERY_OFF
+STOP_EXTRACTION = "extraction"
+"""A beat of the run sits in a group the extraction reads, or one phase A did not reach (or the
+render was replaced because its extraction could not start)."""
+STOP_VIOLATION = "violation"
+"""A beat failed its check (a violation, a copied line, a hallucination, a closing screen) or
+the settlement over the lead would change it (or the render was the safe fallback)."""
+STOP_EFFECTS = "effects"
+"""A beat carries effects, reschedules, clock advances or skips, or is a ``latent``, a narrated
+reaction or the co-author player's narration."""
+STOP_NARRATOR = "narrator"
+"""The narrator's group needs the extraction."""
+STOP_NO_VISIBLE = "no_visible"
+"""The run holds no ``say`` or ``do`` of the speaker."""
+STOP_HELD = "held"
+"""A fallback line is held (ADR-243), so nothing commits before it."""
+STOP_OFF = "off"
+"""``early_delivery`` is ``off`` (counted by the metric only; the report has no ``lead``)."""
+STOP_NOT_FIRST = "not_first"
+"""The attempt starts after the first primary (a regeneration from a committed stage)."""
+STOP_NONE = "none"
+"""Nothing stopped the run: the lead is the whole render."""
+LEAD_STOPS = (
+    STOP_EXTRACTION,
+    STOP_VIOLATION,
+    STOP_EFFECTS,
+    STOP_NARRATOR,
+    STOP_NO_VISIBLE,
+    STOP_HELD,
+    STOP_OFF,
+    STOP_NOT_FIRST,
+    STOP_NONE,
+)
+DELIVERED = "delivered"
+"""``epistrel_progressive_lead_total``'s outcome for a delivered lead (else its stop code)."""
+LEAD_TAIL_DROPPED = "lead_tail_dropped"
+"""Degradation (#1164, ADR-258): a rebase at the commit of the first speaker's second stage kept
+its delivered lead as its whole part and dropped the rest of its render (cause ``rebase``)."""
+LEAD_KINDS = frozenset({"say", "do", "narration", "think"})
+
+
+def early_delivery_of(story: StorySettings, profile_id: str | None) -> str:
+    """The story's effective ``early_delivery``: ``off`` unless its delivery is progressive;
+    its own value when set; else ``lead`` under the Interactive preset and ``off`` otherwise."""
+    if delivery_of(story) != PROGRESSIVE:
+        return OFF
+    found = getattr(story, "early_delivery", None)
+    if found is not None:
+        return str(found)
+    return LEAD if profile_id == INTERACTIVE_PRESET_ID else OFF
+
+
+@dataclass(frozen=True, slots=True)
+class Lead:
+    """The first speaker's lead (see the module docstring): its beats (none: no lead) and why
+    the run ended (``STOP_NONE``: at the render's end)."""
+
+    speaker: str | None = None
+    beats: tuple[Any, ...] = ()
+    stop: str = STOP_NONE
+
+    @property
+    def delivered(self) -> bool:
+        return bool(self.beats)
+
+    @property
+    def numbers(self) -> frozenset[int]:
+        return frozenset(int(b.beat) for b in self.beats)
+
+    @property
+    def last(self) -> int:
+        return max((int(b.beat) for b in self.beats), default=0)
+
+    def outcome(self) -> str:
+        """``epistrel_progressive_lead_total``'s outcome."""
+        return DELIVERED if self.delivered else self.stop
+
+    def report(self) -> dict[str, Any]:
+        """``turn_report.multi.lead``: codes and counts only (invariant 3)."""
+        return {"delivered": self.delivered, "beats": len(self.beats), "stop": self.stop}
+
+    def before(self, number: int, stop: str) -> Lead:
+        """The lead cut before beat ``number``, which ``stop`` stopped."""
+        return lead_of(self.speaker, [b for b in self.beats if int(b.beat) < number], stop)
+
+
+def count_lead(outcome: str) -> None:
+    """``epistrel_progressive_lead_total{outcome}``: one progressive turn's lead decision (a
+    code, invariant 3)."""
+    PROGRESSIVE_LEADS.labels(outcome=outcome).inc()
+
+
+def lead_of(speaker: str | None, run: Sequence[Any], stop: str) -> Lead:
+    """``run`` as the lead when it holds a ``say`` or ``do`` of ``speaker`` (not the
+    narrator's), else no lead (``stop``, or ``no_visible`` when nothing stopped the run)."""
+    if not any(
+        b.kind in ("say", "do") and b.character_id == speaker and not b.narrator for b in run
+    ):
+        return Lead(speaker, (), STOP_NO_VISIBLE if stop == STOP_NONE else stop)
+    return Lead(speaker, tuple(run), stop)
+
+
+def beat_stop(beat: Any) -> str | None:
+    """The static part of the lead rule for one beat: ``effects`` for a kind the lead never
+    holds (``latent``, a narrated reaction) or a beat carrying effects, reschedules or clock
+    advances; else ``None``."""
+    if beat.kind not in LEAD_KINDS or getattr(beat, "narrated_by", None) is not None:
+        return STOP_EFFECTS
+    if beat.effects or beat.reschedules or beat.advances:
+        return STOP_EFFECTS
+    return None
+
+
+def lead_prefix(
+    beats: Sequence[Any], speaker: str | None, stops: Sequence[Callable[[Any], str | None]]
+) -> Lead:
+    """The longest run of ``beats`` (in beat order) from the first in which no rule of
+    ``stops`` (each a code or ``None``) stops a beat, as the lead (``lead_of``). Pure."""
+    run: list[Any] = []
+    stop = STOP_NONE
+    for b in sorted(beats, key=lambda b: int(b.beat)):
+        found = next((code for check in stops if (code := check(b)) is not None), None)
+        if found is not None:
+            stop = found
+            break
+        run.append(b)
+    return lead_of(speaker, run, stop)
+
+
 __all__ = [
     "BUDGET",
     "DEADLINE",
+    "DELIVERED",
+    "LEAD",
+    "LEAD_KINDS",
+    "LEAD_STOPS",
+    "LEAD_TAIL_DROPPED",
+    "OFF",
     "PROGRESSIVE",
+    "STOP_EFFECTS",
+    "STOP_EXTRACTION",
+    "STOP_HELD",
+    "STOP_NARRATOR",
+    "STOP_NONE",
+    "STOP_NOT_FIRST",
+    "STOP_NO_VISIBLE",
+    "STOP_OFF",
+    "STOP_VIOLATION",
     "WHOLE",
+    "Lead",
     "Part",
     "Stopped",
     "advances_after",
     "advances_between",
     "assembled",
+    "beat_stop",
     "boundaries",
+    "count_lead",
     "delivery_of",
+    "early_delivery_of",
     "effects_conflict",
     "forward_filter",
     "is_progressive",
+    "lead_of",
+    "lead_prefix",
     "message_parts",
     "observe_settles",
     "reason_of",

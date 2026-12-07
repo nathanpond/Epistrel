@@ -186,6 +186,12 @@ class DeliveredPartBody(BaseModel):
     beats: list[ItemModel]
     message_part: str
     timeline_revision: int | None
+    continues: bool = Field(
+        default=False,
+        description="#1164 (ADR-258): true on a first speaker's second part, sent after its "
+        "early-delivered lead (`early_delivery: lead`): the same primary continuing, not a new "
+        "speaker.",
+    )
 
     @classmethod
     def of(cls, part: delivery.Part) -> DeliveredPartBody:
@@ -194,6 +200,7 @@ class DeliveredPartBody(BaseModel):
             beats=[item_model(b) for b in part.beats],
             message_part=part.message_part,
             timeline_revision=part.timeline_revision,
+            continues=part.continues,
         )
 
 

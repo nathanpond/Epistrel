@@ -703,11 +703,14 @@ def incomplete_of(stage: Any, stage_log: Any) -> Mapping[str, Any] | None:
 
 
 def delivered_of(stage_log: Any) -> list[str]:
-    """The primaries whose speaker stages committed, in order."""
+    """The primaries whose speaker stages committed, in order, each once (#1164: a first
+    speaker's second stage, ``continues``, is the same primary's)."""
     return [
         str(e["character_id"])
         for e in _logged(stage_log)
-        if e.get("stage") == SPEAKER and e.get("character_id") is not None
+        if e.get("stage") == SPEAKER
+        and e.get("character_id") is not None
+        and not e.get("continues")
     ]
 
 

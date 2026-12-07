@@ -16988,3 +16988,42 @@ Branch `milestone/m12-round27` (off `main` at a813e868, after PR #1155 merged). 
 
 ### Console
 - nathanpond/Epistrel-Console#385 filed: pass `?viewpoint=` on turn streams (ADR-244). Owner: "File a Console issue".
+
+### #1137, continued (ADR-250, ADR-251; commits 15e8a8fe, 08443fbd, d55421be)
+- **ADR-250, owner's choice (2026-12-07) "Thoughts + silent speech":** `uncovered_mention` flags only `say`; `incomplete` is reported but `GATING_EXEMPT`. Measured: 4,726 ms. Every first line still waited on one declared-but-uncovered person claim ("Brann | left | the gala early").
+- **My mistaken framing, corrected before any code:** I first told the owner the unknown relation `left` was the cause, and they chose "Teach it 'left'". On reading `normalize`, the relation auto-registers; the untracked object was the cause. I corrected the claim and re-asked.
+- **ADR-251, owner's words:** "mint the object, let it pass the first time and be tracked afterwards", then "Yes, with the guard". A render's declared claim in an auto-registered relation mints a short definite object as `other`.
+  - **Choices (mine):** core and author relations never mint this way (`knows the ferryman` kept #479's rule), and extraction claims never mint (`ClaimSketch.extracted`, so ADR-219's texture stays untracked). Both were found by existing tests.
+- **Rule 1 fixes to ADR-249, found by CI and the scenario suites:**
+  - an amount is never minted ("pays the 50 gold toll", S-STATE-COMPLETENESS);
+  - a trailing number ends the phrase;
+  - `not_items` gains travel and abstract objects of "take" ("take the ferry", S-SAME-TURN-BELIEF).
+  - Recorded in ADR-251 with ADR-249 amendment markers.
+- **Process slips:**
+  - my ripple lists missed `test_introduced_entities.py` and `test_s_state_completeness.py`;
+  - the traceability check printed its "missing" lines above the summary line I read;
+  - two new tests carried `part("M12", "FR-VERIFY-13")` in modules no test ID maps to. The markers were removed.
+  - CI caught all of these.
+- **Measured (P-12 Haiku):** 3,051 / 4,089 / 3,195 ms p50 (30 turns pooled 3,324 ms); then 5,469 ms on a diagnostic season.
+  - Each season repeats one opener for most of its turns, so the season p50 mostly measures the opener Haiku picks.
+  - Residual first-line waits:
+    - repairs of real errors (9 of 30 turns);
+    - "tonight" (time, kept by the owner);
+    - person names in the narration outside the quotes of a `say` beat.
+- **Owner (2026-12-07):** "What are our options to further optimize?" They chose: profile the engine overhead (free); why secrets leak (free, plus a $0.06 captured season); plan streaming as a story (#1158, filed under #1101); merge round 27 with #1137 open.
+- **Secret-leak diagnosis (captured season, local only):** both denials were the speaker's own action toward a present character with an unlisted verb ("Corin | is_waiting | Brann", "defers_speaking_to"). This is the ADR-218 `OBSERVABLE_ACTION_VERBS` list, not a leak of real secrets. The older capture also shows reported speech of others ("Ada | claims | nothing happened").
+- **ADR-252 (Rule 1, found by CI on PR #1157):** a give-direction handover mints only with a recipient, and money words never mint. This fixed S-MODELING ("passes the jogger") and S-EFFECT-PROSE ("hands over the coins").
+- **Speculation benchmark:** the `test_speculation_latency` failure was investigated by a subagent using stub timelines on main and on round 27.
+  - Speculation itself is unchanged. ADR-250 stopped the test's scripted lines (they declare nothing) from triggering extraction, which left speculation nothing to overlap. Main's measured turns made 24 extraction calls; round 27's made none.
+  - Test premise restored: the earlier primaries' lines name another present character, and the test asserts ≥ PRIMARIES − 1 extractions per turn. Local result: off 3,064 ms, on 2,759 ms.
+  - **Product finding:** on turns whose earlier speaker's check makes no model call, speculation now buys about nothing.
+  - **Optional, not taken:** start `resolve_speculation`'s context rebuild before awaiting the render (100–160 ms).
+- **Cleanup:** removed the finished agent worktrees. Four worktrees locked by another Claude process (pid 2614) were left in place.
+
+## /n8-exec M12 round 28 — 2026-12-07
+
+Branch `milestone/m12-round28`. Owner decisions (2026-12-07), all `Refs #1137`:
+- **ADR-253**, owner's choice "Add wait/defer + 'is_'": `OBSERVABLE_ACTION_VERBS` gains wait, defer, listen, watch, follow, join, face and approach, and `action_verb` skips a leading auxiliary. The verb list beyond wait/defer is my choice, made in the same spirit.
+- **ADR-254**, owner's choice "Yes, outside quotes = scene": a name outside the quotes of a `say` beat that quotes its speech is a checked `present_at` scene mention.
+- **DB cuts:** the owner chose "Load checks during the call, Build turn guard once" from the profile. Implemented by a subagent on branch `round28-dbcuts` and reviewed before merge.
+- **Streaming the first render:** filed as #1158 under #1101 at the owner's request. Plan only; no code yet.

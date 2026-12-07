@@ -23,7 +23,8 @@ Lite, the co-author knowledge, #598, a no-op under Lite and without partitions, 
 ambiguous-retcon timing, #240, read only by a structured rewrite, the backfill conflict
 policy, #230, read when a backfill starts, the automatic illustration mode and its per-turn
 cap, #265, which Lite stories use too, the delivery, #1112, and next-speaker speculation,
-#1117, both no-ops under Lite). A
+#1117, both no-ops under Lite, and the object lapse window, #1160, read only by a structured
+turn). A
 capability no #106 module covers is named by the setting's own area (``providers``). The
 build-time check ``unmapped_settings`` keeps the dict complete.
 """
@@ -50,6 +51,7 @@ SETTING_CAPABILITIES: Final[Mapping[str, str | None]] = {
     "player_authority": None,
     "co_author_knowledge": None,
     "directive_support": None,
+    "object_lapse_minutes": None,
     "delivery": None,
     "speculate": None,
     "default_output_viewpoint": None,

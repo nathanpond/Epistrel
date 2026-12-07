@@ -987,6 +987,8 @@ def _settings(
         values["co_author_knowledge"] = defaults.co_author_knowledge
     if defaults.directive_support is not None:
         values["directive_support"] = defaults.directive_support  # #1060
+    if defaults.object_lapse_minutes is not None:
+        values["object_lapse_minutes"] = defaults.object_lapse_minutes  # #1160
     if defaults.delivery is not None:
         values["delivery"] = defaults.delivery  # #1112
     if defaults.speculate is not None:

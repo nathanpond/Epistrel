@@ -833,6 +833,17 @@ def _numeric(word: str) -> bool:
     return word[:1].isdigit() or word in _number_words()
 
 
+def no_item(words: Sequence[str]) -> bool:
+    """Whether a noun phrase's words (after its determiner) name nothing to mint as an object:
+    an idiom's head (the possession table's ``not_items``: "a chance", "a sip", ADR-249), an
+    amount (a digit or a number word, ADR-251) or money (``money_words``, ADR-252). FR-VERIFY-16
+    (#1160): a declared indefinite object keeps these guard rails."""
+    if not words:
+        return False
+    head = words[-1]
+    return head in _not_items() or head in _money_words() or any(_numeric(w) for w in words)
+
+
 def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
     """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
     ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
@@ -1944,6 +1955,7 @@ __all__ = [
     "detect_seed",
     "elapsed_spans",
     "merge",
+    "no_item",
     "parse_number",
     "parse_quantities",
     "quantity_spans",

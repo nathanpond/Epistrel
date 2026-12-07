@@ -86,6 +86,7 @@ from epistrel.core.settings_schema import (
     DELIVERY_MODE_CONFLICT,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
     MAX_PRIMARIES_LIMIT,
+    OBJECT_LAPSE_MINUTES_LIMIT,
     PROGRESSIVE_DELIVERY,
     TIE_BREAK_PATTERN,
     Delivery,
@@ -798,6 +799,12 @@ class StorySettingsDefaults(ScenarioModel):
     """What a pending ephemeral directive licenses in a structured turn's verification (#1060,
     ADR-222): ``support`` or ``selfonly``. ``null`` leaves the story's default (``support``).
     No effect under Lite, so applied to every story."""
+    object_lapse_minutes: Annotated[
+        StrictInt | None, FieldClass.configuration, Use.story_setting
+    ] = Field(default=None, ge=1, le=OBJECT_LAPSE_MINUTES_LIMIT)
+    """How long a small object a turn minted stays tracked, in story minutes since its last
+    mention (FR-VERIFY-16; #1160, ADR-255), 1 to 10,080. ``null`` leaves the story's default
+    (60). No effect under Lite, so applied to every story."""
     delivery: Annotated[Delivery | None, FieldClass.configuration, Use.story_setting] = None
     """How a structured turn is delivered (#1112, ADR-236): ``whole`` or ``progressive``.
     ``null`` leaves the story's default (``whole``). No effect under Lite, so applied to every

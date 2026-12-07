@@ -25,7 +25,8 @@ this turn's memory and in the turn's own records of the claim.
   (quantities, durations, dates), ``person``, ``organization``, ``any`` and unregistered
   predicates (no argument types) never mint.
 - **Not an indefinite.** "something", "a mug", "some ale" leave the argument open
-  (``normalize.open_phrase``, FR-COMMIT-5); they are never minted.
+  (``normalize.open_phrase``, FR-COMMIT-5); they are never minted in a typed slot (a declared
+  claim's untyped object may be, below).
 - **Reuse within the turn.** The name is first resolved, with the same resolver, against the
   entities this turn has already minted. A hit of the same kind reuses that id. A hit of
   another kind, or an ambiguous one, mints nothing. So "the inn" twice in one turn is one
@@ -42,7 +43,16 @@ core relation such as ``knows`` never mints this way) and whose object names not
 story holds mints that object as kind ``other`` when its text is a short definite noun phrase
 (``declared_object``: "the gala early" → "the gala"; never a clause such as "the gala ended
 uneventfully"). Its first claim passes as new; the thing is tracked and checked afterwards. A
-detected or extracted claim never mints in such a slot.
+detected or extracted claim never mints in such a slot. FR-VERIFY-16 (#1160, ADR-255): an
+indefinite one mints too ("spilled a tray" → "the tray"), unless it is an open phrase ("a
+stranger"), a quantity ("a few", "a dozen"), an amount, money or an idiom's head
+(``detect.no_item``); "some ale" and "something" stay open. A trailing place or time
+phrase is dropped first ("a tray at the gala" → "the tray"; never "of", never in a clause).
+
+**Minted objects lapse** (FR-VERIFY-16): ``canonize.introduce`` marks each entity it creates
+(``entities.minted``), and a minted ``item`` or ``other`` that nothing makes important drops out
+of later turns' name index once its window passes or its scene ends
+(``core.resolution.lapse``), so the same name then mints a fresh object.
 
 Nothing here reads the database or calls a model. Log lines carry counts only (invariant 3).
 """
@@ -62,7 +72,7 @@ from epistrel.core.resolution.entities import (
     descriptors_of,
     resolve_reference,
 )
-from epistrel.core.verify.normalize import open_phrase
+from epistrel.core.verify.normalize import OPEN_PHRASES, open_phrase
 
 MINTED_KINDS: frozenset[str] = frozenset({"place", "item", "event"})
 """The argument types whose unresolved argument mints an entity: a place or an object, and
@@ -88,6 +98,25 @@ _CLAUSE_WORDS = frozenset(
         "nothing", "something", "anything", "everything", "and", "or", "but", "if", "to", "of",
     }
 )  # fmt: skip
+_INDEFINITE_ARTICLES = frozenset({"a", "an"})
+"""FR-VERIFY-16 (#1160): the articles a declared indefinite object may start with ("some"
+stays open: "some ale" is an amount)."""
+_QUANTIFIERS = frozenset(
+    {
+        "few", "couple", "dozen", "score", "lot", "lots", "bit", "handful", "bunch", "little",
+        "several", "many", "much", "number", "pair", "piece", "unknown", "mysterious", "unseen",
+        "certain", "other", "another", "same",
+    }
+)  # fmt: skip
+"""Words that make an indefinite an amount or an open reference, never an object to mint."""
+_PLACE_OR_TIME = frozenset(
+    {
+        "at", "in", "on", "near", "by", "under", "behind", "beside", "inside", "outside", "from",
+        "during", "after", "before",
+    }
+)  # fmt: skip
+"""#1160 (ADR-255): the prepositions of a trailing place or time phrase a declared object drops
+("a tray at the gala" mints "the tray"). Never "of": "a piece of cake" is not a piece."""
 _MAX_WORDS = 3
 _EDGES = "\"'`.,;:!?()[]{} \t\n"
 _SPACES = re.compile(r"\s+")
@@ -103,11 +132,24 @@ def declared_object(text: str) -> str | None:
     """ADR-251: a declared claim's untyped object as a name to mint ("the gala"), or ``None``
     when it is no short definite noun phrase: it must start with "the" or a possessive, hold
     one to three words after it once a trailing adverb is dropped ("early", "-ly"), and none of
-    them may read as a clause (a verb form in ``-ed``, a copula, a wh-word, an indefinite)."""
+    them may read as a clause (a verb form in ``-ed``, a copula, a wh-word, an indefinite).
+    FR-VERIFY-16 (#1160, ADR-255): "a"/"an" may start it too ("a tray" → "the tray"), unless
+    the phrase is an open one (``normalize.OPEN_PHRASES``: "a stranger"), a quantity or an
+    open reference ("a few", "a dozen", "an unknown"), an amount, money or an idiom's head
+    (``detect.no_item``: "a chance"). A trailing place or time phrase is dropped first ("a
+    tray at the gala", "the tray on the counter" → "the tray"; never an "of" phrase, nor one in
+    a phrase holding a clause word)."""
+    from epistrel.core.verify.detect import no_item  # here: detect imports this module
+
     words = entity_name(text).casefold().split()
     while words and (words[-1] in _TRAILING or words[-1].endswith("ly")):
         words.pop()
-    if len(words) < 2 or words[0] not in _DEFINITE:
+    head = _without_place(words)
+    if head is None or len(head) < 2:
+        return None
+    words = head
+    indefinite = words[0] in _INDEFINITE_ARTICLES
+    if not indefinite and words[0] not in _DEFINITE:
         return None
     nouns = words[1:]
     if len(nouns) > _MAX_WORDS:
@@ -117,7 +159,40 @@ def declared_object(text: str) -> str | None:
             return None
         if len(word) > 4 and word.endswith("ed"):
             return None
+    if indefinite and (
+        " ".join(words) in OPEN_PHRASES
+        or any(w in _QUANTIFIERS or w in _INDEFINITE_ARTICLES for w in nouns)
+        or no_item(nouns)
+    ):
+        return None
     return "the " + " ".join(nouns)
+
+
+def _clause_word(word: str) -> bool:
+    """Whether ``word`` reads as part of a clause: a copula, a wh-word, "of"… or a verb form in
+    ``-ed``."""
+    return word in _CLAUSE_WORDS or (len(word) > 4 and word.endswith("ed"))
+
+
+def _without_place(words: list[str]) -> list[str] | None:
+    """``words`` without a trailing place or time phrase (#1160, ADR-255): cut at the first
+    ``_PLACE_OR_TIME`` preposition after the head's first noun ("a tray at the gala" → "a
+    tray"). The phrase it cuts must be plain words with no clause word in it ("the tray she
+    dropped at the gala" is a clause, ``None``); with no such preposition, ``words`` as they
+    are."""
+    cut = next((i for i, w in enumerate(words) if i >= 2 and w in _PLACE_OR_TIME), None)
+    if cut is None:
+        return words
+    tail = words[cut + 1 :]
+    if not tail:
+        return None
+    for word in words:
+        if _clause_word(word):
+            return None
+    for word in tail:
+        if not word.replace("-", "").replace("'", "").replace("\u2019", "").isalpha():
+            return None
+    return words[:cut]
 
 
 def _declared_name(text: str, detail: str) -> str | None:

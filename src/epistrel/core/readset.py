@@ -64,12 +64,13 @@ from epistrel.core.tables import stories
 from epistrel.core.tables.readset import proposition_changes
 
 if TYPE_CHECKING:
-    from epistrel.core.canon.facts import Fact, FactChange, FactLink, Reading
+    from epistrel.core.canon.facts import Fact, FactChange, FactLink, Mention, Reading
     from epistrel.core.epistemic.partitions import Belief
     from epistrel.core.events.operation import Operation
     from epistrel.core.membership import Position, Through
     from epistrel.core.projections.structured import ProfileView, RelationshipView, SceneView
     from epistrel.core.propositions.registry import Registry
+    from epistrel.core.resolution.restated import Restatement
     from epistrel.core.verify.rules import OwnedValue
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ logger = logging.getLogger(__name__)
 KEYED_READERS: tuple[str, ...] = (
     "epistrel.core.resolution.context",
     "epistrel.core.resolution.identity",
+    "epistrel.core.resolution.lapse",
     "epistrel.core.retrieval.pipeline",
     "epistrel.core.verify.rules",
     "epistrel.core.verify.normalize",
@@ -748,6 +750,44 @@ class KeyedLookup:
             self.retrieved(CANON_TABLE, link.id, link.tx_from)
         return rows
 
+    async def mentions(
+        self,
+        story_id: str,
+        entity_ids: Sequence[str],
+        *,
+        through_position: Through | None = None,
+    ) -> list[Mention]:
+        """The current canon versions naming any of ``entity_ids`` (``canon.mentions``, one
+        statement), each recorded as a retrieved row (``facts``, its ``tx_from``): what a lapse
+        decision rests on (FR-VERIFY-16, #1160). A lapse decision is not keyed: it is
+        revalidated at commit by its own rebase re-check (``core.resolution.lapse.recheck``),
+        which recomputes it against current state."""
+        from epistrel.core.canon import facts as canon
+
+        rows = await canon.mentions(
+            self.conn, story_id, entity_ids, through_position=through_position
+        )
+        for row in rows:
+            self.retrieved(CANON_TABLE, row.id, row.tx_from)
+        return rows
+
+    async def restatements(
+        self, story_id: str, entity_ids: Sequence[str], *, before_turn: int, since_turn: int = 0
+    ) -> list[Restatement]:
+        """The active committed turns before ``before_turn`` whose claims restated canon
+        naming any of ``entity_ids`` (``core.resolution.restated``, one statement), each
+        recorded as a retrieved row (``operations``, versioned by its membership): a mention
+        that restarts a lapse window (FR-VERIFY-16, #1160), revalidated like ``mentions`` by
+        ``core.resolution.lapse.recheck``."""
+        from epistrel.core.resolution import restated
+
+        rows = await restated.restatements(
+            self.conn, story_id, entity_ids, before_turn=before_turn, since_turn=since_turn
+        )
+        for row in rows:
+            self.retrieved(OPERATIONS_TABLE, row.operation_id, row.version)
+        return rows
+
     def retrieved(self, table: str, row_id: str, version: str | datetime) -> None:
         """Record a row read as generation context only (semantic retrieval): not keyed."""
         self.read_set.record_retrieved(table, row_id, version)
@@ -988,6 +1028,7 @@ CANON_TABLE = "facts"
 PROFILE_TABLE = "profile"
 RELATIONSHIPS_TABLE = "relationships"
 SCENE_TABLE = "scene"
+OPERATIONS_TABLE = "operations"
 """The ``Retrieved.table`` names of a canon or projection read made as context through
 ``KeyedLookup``."""
 
@@ -1211,6 +1252,7 @@ __all__ = [
     "COMMIT_REVISION_SETTING",
     "EMPTY_RESULT",
     "KEYED_READERS",
+    "OPERATIONS_TABLE",
     "PROFILE_TABLE",
     "READSET_MAX_KEYS",
     "REBASE_CHECKS",

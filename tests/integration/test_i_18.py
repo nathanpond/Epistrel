@@ -531,6 +531,7 @@ def _story_settings(cast: list[str]) -> st.SearchStrategy[dict[str, Any]]:
         "player_authority": st.sampled_from(["own_character", "co_author"]),  # #180
         "co_author_knowledge": st.sampled_from(["confirm", "free"]),  # #598
         "directive_support": st.sampled_from(["support", "selfonly"]),  # #1060
+        "object_lapse_minutes": st.integers(min_value=1, max_value=10_080),  # #1160
         "delivery": st.sampled_from(["whole", "progressive"]),  # #1112
         "speculate": st.sampled_from(["off", "on"]),  # #1117
         "ambiguous_retcon_timing": st.sampled_from(["include_if_possible", "ask_author"]),  # #240

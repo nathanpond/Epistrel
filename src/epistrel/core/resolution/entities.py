@@ -316,6 +316,9 @@ class EntityEntry:
     descriptors: tuple[str, ...] = ()
     character_id: str | None = None
     aliases: tuple[tuple[str, str], ...] = ()
+    minted: bool = False
+    """FR-VERIFY-16 (#1160): a turn minted it (``entities.minted``), so it may lapse
+    (``core.resolution.lapse``)."""
 
 
 Key = tuple[str, ...]

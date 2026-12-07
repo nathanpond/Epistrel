@@ -1749,6 +1749,90 @@ async def canon_links(
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class Mention:
+    """A current canon version that names one of a lapse read's entities (#1160,
+    ``core.resolution.lapse``): its id and record time, the entities of the read it names, its
+    predicate and object, where it was written (``narrative_turn``, ``beat``) and what makes
+    the entities important (``scope``, ``author_locked``, ``provenance``)."""
+
+    id: str
+    tx_from: datetime
+    names: tuple[str, ...]
+    predicate_id: str
+    object_id: str | None
+    narrative_turn: int | None
+    beat: int | None
+    scope: str
+    author_locked: bool
+    provenance: str
+
+
+async def mentions(
+    conn: AsyncConnection,
+    story_id: str,
+    entity_ids: Sequence[str],
+    *,
+    through_position: Position | None = None,
+) -> list[Mention]:
+    """The current canon versions (omniscient, at any valid-time, written at or before
+    ``through_position``) whose subject or object is one of ``entity_ids``, or whose set
+    object holds one: one statement whatever their number (FR-VERIFY-16, #1160). Ordered by
+    id."""
+    if not entity_ids:
+        return []
+    wanted = sorted(set(entity_ids))
+    f = facts.alias("f")
+    p = propositions
+    where = _canon_where(f, story_id, through_position=through_position)
+    where.append(
+        or_(
+            f.c.subject_id.in_(wanted),
+            p.c.object_id.in_(wanted),
+            p.c.object_set.op("?|")(array(wanted)),
+        )
+    )
+    query = (
+        select(
+            f.c.id,
+            f.c.tx_from,
+            f.c.subject_id,
+            f.c.predicate_id,
+            f.c.narrative_turn,
+            f.c.beat,
+            f.c.visibility,
+            f.c.author_locked,
+            f.c.provenance,
+            p.c.object_id,
+            p.c.object_set,
+        )
+        .select_from(f.join(p, p.c.id == f.c.proposition_id))
+        .where(*where)
+        .order_by(f.c.id)
+    )
+    keep = set(wanted)
+    found: list[Mention] = []
+    for row in await conn.execute(_pending_safe(query)):
+        named = [str(row.subject_id)]
+        named += [] if row.object_id is None else [str(row.object_id)]
+        named += [str(x) for x in row.object_set or ()]
+        found.append(
+            Mention(
+                id=str(row.id),
+                tx_from=row.tx_from,
+                names=tuple(dict.fromkeys(n for n in named if n in keep)),
+                predicate_id=str(row.predicate_id),
+                object_id=None if row.object_id is None else str(row.object_id),
+                narrative_turn=row.narrative_turn,
+                beat=row.beat,
+                scope=str(dict(row.visibility or {}).get("scope", "objective")),
+                author_locked=bool(row.author_locked),
+                provenance=str(getattr(row.provenance, "value", row.provenance)),
+            )
+        )
+    return found
+
+
 async def canon_at(
     conn: AsyncConnection,
     story_id: str,
@@ -1938,6 +2022,7 @@ __all__ = [
     "FactLink",
     "FactOperation",
     "FactRef",
+    "Mention",
     "Reading",
     "Visibility",
     "VisibilityScope",
@@ -1953,6 +2038,7 @@ __all__ = [
     "default_authority",
     "hidden_from",
     "locked_keys",
+    "mentions",
     "read_version",
     "rebuild_closers",
     "refuse_holder",

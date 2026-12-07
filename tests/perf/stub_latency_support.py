@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from statistics import mean
 from typing import Any
@@ -163,9 +163,34 @@ async def build(
     if not 1 <= primaries <= len(NPCS):
         raise ValueError(f"{primaries} primaries: the cast has {len(NPCS)} other characters")
     cast = [character(PLAYER, 30, is_player=True), *(character(n, 30) for n in NPCS)]
-    created = await create(
-        client, {"name": f"The gala ({primaries} addressed)", "characters": cast}
+    return await build_cast(
+        client,
+        engine,
+        name=f"The gala ({primaries} addressed)",
+        cast=cast,
+        place=PLACE,
+        primaries=primaries,
+        profile=profile,
     )
+
+
+async def build_cast(
+    client: httpx.AsyncClient,
+    engine: AsyncEngine,
+    *,
+    name: str,
+    cast: Sequence[dict[str, Any]],
+    place: str,
+    primaries: int,
+    profile: str,
+) -> Scenario:
+    """A story of ``cast`` (``POST /stories`` characters, the player's first) under ``profile``
+    with per-character renders, everyone standing in ``place``; the turns address the first
+    ``primaries`` characters after the player (``build``'s gala, and P-12's other scenarios,
+    ``tests/perf/p12_scenarios.py``)."""
+    if not 1 <= primaries < len(cast):
+        raise ValueError(f"{primaries} primaries: the cast has {len(cast) - 1} other characters")
+    created = await create(client, {"name": name, "characters": list(cast)})
     story = created["story_id"]
     response = await client.put(
         f"/stories/{story}/engine-profile",
@@ -174,7 +199,7 @@ async def build(
     )
     assert response.status_code == 200, response.text
     await ms.per_character(engine, story)
-    room = await ps.place_entity(engine, story, PLACE)
+    room = await ps.place_entity(engine, story, place)
     ids = [c["id"] for c in created["characters"]]
     for character_id in ids:
         await ps.put(engine, story, character_id, room)
@@ -205,13 +230,13 @@ def _problems(turn: dict[str, Any]) -> list[str]:
     return problems
 
 
-async def play(client: httpx.AsyncClient, scenario: Scenario) -> dict[str, Any]:
-    """One turn: the player speaks to the addressed characters. Raises ``TurnProblem`` when it
-    failed or reduced or deferred a character."""
+async def play(client: httpx.AsyncClient, scenario: Scenario, say: str = SAY) -> dict[str, Any]:
+    """One turn: the player says ``say`` to the addressed characters. Raises ``TurnProblem``
+    when it failed or reduced or deferred a character."""
     answer = await respond(
         client,
         scenario.story_id,
-        body(scenario.player, SAY, render_character_ids=list(scenario.addressed)),
+        body(scenario.player, say, render_character_ids=list(scenario.addressed)),
     )
     if answer.status_code != 200:
         raise TurnProblem(f"{scenario.primaries} addressed: {answer.status_code} {answer.text}")

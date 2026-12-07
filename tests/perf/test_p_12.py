@@ -30,23 +30,23 @@
   on (``serial_before``), at P-12's 1.5 s each, fit under 3.5 s. NFR-PERF-9's 3.5 s p50 on the
   wall clock is asserted only at 1.5 s on the reference host
   (``EPISTREL_TEST_PERF_HOST_CLASS=reference``, ADR-190); elsewhere it is recorded.
-- ``test_p_12__haiku`` (``live_model``; paid, never run by CI): ``SEASON_TURNS`` three-primary
-  turns under Interactive with ``delivery: progressive`` on the endpoint ``tests/live_support``
-  names (``claude-haiku-5-5`` for P-12). It records each turn's time to first delivery, its
-  gaps and its total, and reports p50/p90 and the input and output tokens the endpoint counted
-  to ``build/perf/p_12_haiku.{json,md}``. A miss of 3.5 s is recorded, not failed (NFR-PERF-9 is
-  measured, not CI-gated). It stops before the next turn once the spend passes
-  ``EPISTREL_TEST_P12_MAX_USD`` (default ``MAX_USD``). Embeddings stay on the stub. #1137: each
-  measured turn keeps its timeline (``CallLog``, ``TurnTrace``): every model call attempt with
-  its purpose, budget stage, schema, render speaker, tokens and start/end ms from the request,
-  the first delivery and the speakers' settles on the same clock, and the turn report (in the
-  JSON's ``season.turn_traces``); the page adds the calls each turn started before its first
-  delivery (``breakdown``). Run:
+- ``test_p_12__haiku`` (``live_model``; paid, never run by CI): the gala alone (P-12's stress
+  case), ``SEASON_TURNS`` three-primary turns under Interactive with ``delivery: progressive``
+  on the endpoint ``tests/live_support`` names (``claude-haiku-5-5`` for P-12). It records each
+  turn's time to first delivery, its gaps and its total, and reports p50/p90 and the input and
+  output tokens the endpoint counted to ``build/perf/p_12_haiku.{json,md}``. A miss of 3.5 s is
+  recorded, not failed (NFR-PERF-9 is measured, not CI-gated). It stops before the next turn
+  once the spend passes ``EPISTREL_TEST_P12_MAX_USD`` (default ``MAX_USD``). Embeddings stay on
+  the stub. #1137: each measured turn keeps its timeline (``CallLog``, ``TurnTrace``): every
+  model call attempt with its purpose, budget stage, schema, render speaker, tokens and start/end
+  ms from the request, the first delivery and the speakers' settles on the same clock, and the
+  turn report (in the JSON's ``season.turn_traces``); the page adds the calls each turn started
+  before its first delivery (``breakdown``). Run:
 
       set -a; . ./.env; set +a
       EPISTREL_LIVE_BASE_URL=https://api.anthropic.com/v1 EPISTREL_LIVE_MODEL=claude-haiku-5-5 \\
       EPISTREL_LIVE_API_KEY="$EPISTREL_EVALS_API_KEY" \\
-          uv run pytest tests/perf/test_p_12.py -m live_model -k haiku -s
+          uv run pytest tests/perf/test_p_12.py -m live_model -k "haiku and not scenarios" -s
 
 - ``test_p_12__haiku_estimate`` (free; PR CI runs it as the harness's plumbing check): the
   same season on the stub at 0 s. It prints the model calls and the estimated tokens and
@@ -56,6 +56,27 @@
   estimate is under ``MAX_USD``. ``EPISTREL_TEST_P12_TURNS`` sets both seasons' turns. It also
   checks the paid run's call log on the stub (``_check_traces``, #1137). On a real model the
   input tokens run about four times the estimate (the histories grow): budget with that factor.
+- ``test_p_12__haiku_scenarios`` (``live_model``; paid, never run by CI): NFR-PERF-9's figure
+  since the owner's decision of 2026-12-07 (ADR-255). The gala above is a worst case (three
+  characters with names only, invited every turn to talk about each other) and on Haiku mostly
+  measures which opener it picks, so this run plays ``tests/perf/p12_scenarios.py``'s
+  ``SCENARIOS``: five ordinary scenes with one to three described characters, every one
+  addressed, and the player saying a different line each turn (an inn, a market stall, a night
+  camp, a smithy, a ship), plus the gala as the stress case. Each scenario plays its warm-up and
+  its measured turns (``Spec.lines``) as ``test_p_12__haiku`` does: Interactive,
+  ``delivery: progressive``, ``CallLog`` traces, a failed or reduced turn recorded and not
+  measured, the same ``EPISTREL_TEST_P12_MAX_USD`` spend stop (a scenario not started once the
+  spend passes it is listed as ``skipped``). It records per scenario the first delivery's p50
+  and p90, its tokens and dollars and its ``turn_traces``; the first delivery's p50 and p90
+  pooled over every measured turn, and pooled without the stress case, which NFR-PERF-9 is
+  judged on (recorded, not failed). Report: ``build/perf/p_12_haiku_scenarios.{json,md}``.
+  ``EPISTREL_TEST_P12_SCENARIOS`` (comma-separated keys) plays a subset. Run as above, with
+  ``-k haiku_scenarios`` (``docs/perf.md``).
+- ``test_p_12__haiku_scenarios_estimate`` (free; PR CI runs it): the same scenarios on the stub
+  at 0 s, each character's render answering its ``Member.reply``. It prints each scenario's and
+  the whole run's model calls and estimated tokens and dollars (as ``test_p_12__haiku_estimate``
+  counts them). Asserted: every scenario plays every turn with no ``sl.TurnProblem``, its call
+  log passes ``_check_traces``, and the whole run's estimate is under ``MAX_USD``.
 """
 
 from __future__ import annotations
@@ -64,7 +85,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -88,9 +109,11 @@ from epistrel.orchestrator.models.registry import DEFAULT_MODEL_KEY
 from epistrel.orchestrator.models.stub import StubAdapter
 from epistrel.orchestrator.structured import progressive
 from epistrel.testing import perf
+from epistrel.tools.model_matrix import Target
 from tests import multi_support as ms
 from tests.auth_support import auth_settings
 from tests.live_support import live_target  # at import: the autouse fixture strips EPISTREL_*
+from tests.perf import p12_scenarios as p12
 from tests.perf import stub_latency_support as sl
 from tests.perf.scale_support import (
     REFERENCE,
@@ -118,11 +141,8 @@ DELIVERIES = ("whole", "progressive")
 FIRST_DELIVERY = "time_to_first_delivery_ms"
 HISTOGRAM = "epistrel_turn_first_delivery_seconds"
 SPAN_ATTRIBUTE = "epistrel.time_to_first_delivery_ms"
-LINES = {
-    "Ada": "I was by the fountain all evening.",
-    "Brann": "Ask the steward, not me.",
-    "Corin": "Someone moved the portrait before midnight.",
-}
+LINES = p12.GALA.replies()
+"""Each gala character's stub line (Ada, Brann, Corin)."""
 COMPLETE = "complete"
 INCOMPLETE = "incomplete"
 RENDERS: dict[str, Callable[[StubAdapter], None]] = {}
@@ -143,6 +163,10 @@ shorter than any real one, so they are not counted)."""
 INPUT_USD_PER_M = 0.10
 OUTPUT_USD_PER_M = 0.50
 """``claude-haiku-5-5``'s prices per million tokens."""
+BASIS = (
+    f"chars/{CHARS_PER_TOKEN} x {SAFETY}; {OUTPUT_TOKENS_PER_CALL} output tokens "
+    f"per call x {SAFETY}; ${INPUT_USD_PER_M}/M in, ${OUTPUT_USD_PER_M}/M out"
+)
 
 
 SPEAKER = re.compile(r"## You are ([^\n]+)\n")
@@ -418,13 +442,22 @@ def serial_before(stub: StubAdapter, scenario: sl.Scenario, first: str) -> int:
     )
 
 
-async def _scenario(client: Any, engine: AsyncEngine, primaries: int, delivery: str) -> sl.Scenario:
-    scenario = await sl.build(client, engine, primaries, PROFILE)
+async def _deliver(client: Any, scenario: sl.Scenario, delivery: str) -> sl.Scenario:
     answer = await client.patch(
         f"/stories/{scenario.story_id}/settings", json={"delivery": delivery}, headers=WRITE
     )
     assert answer.status_code == 200, answer.text
     return scenario
+
+
+async def _scenario(client: Any, engine: AsyncEngine, primaries: int, delivery: str) -> sl.Scenario:
+    return await _deliver(client, await sl.build(client, engine, primaries, PROFILE), delivery)
+
+
+async def _spec_scenario(
+    client: Any, engine: AsyncEngine, spec: p12.Spec, delivery: str
+) -> sl.Scenario:
+    return await _deliver(client, await p12.build(client, engine, spec, PROFILE), delivery)
 
 
 async def _season(
@@ -440,6 +473,7 @@ async def _season(
     tally: Callable[[StubAdapter], None] | None = None,
     script: Callable[[StubAdapter], None] | None = None,
     calls: CallLog | None = None,
+    says: Sequence[str] = (sl.SAY,),
 ) -> Season:
     """One warm-up turn, then ``turns`` measured ones. With ``stub``, ``script`` (default
     ``_lines``: each character answers its own line) scripts it before every turn. ``strict``
@@ -448,7 +482,8 @@ async def _season(
     ``tally(stub)`` sees the stub's call log before each reset and once at the end. With
     ``calls`` (installed on the layer by the caller), each measured turn's timeline is kept in
     ``Season.traces`` (#1137); without a stub, ``calls_before_first`` then counts the calls
-    each turn started before its first delivery."""
+    each turn started before its first delivery. ``says`` are the player's lines: the warm-up's
+    first, then one per measured turn, repeating from the start when there are fewer."""
     found = Season(delivery=delivery, primaries=scenario.primaries)
     settles: dict[str, list[float]] = {}
     first_calls: list[int] = []
@@ -462,13 +497,14 @@ async def _season(
         if len(times) == 1 and stub is not None and part.character_id is not None:
             first_calls.append(serial_before(stub, scenario, part.character_id))
 
-    async def turn() -> dict[str, Any] | None:
+    async def turn(n: int) -> dict[str, Any] | None:
+        say = says[n % len(says)]
         if strict:
-            return await sl.play(client, scenario)
+            return await sl.play(client, scenario, say)
         answer = await respond(
             client,
             scenario.story_id,
-            body(scenario.player, sl.SAY, render_character_ids=list(scenario.addressed)),
+            body(scenario.player, say, render_character_ids=list(scenario.addressed)),
         )
         if answer.status_code != 200:
             found.problems.append(f"status {answer.status_code}")
@@ -486,9 +522,9 @@ async def _season(
             (script or _lines)(stub)
 
     reset()
-    await turn()  # warm-up
+    await turn(0)  # warm-up
     with progressive.observe_settles(observe):
-        for _ in range(turns):
+        for n in range(1, turns + 1):
             if stop is not None and stop():
                 found.problems.append("stopped: spend cap")
                 break
@@ -499,7 +535,7 @@ async def _season(
             if calls is not None:
                 calls.begin()
             started = time.perf_counter()
-            played = await turn()
+            played = await turn(n)
             total = (time.perf_counter() - started) * 1000
             if played is None:
                 continue
@@ -548,6 +584,27 @@ def _tokens() -> dict[str, float]:
 
 def _usd(input_tokens: float, output_tokens: float) -> float:
     return (input_tokens * INPUT_USD_PER_M + output_tokens * OUTPUT_USD_PER_M) / 1_000_000
+
+
+def _estimated(calls: int, chars: int) -> dict[str, Any]:
+    """The paid run's estimated tokens and dollars for ``calls`` model calls whose prompts held
+    ``chars`` characters on the stub (see the module docstring)."""
+    input_tokens = chars / CHARS_PER_TOKEN * SAFETY
+    output_tokens = calls * OUTPUT_TOKENS_PER_CALL * SAFETY
+    return {
+        "model_calls": calls,
+        "prompt_chars": chars,
+        "input_tokens": round(input_tokens),
+        "output_tokens": round(output_tokens),
+        "usd": round(_usd(input_tokens, output_tokens), 4),
+    }
+
+
+def _pooled(seasons: Iterable[Season]) -> dict[str, float] | None:
+    """The first delivery's percentiles over every measured turn of ``seasons``, and the turns."""
+    values = [float(f) for season in seasons for f in season.first_ms]
+    found = _percentiles(values)
+    return None if found is None else {"turns": len(values), **found}
 
 
 # -- per-turn reporting ---------------------------------------------------------------------------
@@ -762,25 +819,13 @@ async def test_p_12__haiku_estimate(
             )
         # #1137: the call log is the layer's only while installed (complement).
         assert "send" not in vars(epistrel.models)
-    input_tokens = chars / CHARS_PER_TOKEN * SAFETY
-    output_tokens = calls * OUTPUT_TOKENS_PER_CALL * SAFETY
-    usd = _usd(input_tokens, output_tokens)
-    estimate = {
-        "turns": turns + 1,
-        "model_calls": calls,
-        "prompt_chars": chars,
-        "input_tokens": round(input_tokens),
-        "output_tokens": round(output_tokens),
-        "usd": round(usd, 4),
-        "basis": f"chars/{CHARS_PER_TOKEN} x {SAFETY}; {OUTPUT_TOKENS_PER_CALL} output tokens "
-        f"per call x {SAFETY}; ${INPUT_USD_PER_M}/M in, ${OUTPUT_USD_PER_M}/M out",
-    }
+    estimate = {"turns": turns + 1, **_estimated(calls, chars), "basis": BASIS}
     print(f"[p-12 haiku estimate] {json.dumps(estimate)}", flush=True)
     assert len(season.first_ms) == turns
     _check_traces(season, scenario, per_tally)
     assert calls >= (turns + 1) * 3  # at least one render per primary per turn
     if turns <= SEASON_TURNS:
-        assert usd < MAX_USD, estimate
+        assert estimate["usd"] < MAX_USD, estimate
 
 
 def _check_traces(season: Season, scenario: sl.Scenario, per_tally: list[int]) -> None:
@@ -825,6 +870,20 @@ def live_settings(pg_url: str) -> Settings:
     )
 
 
+async def _use_live(engine: AsyncEngine, models: ModelAccessLayer, target: Target) -> None:
+    """The default model is ``target`` (``live_target()``), at a long timeout."""
+    await model_config.write_config(
+        engine,
+        DEFAULT_MODEL_KEY,
+        keybox=models.keybox,
+        principal="system:p-12",
+        base_url=target.base_url,
+        model=target.model,
+        api_key=target.api_key,
+        params=ModelParams(timeout=210.0),
+    )
+
+
 @pytest.mark.live_model
 @pytest.mark.part("M12", "NFR-PERF-9")
 async def test_p_12__haiku(
@@ -842,16 +901,7 @@ async def test_p_12__haiku(
         return _usd(now["input"] - before["input"], now["output"] - before["output"])
 
     async with respond_client(live_settings, engine) as (client, epistrel):
-        await model_config.write_config(
-            engine,
-            DEFAULT_MODEL_KEY,
-            keybox=epistrel.models.keybox,
-            principal="system:p-12",
-            base_url=target.base_url,
-            model=target.model,
-            api_key=target.api_key,
-            params=ModelParams(timeout=210.0),
-        )
+        await _use_live(engine, epistrel.models, target)
         scenario = await _scenario(client, engine, 3, "progressive")
         log = CallLog()
         with log.install(epistrel.models):
@@ -903,3 +953,207 @@ async def test_p_12__haiku(
         "Labels are `stage:purpose(speaker)`.\n\n" + breakdown(season.traces)
     )
     assert season.first_ms, f"no turn measured: {season.problems}"
+
+
+# -- the multi-scenario Haiku run and its estimate (#1137) ----------------------------------------
+
+
+@pytest.mark.part("M12", "NFR-PERF-9")
+async def test_p_12__haiku_scenarios_estimate(
+    estimate_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    specs = p12.selected()
+    found: dict[str, dict[str, Any]] = {}
+    async with respond_client(estimate_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        log = CallLog()
+        with log.install(epistrel.models):
+            for spec in specs:
+                scenario = await _spec_scenario(client, engine, spec, "progressive")
+                seen = {"calls": 0, "chars": 0}
+                per_tally: list[int] = []
+
+                def tally(
+                    stubbed: StubAdapter,
+                    seen: dict[str, int] = seen,
+                    per_tally: list[int] = per_tally,
+                ) -> None:
+                    seen["calls"] += len(stubbed.calls)
+                    seen["chars"] += sum(len(m.content) for c in stubbed.calls for m in c.messages)
+                    per_tally.append(len(stubbed.calls))
+
+                # strict: a failed, reduced or deferred turn raises sl.TurnProblem.
+                season = await _season(
+                    client,
+                    engine,
+                    scenario,
+                    "progressive",
+                    spec.turns,
+                    stub=stub,
+                    tally=tally,
+                    script=p12.script(spec),
+                    calls=log,
+                    says=spec.lines,
+                )
+                assert len(season.first_ms) == spec.turns, (spec.key, season.problems)
+                assert not season.problems, (spec.key, season.problems)
+                _check_traces(season, scenario, per_tally)
+                # At least one render per primary per turn.
+                assert seen["calls"] >= len(spec.lines) * spec.primaries, (spec.key, seen)
+                found[spec.key] = {
+                    "turns": len(spec.lines),
+                    "primaries": spec.primaries,
+                    **_estimated(seen["calls"], seen["chars"]),
+                }
+        assert "send" not in vars(epistrel.models)
+    calls = sum(e["model_calls"] for e in found.values())
+    chars = sum(e["prompt_chars"] for e in found.values())
+    estimate = {
+        "scenarios": len(found),
+        "turns": sum(e["turns"] for e in found.values()),
+        **_estimated(calls, chars),
+        "basis": BASIS,
+    }
+    for key, each in found.items():
+        print(f"[p-12 scenarios estimate] {key}: {json.dumps(each)}", flush=True)
+    print(f"[p-12 scenarios estimate] total: {json.dumps(estimate)}", flush=True)
+    if specs == p12.SCENARIOS:
+        assert estimate["usd"] < MAX_USD, estimate
+
+
+def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
+    """``p_12_haiku_scenarios.md``: per scenario and pooled, then each scenario's breakdown."""
+    setup = found["setup"]
+    lines = [
+        f"# P-12 scenarios on {setup['model']}: {found['measured_at']}",
+        "",
+        f"Profile `{setup['profile']}`, `delivery: progressive`, 1 warm-up turn then the "
+        "measured turns per scenario; embeddings on the stub. Percentiles are nearest-rank. "
+        f"NFR-PERF-9 (p50 ≤ {BOUND_MS} ms) is judged on the pooled p50 excluding the stress case.",
+        "",
+        "| Scenario | Primaries | Turns | First delivery p50 / p90 (ms) | Total p50 (ms) "
+        "| Input tokens | Output tokens | USD | Problems |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in found["scenarios"]:
+        first = row["season"]["first_delivery_ms"]
+        total = row["season"]["total_ms"]
+        label = f"{row['key']} (stress)" if row["stress"] else row["key"]
+        lines.append(
+            f"| {label} | {row['primaries']} | {row['season']['turns']} "
+            f"| {first and first['p50']} / {first and first['p90']} | {total and total['p50']} "
+            f"| {row['tokens']['input']:.0f} | {row['tokens']['output']:.0f} | {row['usd']} "
+            f"| {len(row['season']['problems'])} |"
+        )
+    for name, label in (("pooled", "all"), ("pooled_excluding_stress", "excluding stress")):
+        pooled = found[name]
+        lines.append(
+            f"| **pooled, {label}** | — | {pooled and pooled['turns']} "
+            f"| **{pooled and pooled['p50']}** / {pooled and pooled['p90']} | — | — | — | — | — |"
+        )
+    tokens = found["tokens"]
+    skipped = found["skipped"]
+    lines += [
+        "",
+        f"Tokens {tokens['input']:.0f} in, {tokens['output']:.0f} out; USD {found['usd']}. "
+        f"NFR-PERF-9: {found['bound']['verdict']}."
+        + (f" Not played (spend cap): {', '.join(skipped)}." if skipped else ""),
+        "",
+        "## Calls before the first delivery (#1137)",
+        "",
+        "Times are ms from the request; `…`: still running at the first delivery. Labels are "
+        "`stage:purpose(speaker)`.",
+    ]
+    for key, season in seasons.items():
+        lines += ["", f"### {key}", "", breakdown(season.traces)]
+    return "\n".join(lines)
+
+
+@pytest.mark.live_model
+@pytest.mark.part("M12", "NFR-PERF-9")
+async def test_p_12__haiku_scenarios(
+    live_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring. Paid: run only by hand, under the owner's dollar cap."""
+
+    target = live_target()
+    specs = p12.selected()
+    cap = _env_float(MAX_USD_VAR, MAX_USD)
+    before = _tokens()
+
+    def spent() -> float:
+        now = _tokens()
+        return _usd(now["input"] - before["input"], now["output"] - before["output"])
+
+    seasons: dict[str, Season] = {}
+    rows: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    async with respond_client(live_settings, engine) as (client, epistrel):
+        await _use_live(engine, epistrel.models, target)
+        log = CallLog()
+        with log.install(epistrel.models):
+            for spec in specs:
+                if spent() >= cap:
+                    skipped.append(spec.key)
+                    continue
+                start = _tokens()
+                scenario = await _spec_scenario(client, engine, spec, "progressive")
+                season = await _season(
+                    client,
+                    engine,
+                    scenario,
+                    "progressive",
+                    spec.turns,
+                    stub=None,
+                    strict=False,
+                    stop=lambda: spent() >= cap,
+                    calls=log,
+                    says=spec.lines,
+                )
+                end = _tokens()
+                used = {k: end[k] - start[k] for k in end}
+                seasons[spec.key] = season
+                rows.append(
+                    {
+                        "key": spec.key,
+                        "name": spec.name,
+                        "stress": spec.stress,
+                        "primaries": spec.primaries,
+                        "place": spec.place,
+                        "cast": {"player": spec.player.name, "others": [m.name for m in spec.cast]},
+                        "measured_turns": spec.turns,
+                        "tokens": used,
+                        "usd": round(_usd(used["input"], used["output"]), 4),
+                        "season": season.summary(),
+                    }
+                )
+    after = _tokens()
+    tokens = {k: after[k] - before[k] for k in after}
+    stress = {s.key for s in specs if s.stress}
+    ordinary = _pooled(v for k, v in seasons.items() if k not in stress)
+    verdict = None if ordinary is None else ("meets" if ordinary["p50"] <= BOUND_MS else "miss")
+    document = {
+        "benchmark": "P-12 time to first delivery over several scenarios, paid (#1137)",
+        "host": host_info(await server_info(engine)),
+        "setup": {
+            "model": target.model,
+            "base_url": target.base_url,
+            "profile": PROFILE,
+            "delivery": "progressive",
+            "warmup_turns": 1,
+            "embeddings": "stub",
+            "scenarios": [s.key for s in specs],
+            "stress": sorted(stress),
+        },
+        "scenarios": rows,
+        "pooled": _pooled(seasons.values()),
+        "pooled_excluding_stress": ordinary,
+        "tokens": tokens,
+        "usd": round(spent(), 4),
+        "skipped": skipped,
+        "bound": {"p50_ms": BOUND_MS, "judged_on": "pooled_excluding_stress", "verdict": verdict},
+    }
+    found = json.loads(record("p_12_haiku_scenarios", document).read_text())
+    (RESULT_DIR / "p_12_haiku_scenarios.md").write_text(_scenarios_page(found, seasons))
+    assert any(s.first_ms for s in seasons.values()), {k: s.problems for k, s in seasons.items()}

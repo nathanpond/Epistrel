@@ -814,12 +814,16 @@ def _not_items() -> frozenset[str]:
     return frozenset(_table("possession").get("not_items", ()))
 
 
-def _untracked(beat: _Beat, end: int, clause: int) -> str | None:
+def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
     """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
     ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
     a definite phrase's text to mint (#479: "her glass" → "the glass"), which ``normalize``
     turns into a new item when nothing the story holds matches; else ``None`` (an indefinite
-    "a glass" or nothing at all, as before: the hit can become no claim)."""
+    "a glass" or nothing at all, as before: the hit can become no claim). A body part or the
+    like right before the verb ("her chin lifting") is the idiom too."""
+    before = [t for t in beat.tokens if t.end <= start and t.clause == clause]
+    if before and before[-1].word in _not_items():
+        return _IDIOM
     after = [t for t in beat.tokens if t.start >= end and t.clause == clause]
     if not after:
         return None
@@ -1042,7 +1046,7 @@ def _verb_claims(
         return _transfer(beat, table, lemma, subject, end, token, polarity, span, item_kinds)
     objects = _following(beat, end, token.clause, item_kinds, skip={subject})
     if not objects and category == "possession":
-        found = _untracked(beat, end, token.clause)
+        found = _untracked(beat, start, end, token.clause)
         if found is None:
             return False
         if found == _IDIOM:
@@ -1080,7 +1084,7 @@ def _transfer(
         items = _following(beat, end, token.clause, item_kinds, skip={subject, giver or ""})
         named = None
         if not items:
-            named = _untracked(beat, end, token.clause)
+            named = _untracked(beat, span[0], end, token.clause)
             if named is None:
                 return False
             if named == _IDIOM:
@@ -1110,7 +1114,7 @@ def _transfer(
     items = [m for m in items if str(m.entity_id) != recipient]
     named = None
     if not items:
-        named = _untracked(beat, end, token.clause)
+        named = _untracked(beat, span[0], end, token.clause)
         if named is None:
             return False
         if named == _IDIOM:

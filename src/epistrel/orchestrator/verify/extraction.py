@@ -3,7 +3,8 @@ detection to checking (FR-VERIFY-13,14, FR-OBS-4, FR-PROP-12, NFR-QUAL-10; docs/
 
 **One detection per render, one per composed message.** ``ClaimDetector.render(beats, …)`` runs
 #148's core layers (``core.verify.detect``: declared structure and the deterministic detectors)
-over every beat of a render and then, at the story's verification level and
+over every beat of a render (``ClaimDetector.detect``, which also names the beats layer (c) will
+read, #1163) and then (``ClaimDetector.extract``), at the story's verification level and
 ``extraction_mode``, layer (c): the ``extraction_backstop`` purpose through the Model Access
 Layer's ``structured_call`` (hot path, parse-validate-retry, ``extraction.j2``): ``{beats,
 scene_context}`` → ``{claims: [{beat, span, subject, predicate, object, time, polarity,
@@ -464,6 +465,26 @@ class DetectionOutcome:
         return self.detection.claims
 
 
+@dataclass(frozen=True, slots=True)
+class Detected:
+    """#1163: one render's (or composed message's) layers (a) and (b), before layer (c)
+    (``ClaimDetector.detect``): the detection, the beats it read, and ``chosen``, the beats
+    layer (c) will read (empty with extraction ``off``, ``on`` false, or when ``gated`` flagged
+    none). ``ClaimDetector.extract`` turns it into the ``DetectionOutcome``."""
+
+    detection: Detection
+    beats: tuple[DetectBeat, ...]
+    position: Position
+    chosen: tuple[int | None, ...] = ()
+    on: bool = False
+    salt: str = "render"
+
+    @property
+    def extracts(self) -> bool:
+        """Whether layer (c) will make its call (a beat was chosen)."""
+        return bool(self.chosen)
+
+
 def locate_quote(text: str, span: str) -> tuple[int, int] | None:
     """Where a model's verbatim quote ``span`` lies in ``text`` (``[start, end)``): its first
     exact occurrence, else its first case-insensitive one, else ``None``. Shared by the
@@ -708,24 +729,33 @@ class ClaimDetector:
         )
         return found_
 
-    async def _layer_c(
-        self,
-        detection: Detection,
-        beats: Sequence[DetectBeat],
-        position: Position,
-        *,
-        operation_id: str,
-        salt: str,
-    ) -> DetectionOutcome:
+    def _detected(
+        self, detection: Detection, beats: Sequence[DetectBeat], position: Position, salt: str
+    ) -> Detected:
+        """``detection`` with the beats layer (c) will read at this detector's level and mode
+        (none with extraction off; every beat under ``always``; the flagged ones under
+        ``gated``)."""
+        chosen: tuple[int | None, ...] = ()
+        if self.config.extraction_on:
+            chosen = tuple(
+                b.beat
+                for b in detection.beats
+                if self.config.extraction_mode == "always" or b.flagged
+            )
+        return Detected(
+            detection, tuple(beats), position, chosen, on=self.config.extraction_on, salt=salt
+        )
+
+    async def _layer_c(self, detected: Detected, *, operation_id: str) -> DetectionOutcome:
+        detection = detected.detection
         keys: list[int | None] = [b.beat for b in detection.beats]
-        by_key = dict(zip(keys, beats, strict=True))
+        by_key = dict(zip(keys, detected.beats, strict=True))
         speakers = {k: b.speaker for k, b in by_key.items()}
-        if not self.config.extraction_on:
+        if not detected.on:
             return DetectionOutcome(detection, dict.fromkeys(keys, "off"), speakers=speakers)
-        if self.config.extraction_mode == "always":
-            chosen = list(keys)
-        else:
-            chosen = [b.beat for b in detection.beats if b.flagged]
+        chosen = list(detected.chosen)
+        position = detected.position
+        salt = detected.salt
         states: dict[int | None, ExtractionState] = dict.fromkeys(keys, "skipped")
         sampled = False
         if self.config.extraction_mode == "gated" and len(chosen) < len(keys):
@@ -770,6 +800,27 @@ class ClaimDetector:
             answer, {beat.index: beat}, position, normalize_one=self._normalize, by_index=by_index
         )
 
+    def detect(self, beats: Sequence[DetectBeat], position: Position) -> Detected:
+        """#1163: one render's layers (a) and (b) (no model call), and the beats layer (c)
+        will read (``Detected.chosen``)."""
+        detection = detect_render(beats, position, self.env)
+        return self._detected(detection, beats, position, "render")
+
+    async def extract(
+        self,
+        detected: Detected,
+        *,
+        operation_id: str,
+        event_ids: Mapping[int, str] | None = None,
+    ) -> DetectionOutcome:
+        """#1163: layer (c) over ``detected``'s chosen beats (at most one
+        ``extraction_backstop`` call), merged into its claims."""
+        found = await self._layer_c(detected, operation_id=operation_id)
+        ids: dict[int | None, str] = dict((event_ids or {}).items())
+        found = replace(found, event_ids=ids)
+        self.outcomes.append(found)
+        return found
+
     async def render(
         self,
         beats: Sequence[DetectBeat],
@@ -778,15 +829,11 @@ class ClaimDetector:
         operation_id: str,
         event_ids: Mapping[int, str] | None = None,
     ) -> DetectionOutcome:
-        """One render's detection, all three layers its level enables."""
-        detection = detect_render(beats, position, self.env)
-        found = await self._layer_c(
-            detection, beats, position, operation_id=operation_id, salt="render"
+        """One render's detection, all three layers its level enables: ``detect``, then
+        ``extract``."""
+        return await self.extract(
+            self.detect(beats, position), operation_id=operation_id, event_ids=event_ids
         )
-        ids: dict[int | None, str] = dict((event_ids or {}).items())
-        found = replace(found, event_ids=ids)
-        self.outcomes.append(found)
-        return found
 
     async def message(
         self,
@@ -804,7 +851,7 @@ class ClaimDetector:
         # The composed message's call spends C, never a render's B (#156).
         with self.budget.charging(COMPOSED):
             found = await self._layer_c(
-                detection, [beat], position, operation_id=operation_id, salt="message"
+                self._detected(detection, [beat], position, "message"), operation_id=operation_id
             )
         found = replace(found, event_ids={} if event_id is None else {None: event_id})
         self.outcomes.append(found)
@@ -1431,6 +1478,7 @@ __all__ = [
     "SHADOW_JOB",
     "CheckedClaim",
     "ClaimDetector",
+    "Detected",
     "DetectionConfig",
     "DetectionOutcome",
     "OpenEnv",

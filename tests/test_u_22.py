@@ -689,6 +689,141 @@ async def test_u_22__silent_speech_and_private_thought_are_not_read() -> None:
     assert [b.text for b in inputs.beats] == ["Marcus is my cousin."]
 
 
+_HANDS = frozenset({"possession", "transfer"})
+
+
+def _hands(text: str, channel: str = "say") -> tuple[set[str], set[str]]:
+    """ADR-257: the possession and transfer flags and detector claims of one ``channel`` beat
+    of Linda's."""
+    found = detect_render([DetectBeat(1, channel, text, LINDA)], (3, 0), env())
+    flags = set(found.beats[0].flags) & _HANDS
+    claims = {str(c.category) for c in found.claims if c.layer == "detector"} & _HANDS
+    return flags, claims
+
+
+REQUESTS_AND_STATEMENTS = [
+    # an imperative, its base verb first (after "please", "just", "don't", an address)
+    ("Give me a count before we decide anything.", "Marcus gave me a count before we decided."),
+    ("Bring the map over here where the light's better.", "I brought the map over."),
+    ("Hold it steady while I lean over.", "I hold it steady while you lean over."),
+    ("Hand me the lantern.", "Marcus hands me the lantern."),
+    ("Please take the key.", "I take the key."),
+    ("Just take the key.", "I just took the key."),
+    ("Then hand me the key.", "Then Marcus handed me the key."),
+    ("And take the key with you.", "And I took the key with me."),
+    ("Don't give him the coins.", "I gave him the coins."),
+    ("Never hand him the key.", "She hands over the lantern."),
+    ("Marcus, hand me the key.", "Marcus hands me the key."),
+    ("Dov, hand me the lantern.", "Dov hands me the lantern."),
+    ('Linda says, "Hand me the key."', 'Linda says, "Marcus handed me the key."'),
+    # "let me / let's / let us" opening the clause
+    ("Let me take the key.", "He let me take the key."),
+    ("Let's take the key.", "We took the key."),
+    ("Let us take the key.", "We take the key."),
+    # a question asking for it
+    ("Can you hand me the key.", "You handed me the key."),
+    ("Will you pass me the key.", "You passed me the key."),
+    ("Could you hand me the key?", "You hand me the key."),
+    # an offer or an intention
+    ("Ten, and I'll throw in the wick.", "Marcus throws in the wick."),
+    ("I will give you the key.", "I give you the key."),
+    ("I'd give you the key.", "I'd given you the key."),
+    ("I would give you the key.", "I gave you the key."),
+    ("I can hold the key for you.", "I held the key for you."),
+    ("I could hold the key for you.", "I am holding the key for you."),
+    ("Shall I take the key?", "I took the key."),
+    ("Should I take the key.", "I take the key."),
+    ("Want me to carry the key?", "I carried the key."),
+    ("I'm going to take the key.", "I'm taking the key."),
+    ("I'm gonna take the key.", "I took the key."),
+    # a second verb joined to a request
+    ("Hand me the key and hold the lantern.", "I took the key and held the lantern."),
+    ("Hand me the key, then hold the lantern.", "I took the key, then held the lantern."),
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+@pytest.mark.parametrize(("request_form", "statement"), REQUESTS_AND_STATEMENTS)
+def test_u_22__a_request_or_offer_claims_nothing(request_form: str, statement: str) -> None:
+    """ADR-257 (#1137): a possession or transfer verb asked for or offered in speech states no
+    change of hands, so it raises no possession or transfer flag and no claim: an imperative
+    (after "please", "just", "don't", "never" or a name said to the hearer), "let me / let's /
+    let us", a question asking for it ("can / could / would / will you …"), and an offer or an
+    intention ("I'll / I will / I'd / I would / I can / I could", "shall I / should I / want
+    me to", "I'm going to / gonna"), and a verb joined to one ("… and hold the lantern"). The
+    statement form of the same verb, done or ongoing, in any person, still flags or claims as
+    before."""
+    assert _hands(request_form) == (set(), set()), request_form
+    flags, claims = _hands(statement)
+    assert flags or claims, statement
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__the_requests_of_the_run_flag_nothing() -> None:
+    """ADR-257 (#1137): the requests and offers that flagged beats of the multi-scenario P-12
+    run flag no possession or transfer; "Here, take it" is a handover happening now and still
+    flags, and in a ``do`` beat a bare verb is the act itself ("Take the key." claims)."""
+    run = [
+        "Give me a count before we decide anything.",
+        "Bring the map over here where the light's better.",
+        "Hold it steady while I lean over.",
+        "Hand me the lantern.",
+        "Shall I wrap it for you?",
+        "I'll wrap it in a cloth for you myself.",
+        "Ten, and I'll throw in the wick.",
+        "Don't give him anything.",
+    ]
+    assert [_hands(t) for t in run] == [(set(), set())] * len(run)
+    assert _hands("Here, take it.") == ({"possession"}, set())
+    assert _hands("Here, take the key.") == ({"possession"}, set())
+    assert _hands("Take the key.", "do") == (set(), {"possession"})
+    assert _hands("Take the key.", "think") == (set(), set())
+
+    # A request mints nothing (ADR-249, ADR-252); the statement still does.
+    intro = Introductions()
+    for text in ("Hand the lantern to Marcus.", "I'll take the glass.", "Hand over the coins."):
+        found = detect_render([DetectBeat(1, "say", text, LINDA)], (3, 0), env(introductions=intro))
+        assert set(found.beats[0].flags) & _HANDS == set(), text
+    assert intro.minted == {}
+    detect_render(
+        [DetectBeat(1, "say", "I hand the lantern to Marcus.", LINDA)],
+        (3, 0),
+        env(introductions=intro),
+    )
+    assert [e.canonical_name for e in intro.minted.values()] == ["the lantern"]
+
+    # The other detectors read a request as before: its amount still flags, and a movement
+    # verb is no possession or transfer verb.
+    asked = detect_render(
+        [DetectBeat(1, "say", "Give me forty silver.", LINDA)], (3, 0), env()
+    ).beats[0]
+    assert "quantity" in asked.flags
+    sent = detect_render([DetectBeat(1, "say", "Marcus, go to the tavern.", LINDA)], (3, 0), env())
+    assert [c.category for c in sent.claims if c.layer == "detector"] == ["movement"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_request_beside_a_handover() -> None:
+    """ADR-257 (#1137): a request asserts nothing, but a handover in another sentence of the
+    same beat still flags or claims ("Hand me the lantern. I gave him the coins."), and under
+    ``gated`` extraction the request alone is not read while the beat with the handover is."""
+    assert _hands("Hand me the lantern. I gave him the coins.") == ({"transfer"}, set())
+    assert _hands("Hold this. Marcus handed me the key.") == (set(), {"transfer"})
+    assert _hands("I gave him the coins. Now hand me the lantern.") == ({"transfer"}, set())
+
+    beats = [
+        _declares_linda_at_tavern(1, "say", "Hand me the lantern, and keep the change."),
+        _declares_linda_at_tavern(2, "say", "Hand me the lantern. I gave him the coins."),
+    ]
+    models = _RecordingModels()
+    config = DetectionConfig(structured=True, level="entailment", extraction_mode="gated")
+    detector = ClaimDetector(config, env(), models=cast(Any, models), budget=TurnBudget())
+    outcome = await detector.render(beats, (3, 0), operation_id="op-requests")
+    assert outcome.extraction == {1: "skipped", 2: "ran"}
+    (_, inputs) = models.calls[0]
+    assert [b.text for b in inputs.beats] == ["Hand me the lantern. I gave him the coins."]
+
+
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------
 
 DANA = "01JD0000000000000000000007"

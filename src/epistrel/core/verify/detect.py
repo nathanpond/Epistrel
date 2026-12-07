@@ -56,12 +56,14 @@ hit became no proposition, or found protected content (ADR-249: a risk claim tha
 checked like any claim, so it is not also sent to extraction; an ownership or handover verb's
 untracked definite object, "her glass", is minted as #479 mints an extraction's, and an idiom,
 "holds her gaze", claims nothing); when it
-is a ``say``/``think`` beat with an uncovered person mention (``UNCOVERED_MENTION``, #478: a
+is a ``say`` beat (ADR-250: not a ``think``) with an uncovered person mention
+(``UNCOVERED_MENTION``, #478: a
 named person who is not the speaker and whom no declared proposition or detector claim of the
 beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
 located_at tavern`` and says "Cal and I were married once." is otherwise never read); or when
 it is a ``say`` beat that declared no proposition (an incomplete structural parse,
-``INCOMPLETE``). ``gated`` extraction runs only on flagged beats. An uncovered mention in a
+``INCOMPLETE``: since ADR-250 reported, but it sends the beat to no extraction by itself).
+``gated`` extraction runs only on flagged beats. An uncovered mention in a
 scene channel (``do``, narration, ``latent``, a message) does not flag: it is already a
 ``present_at`` claim that is checked. ADR-248 (#1137) narrowed both flags to what a declaration
 can cover: a name said to its hearer (a vocative: "Nothing happened, Wren.") is no reference; a
@@ -160,18 +162,24 @@ ELAPSED = "elapsed"
 (``BeatDetection.elapsed``): no claim and no flag; ``core.states.completeness.undeclared_skips``
 reads it as an undeclared skip when the beat declares no time advance."""
 INCOMPLETE = "incomplete"
-"""The flag of a ``say`` beat that declared no proposition."""
+"""The flag of a ``say`` beat that declared no proposition: reported, but it sends the beat to
+no extraction by itself (``GATING_EXEMPT``, ADR-250)."""
 UNCOVERED_MENTION = "uncovered_mention"
-"""The flag of a ``say``/``think`` beat naming a person that no declared proposition, no
-detector claim, the speaker nor the scene covers (#478): that mention becomes no claim, so only
-extraction can read what the beat says about them. A name said to its hearer (a vocative:
-"…, Wren.") and a place, item, organization or event flag nothing (ADR-248, #1137)."""
+"""The flag of a ``say`` beat (ADR-250: not a ``think``) naming a person that no declared
+proposition, no detector claim, the speaker nor the scene covers (#478): that mention becomes no
+claim, so only extraction can read what the beat says about them. A name said to its hearer
+(a vocative: "…, Wren.") and a place, item, organization or event flag nothing (ADR-248)."""
 STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say"})
 """The beats whose structure must declare their propositions (empty: an incomplete parse). A
 ``do`` beat is not one (ADR-248, #1137): like a narration beat, what it names is a checked
 ``present_at`` claim and what it does a detector reads; a gesture declares nothing."""
 FLAGGED_MENTION_KINDS: frozenset[str] = frozenset({"person"})
-"""The entity kinds whose uncovered mention flags a ``say``/``think`` beat (ADR-248)."""
+"""The entity kinds whose uncovered mention flags a ``say`` beat (ADR-248)."""
+MENTION_FLAG_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The channels whose uncovered person mention flags the beat (ADR-250: a private ``think`` is
+not one; its mention is still counted)."""
+GATING_EXEMPT: frozenset[str] = frozenset({INCOMPLETE})
+"""Flags a beat reports that do not by themselves send it to ``gated`` extraction (ADR-250)."""
 SCENE_CHANNELS: frozenset[str] = frozenset({"do", "narration", "latent", "message"})
 """The beats whose uncovered mention says the entity takes part in the scene (``present_at``);
 in ``say`` and ``think`` a mention is the speaker's reference, a hit with no claim."""
@@ -525,7 +533,8 @@ class BeatDetection:
 
     @property
     def flagged(self) -> bool:
-        return bool(self.flags)
+        """Whether ``gated`` extraction reads the beat: a flag other than ``GATING_EXEMPT``."""
+        return any(f not in GATING_EXEMPT for f in self.flags)
 
     @property
     def incomplete(self) -> bool:
@@ -1452,7 +1461,9 @@ def _mentions(
         if beat.channel not in SCENE_CHANNELS:
             # A reference with no claim: only extraction can read it, when it names a person
             # (ADR-248: a place, item, organization or event flags nothing).
-            if _kind_of(beat, entity) in FLAGGED_MENTION_KINDS:
+            if beat.channel in MENTION_FLAG_CHANNELS and _kind_of(beat, entity) in (
+                FLAGGED_MENTION_KINDS
+            ):
                 beat.uncovered = True
             continue
         if scene_entity is None or seed:
@@ -1874,8 +1885,10 @@ __all__ = [
     "ELAPSED",
     "ELAPSED_PATTERNS",
     "FLAGGED_MENTION_KINDS",
+    "GATING_EXEMPT",
     "INCOMPLETE",
     "LAYERS",
+    "MENTION_FLAG_CHANNELS",
     "MESSAGE",
     "RISK_CATEGORIES",
     "SCENE_CHANNELS",

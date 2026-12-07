@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -223,7 +223,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 155 | Erasure matches a name in any case by full case-folding, and at any dash | Partly superseded | 156 |
 | 156 | The erasure fold is canonical caseless matching, `ı` is `i`, and a soft hyphen is no character | Current | — |
 | 157 | A pending catalog-scope erasure holds back what it reaches until it is reapplied | Partly superseded | 159 |
-| 158 | The extraction backstop is gated by default; a profile chooses `always` | Amended | 248, 249 |
+| 158 | The extraction backstop is gated by default; a profile chooses `always` | Amended | 248, 249, 250 |
 | 159 | A pending catalog-scope erasure also holds back the deployment policies and configuration changes naming its subject | Partly superseded | 161 |
 | 160 | Verification checks an affirmed claim's declared consequences, closed sets may close a key set, and a rule-free presence conflict is uncertain | Current | — |
 | 161 | A pending catalog-scope erasure withholds a policy naming its subject from a story's settings, and refuses a violation of it | Current | — |
@@ -309,8 +309,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 243 | A progressive turn holds back a part with a safe fallback line until a later line of its speaker could no longer drop it | Current | — |
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
-| 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Current | — |
+| 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250 |
 | 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Current | — |
+| 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 
 ---
 
@@ -1645,8 +1646,9 @@ Nothing is persisted: the reach is computed afresh on each call while an entry i
 **Status:** Accepted. Amends ADR-065 and ADR-017 (the extraction backstop's default mode).
 **Amended by:** ADR-248 — which beats an incomplete parse flags (`say` only) and which uncovered mentions flag a beat (a person's, not said to them).
 **Amended by:** ADR-249 — a risk hit flags only when it becomes no claim or is protected content; a checked risk claim is not also sent to extraction.
+**Amended by:** ADR-250 — a `say` that declared nothing is reported `incomplete` but not read for that alone.
 **Context:** ADR-065 made model extraction run on every render by default (`extraction_mode = always`), and docs/03 FR-VERIFY-13 named `always` as the default. M3 shipped the engine-profile schema (#106) with `verification.extraction_mode` defaulting to `gated`, and the deployment's profile defaults followed it, while the `Structured (M4)` profile (#129) sets `always` explicitly. At the M4 replan (2026-10-16) the owner decided the schema default stays `gated` and docs/03 is amended to match (#148).
-**Decision:** `verification.extraction_mode` defaults to `gated`: the extraction backstop runs only on the beats a deterministic detector flagged (a risk category hit: possession, transfer, quantity, time, protected content) *[amended by ADR-249: a risk hit that became no claim, or protected content; a risk claim the detector normalized is checked without extraction]* or whose structural parse is incomplete (a `say` or `do` beat that declared nothing *[amended by ADR-248: a `say` beat; a `do` beat that declares nothing is a gesture and is not incomplete]*), and a deployment-set share of renders (`extraction_shadow_sample_rate`, 0.1) is a shadow sample: after the turn commits, the extraction runs over the beats gating skipped, under its own budget, and the claims it would have missed are recorded (`extraction_shadow`, reported by `GET /admin/evals/extraction-shadow`; FR-OBS-4). `always` remains a profile dial; the `Structured (M4)` profile sets it. Layers (a) and (b) always run, and every detected claim is checked; the guarantee and the measured rate are as ADR-065 states them (FR-VERIFY-13,14, NFR-QUAL-10).
+**Decision:** `verification.extraction_mode` defaults to `gated`: the extraction backstop runs only on the beats a deterministic detector flagged (a risk category hit: possession, transfer, quantity, time, protected content) *[amended by ADR-249: a risk hit that became no claim, or protected content; a risk claim the detector normalized is checked without extraction]* or whose structural parse is incomplete (a `say` or `do` beat that declared nothing *[amended by ADR-248: a `say` beat; a `do` beat that declares nothing is a gesture and is not incomplete]* *[amended by ADR-250: no longer read for that alone; it is reported]*), and a deployment-set share of renders (`extraction_shadow_sample_rate`, 0.1) is a shadow sample: after the turn commits, the extraction runs over the beats gating skipped, under its own budget, and the claims it would have missed are recorded (`extraction_shadow`, reported by `GET /admin/evals/extraction-shadow`; FR-OBS-4). `always` remains a profile dial; the `Structured (M4)` profile sets it. Layers (a) and (b) always run, and every detected claim is checked; the guarantee and the measured rate are as ADR-065 states them (FR-VERIFY-13,14, NFR-QUAL-10).
 **Consequences:**
 - A default structured story makes fewer model calls than ADR-065 assumed; the shadow sample measures what that costs in detection, per category, before an operator widens or narrows a story's mode.
 - docs/03 FR-VERIFY-13 and docs/02 §4.9 and the purpose table name `gated` as the default.
@@ -3223,11 +3225,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-248 — The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete
 
 **Status:** Accepted. Amends ADR-158.
+**Amended by:** ADR-250 — a person named in a `think` flags nothing, and `incomplete` alone sends a beat to no extraction.
 **Context:** #1137 (NFR-PERF-9: the first visible message within 3.5 s on Haiku). The P-12 breakdown (`docs/perf.md`) showed the first speaker's render flagged for gated extraction on every turn of every Haiku run, so its delivery waited for a second, serial `extraction_backstop` call (about 1.4 to 1.8 s). A capture of every call's prompt and answer (108 calls; owner-requested on 2026-12-06) showed why: the flags asked the render to declare what no proposition can say. `uncovered_mention` (#478) fired on a name said to its hearer ("Nothing happened that anyone needs to be worried about, Wren." with `addressee: Wren` declared), and on a non-person entity the story had picked up ("the gala", flagged even in the player's own question); `incomplete` fired on `do` beats that were gestures ("She glances sideways at Brann and Corin…"; 31 of 41 such beats declared nothing). A render steer asking for declarations in speech and gestures in `do` beats was measured and changed nothing (reverted, `docs/perf.md`). The owner chose, on 2026-12-06, to fix the gate: names said to their hearer, people only, and gestures.
 **Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`).
 - **A vocative is no reference.** In `say` and `think`, a person's name set off as said to them flags nothing and counts as no mention hit: after a comma and before the clause's end, a comma or a closing quote ("…, Wren." "I was there, Wren, same as you."), or opening a sentence with a comma after it ("Wren, listen.") when another name does not follow that comma (a list: "Brann, Corin and I left" is a reference). A possessive or contraction ("Ada's right") is a reference. A later mention of the same person in the beat still counts.
-- **Only a person's uncovered mention flags.** `uncovered_mention` flags a `say`/`think` beat only for an entity of kind `person` (`FLAGGED_MENTION_KINDS`); a place, item, organization, event or other entity named there with no covering claim is still a counted hit but flags nothing. What speech claims about owning, handing over, amounts and times is the risk detectors' (`RISK_CATEGORIES`) and flags as before. #478's case (a claim about a person: "Marcus and I were married once.") is unchanged.
-- **A gesture is not incomplete.** `incomplete` flags a `say` beat that declared no proposition, no longer a `do` beat (`STRUCTURED_CHANNELS`). A `do` beat's mentions are checked `present_at` claims, and its verbs are read by the detectors, as a narration beat's always were.
+- **Only a person's uncovered mention flags.** `uncovered_mention` flags a `say`/`think` beat *[amended by ADR-250: a `say` beat]* only for an entity of kind `person` (`FLAGGED_MENTION_KINDS`); a place, item, organization, event or other entity named there with no covering claim is still a counted hit but flags nothing. What speech claims about owning, handing over, amounts and times is the risk detectors' (`RISK_CATEGORIES`) and flags as before. #478's case (a claim about a person: "Marcus and I were married once.") is unchanged.
+- **A gesture is not incomplete.** `incomplete` flags a `say` beat that declared no proposition, no longer a `do` beat (`STRUCTURED_CHANNELS`). *[amended by ADR-250: `incomplete` is still reported, but it sends the beat to no extraction by itself]* A `do` beat's mentions are checked `present_at` claims, and its verbs are read by the detectors, as a narration beat's always were.
 
 **Alternatives considered:**
 - Steering the render to declare more (tried and measured, 2026-12-06): the flags held on 10 of 10 turns, and the added declarations were speech acts ("Ada states …") that resolve to nothing.
@@ -3260,3 +3263,21 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Props a speaker handles become entities of the story once their claim is canonized ("the glass"); a junk phrase that slips past `not_items` mints a junk item, as an extraction's can today (#481 tracks merging).
 - No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
 - Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged`, `::test_u_22__an_idiom_holds_nothing`, and `::test_u_22__all_declared` (a bare `do` possession claim flags nothing). `tests/scenario/test_s_extract_adversarial.py::test_s_extract_adversarial__m4[gated]` (the pocketed key is detected, checked, contradicted and repaired with no render extraction; the shadow sample reads both skipped beats) and `tests/integration/test_detection.py` (two tests now flag beat 1 by a `say` that declares nothing).
+
+### ADR-250 — Silent speech and private thoughts do not hold a line for extraction
+
+**Status:** Accepted. Amends ADR-158 and ADR-248.
+**Context:** #1137 (NFR-PERF-9). With ADR-248 and ADR-249 the whole turn on Haiku got faster (P-12 total p50 13.6 s, from 19 to 21 s), but the first delivery still waited for gated extraction on 10 of 10 turns (p50 4,626 ms, `3b7cd29a`, 2026-12-07), for two reasons only: a person named in the first speaker's private `think` (8 turns: "If Wren pushes, Corin will crack first.") and a `say` beat that declared no proposition (7 turns). The owner chose on 2026-12-07 to stop both ("Thoughts + silent speech").
+**Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`).
+- **A thought's person mention flags nothing.** `uncovered_mention` flags only a `say` beat (`MENTION_FLAG_CHANNELS`). A person named in a `think` is still counted (`entity_mention`) and the thought's declared claims, detector claims and protected content are checked as before.
+- **Silent speech is reported, not read.** A `say` beat that declared no proposition still carries `incomplete` in its detection (turn reports, P-12), but `incomplete` is `GATING_EXEMPT`: a beat goes to `gated` extraction only for another flag (a person named in speech that no claim covers, a risk hit that became no claim, protected content).
+
+**Alternatives considered:**
+- Keeping both: the first delivery waits on a second model call whenever Haiku leaves a line undeclared, which it does on most turns.
+- Thoughts only: the silent-speech flag alone held 7 of 10 turns.
+- Delivering before extraction and retracting: meets the target whatever the model declares, but a reader can see a line withdrawn.
+
+**Consequences:**
+- Under `gated`, an undeclared claim in speech about a place, an event or an item with no ownership, handover, amount or time word ("the gala went on until the lights went down") is no longer read by the model, and a false belief about a person in a private thought is not re-read. The shadow sample (ADR-158) measures what that misses; `always` (the `Structured (M4)` profile) reads every beat as before.
+- No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
+- Tests: `tests/test_u_22.py::test_u_22__silent_speech_and_private_thought_are_not_read` (a silent `say` and a `think` naming a person are skipped, a `say` naming one is read), `::test_u_22__uncovered_mention_flag` and `::test_u_22__only_a_person_mention_flags` (a `think` mention is counted, not flagged); `tests/integration/test_detection.py` (two tests flag beat 1 by a `say` naming a person).

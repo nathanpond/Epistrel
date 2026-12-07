@@ -54,6 +54,7 @@ SETTING_CAPABILITIES: Final[Mapping[str, str | None]] = {
     "object_lapse_minutes": None,
     "delivery": None,
     "speculate": None,
+    "early_delivery": None,
     "default_output_viewpoint": None,
     "ambiguous_retcon_timing": None,
     "backfill_conflict_policy": None,

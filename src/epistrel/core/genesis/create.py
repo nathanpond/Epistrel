@@ -993,6 +993,8 @@ def _settings(
         values["delivery"] = defaults.delivery  # #1112
     if defaults.speculate is not None:
         values["speculate"] = defaults.speculate  # #1117
+    if defaults.early_delivery is not None:
+        values["early_delivery"] = defaults.early_delivery  # #1164
     if defaults.illustration_mode is not None:
         values["illustration_mode"] = defaults.illustration_mode  # #265
     if defaults.max_auto_images_per_turn is not None:

@@ -106,6 +106,8 @@ class Part:
     beats: list[HistoryItem]
     message_part: str
     timeline_revision: int | None
+    continues: bool = False
+    """#1164 (ADR-258): the part is its primary's second, after its delivered lead."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +192,12 @@ def _value(found: Any) -> str | None:
 def _ending(row: Any, operation_id: str, speakers: Sequence[Mapping[str, Any]]) -> Ending | None:
     """The turn's ending (see the module docstring), ``None`` while it runs."""
     status, stage = _value(row.status), _value(row.turn_stage)
-    delivered = [str(e["character_id"]) for e in speakers if e.get("character_id") is not None]
+    # #1164: a first speaker's second stage (``continues``) is the same primary's, named once.
+    delivered = [
+        str(e["character_id"])
+        for e in speakers
+        if e.get("character_id") is not None and not e.get("continues")
+    ]
     ending_id = len(speakers) + 2
 
     def incomplete(reason: str) -> Ending:
@@ -278,6 +285,7 @@ async def _read(db: AsyncEngine, operation_id: str, viewpoint: str | None, row: 
                 timeline_revision=_revision(
                     row.timeline_revision if speaker is None else speaker.get("revision")
                 ),
+                continues=speaker is not None and bool(speaker.get("continues")),
             )
         )
     return Delivery(operation_id, seen, True, parts, ending)

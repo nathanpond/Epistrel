@@ -84,6 +84,8 @@ from epistrel.core.settings_schema import (
     CAST_LIMIT_MIN,
     DEFAULT_MAX_CHARACTERS_AT_START,
     DELIVERY_MODE_CONFLICT,
+    EARLY_DELIVERY_CONFLICT,
+    EARLY_DELIVERY_LEAD,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
     MAX_PRIMARIES_LIMIT,
     OBJECT_LAPSE_MINUTES_LIMIT,
@@ -92,6 +94,7 @@ from epistrel.core.settings_schema import (
     Delivery,
     DeploymentSettings,
     DirectiveSupport,
+    EarlyDelivery,
     IllustrationMode,
     PlayerView,
     PrimarySelection,
@@ -812,6 +815,13 @@ class StorySettingsDefaults(ScenarioModel):
     speculate: Annotated[Speculate | None, FieldClass.configuration, Use.story_setting] = None
     """Next-speaker speculation (#1117, ADR-240): ``off`` or ``on``. ``null`` leaves the
     story's default (``off``). No effect under Lite, so applied to every story."""
+    early_delivery: Annotated[EarlyDelivery | None, FieldClass.configuration, Use.story_setting] = (
+        None
+    )
+    """Early delivery of the first speaker's clean leading beats (#1164, ADR-258): ``off`` or
+    ``lead``. ``null`` leaves the story's default (the profile's: ``lead`` under the Interactive
+    preset with progressive delivery). No effect under Lite, so applied to every story.
+    ``lead`` without ``delivery = progressive`` is refused."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None
@@ -861,6 +871,11 @@ class StorySettingsDefaults(ScenarioModel):
             raise PydanticCustomError(
                 DELIVERY_MODE_CONFLICT,
                 "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        if self.early_delivery == EARLY_DELIVERY_LEAD and self.delivery != PROGRESSIVE_DELIVERY:
+            # #1164 (ADR-258): only a progressive turn delivers before it completes.
+            raise PydanticCustomError(
+                EARLY_DELIVERY_CONFLICT, "early_delivery 'lead' needs delivery 'progressive'"
             )
         return self
 

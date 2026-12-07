@@ -5,7 +5,9 @@
 as it settled (``progressive.observe_settles``). ``Probe.check`` then asserts the invariant of
 #1112: for every committed turn, the beats each primary had at its settle are its beats in the
 committed turn, event for event (kind, actor, and the stored payload but for the mentions the
-commit resolves), with no beat of a settled part dropped or added.
+commit resolves), with no beat of a settled part dropped or added. ``lead=True`` (#1164) forces
+``early_delivery = lead`` too: a first primary may settle as two parts (its lead, then the
+rest), both checked.
 """
 
 from __future__ import annotations
@@ -33,6 +35,10 @@ def _comparable(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in dumped.items() if k not in UNCOMPARED}
 
 
+def _first(part: progressive.Part) -> int:
+    return min(int(b.beat) for b in part.beats)
+
+
 @dataclass
 class Probe:
     """Each operation's parts as its last attempt settled them."""
@@ -42,8 +48,14 @@ class Probe:
     def observe(self, operation_id: str, part: progressive.Part) -> None:
         found = self.parts.setdefault(operation_id, [])
         # A new attempt (a rebase or a regeneration) settles again from the part it starts at
-        # (#1113: a progressive turn's committed stages are not settled again).
-        found[:] = [p for p in found if p.index < part.index]
+        # (#1113: a progressive turn's committed stages are not settled again). #1164: a first
+        # primary's second part (the rest after its lead) keeps its lead part.
+        found[:] = [
+            p
+            for p in found
+            if p.index < part.index
+            or (p.index == part.index and p.beats and part.beats and p.last < _first(part))
+        ]
         found.append(part)
 
     @property
@@ -100,14 +112,17 @@ class Probe:
 
 
 @contextmanager
-def forced_progressive(monkeypatch: pytest.MonkeyPatch) -> Iterator[Probe]:
+def forced_progressive(monkeypatch: pytest.MonkeyPatch, *, lead: bool = False) -> Iterator[Probe]:
     """Every structured turn in the block runs ``progressive`` (never a simultaneous one), its
-    settles recorded in the answered ``Probe``."""
+    settles recorded in the answered ``Probe``; with ``lead`` (#1164) under ``early_delivery =
+    lead``."""
 
     def forced(story: StorySettings, *, simultaneous: bool) -> bool:
         return not simultaneous
 
     monkeypatch.setattr(progressive, "is_progressive", forced)
+    if lead:
+        monkeypatch.setattr(progressive, "early_delivery_of", lambda *_: progressive.LEAD)
     probe = Probe()
     with progressive.observe_settles(probe.observe):
         yield probe

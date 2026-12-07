@@ -5534,6 +5534,14 @@ async def play(
     with its delivered lead as its whole part, filled once its second stage commits."""
     lead_state: list[progressive.Lead] = []
     """#1164: the first speaker's lead, once decided (``turn_report.multi.lead``)."""
+    lead_counted: list[bool] = []
+    """#1164: ``epistrel_progressive_lead_total`` counted for the turn (once, its first
+    attempt's decision: a regeneration decides again but is not counted again)."""
+
+    def count_lead(outcome: str) -> None:
+        if not lead_counted:
+            lead_counted.append(True)
+            progressive.count_lead(outcome)
 
     def kept_primaries() -> int:
         """#1164: how many primaries the committed speaker stages settled (a regeneration
@@ -7436,7 +7444,7 @@ async def play(
                     check, primary.id, read_k, rendered_k, replaced
                 )
                 lead_state[:] = [lead]
-                progressive.count_lead(lead.outcome())
+                count_lead(lead.outcome())
                 if lead_checked is not None:
                     # The lead commits inside the check, before the extraction (ADR-242: a
                     # delivered part is never edited).
@@ -7512,6 +7520,10 @@ async def play(
             outcomes = list(was.outcomes)
             next_beat = was.next_beat
             parts[:] = was.parts
+            if was.lead and parts:
+                # #1164: the first primary's part, as this attempt continues from it, is its
+                # delivered lead alone (its rest was dropped).
+                progressive.settled(op.operation_id, parts[-1])
             reconciliations[:] = was.reconciliations
             released[:] = was.released
             copy_scope = copy.deepcopy(was.copy_scope)
@@ -7684,7 +7696,7 @@ async def play(
                         )
                     else:
                         if progressive_turn and k == 0 and early == progressive.OFF:
-                            progressive.count_lead(progressive.STOP_OFF)
+                            count_lead(progressive.STOP_OFF)
                         checked_k = await check_turn(
                             db, models, story_id, read_k, rendered_k, **check_kwargs
                         )

@@ -215,6 +215,7 @@ EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k bench
 - With `incomplete` renders (a `say` that declares no proposition), gated extraction reads each render before its speaker settles. The first delivery then waits on two calls (render and `extraction_backstop`), and the gaps double.
 - Under `whole` the first delivery is the finished response. The one-primary rows sit above Phase 0 because of the host load. On the CI-default run on the same host (1.0 s per call, 3 turns), the same rows were 7.8 s (`whole`) and 2.5 s (`progressive`), and the three-primary progressive first delivery was 2.6 s.
 - The paid run on `claude-haiku-5-5` (`test_p_12__haiku`, `live_model`) is reported on #1130.
+- Since #1164 (ADR-258) the Interactive preset delivers the first speaker's clean lead before its render's extraction (`early_delivery: lead`). The rows above predate it. Each P-12 season now records how many measured turns delivered a lead (`leads` in the JSON, "Leads delivered" on the scenarios page); the benchmark's `complete` renders are one `say` each, so a lead there is the whole render and the figures do not move.
 
 **Paid runs on `claude-haiku-5-5`** (`test_p_12__haiku`; Interactive, `delivery: progressive`, three primaries, 1 warm-up then 10 measured turns, api.anthropic.com from the same Mac; embeddings on the stub). NFR-PERF-9 is measured here, not CI-gated.
 

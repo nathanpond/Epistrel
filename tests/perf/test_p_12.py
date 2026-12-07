@@ -71,7 +71,11 @@
   pooled over every measured turn, and pooled without the stress case, which NFR-PERF-9 is
   judged on (recorded, not failed). Report: ``build/perf/p_12_haiku_scenarios.{json,md}``.
   ``EPISTREL_TEST_P12_SCENARIOS`` (comma-separated keys) plays a subset. Run as above, with
-  ``-k haiku_scenarios`` (``docs/perf.md``).
+  ``-k haiku_scenarios`` (``docs/perf.md``). #1164 (ADR-258): Interactive defaults to
+  ``early_delivery: lead``, so each season also records how many measured turns delivered the
+  first speaker's lead early and why the others did not (``Season.leads``, the turn report's
+  ``multi.lead``); a speaker's settle time is its last part's (a lead and the rest after it are
+  one speaker), so the gaps stay one per later speaker.
 - ``test_p_12__haiku_scenarios_estimate`` (free; PR CI runs it): the same scenarios on the stub
   at 0 s, each character's render answering its ``Member.reply``. It prints each scenario's and
   the whole run's model calls and estimated tokens and dollars (as ``test_p_12__haiku_estimate``
@@ -381,6 +385,10 @@ class Season:
     its stage committed (``serial_before``)."""
     traces: list[TurnTrace] = field(default_factory=list)
     """Per measured turn, with a ``CallLog``: its timeline (#1137)."""
+    leads: list[str] = field(default_factory=list)
+    """#1164: per measured progressive turn, ``delivered`` when it delivered the first speaker's
+    lead early, else the report's stop code (``multi.lead.stop``; ``off`` with no lead
+    report)."""
 
     def summary(self) -> dict[str, Any]:
         gaps = [g for turn in self.gaps_ms for g in turn]
@@ -400,6 +408,11 @@ class Season:
             "total_ms": _percentiles(self.total_ms),
             "problems": self.problems,
             "calls_before_first_delivery": self.calls_before_first,
+            "leads": {
+                "delivered": self.leads.count(progressive.DELIVERED),
+                "turns": len(self.leads),
+                "stops": {c: self.leads.count(c) for c in sorted(set(self.leads))},
+            },
             "samples": {"first_ms": self.first_ms, "total_ms": self.total_ms},
             "turn_traces": [t.document() for t in self.traces],
         }
@@ -485,16 +498,18 @@ async def _season(
     each turn started before its first delivery. ``says`` are the player's lines: the warm-up's
     first, then one per measured turn, repeating from the start when there are fewer."""
     found = Season(delivery=delivery, primaries=scenario.primaries)
-    settles: dict[str, list[float]] = {}
+    settles: dict[str, dict[int, float]] = {}
     first_calls: list[int] = []
     first_speaker: list[str | None] = []
 
     def observe(operation_id: str, part: progressive.Part) -> None:
-        times = settles.setdefault(operation_id, [])
-        times.append(time.perf_counter())
-        if len(times) == 1:
+        # #1164: a speaker's settle is its last part's (its lead, then the rest after it).
+        times = settles.setdefault(operation_id, {})
+        first = not times
+        times[part.index] = time.perf_counter()
+        if first:
             first_speaker.append(scenario.names.get(part.character_id or "", None))
-        if len(times) == 1 and stub is not None and part.character_id is not None:
+        if first and stub is not None and part.character_id is not None:
             first_calls.append(serial_before(stub, scenario, part.character_id))
 
     async def turn(n: int) -> dict[str, Any] | None:
@@ -544,9 +559,18 @@ async def _season(
             assert isinstance(first, int), report
             found.first_ms.append(first)
             found.total_ms.append(round(total, 1))
-            times = next(iter(settles.values()), [])
+            times = [t for _, t in sorted(next(iter(settles.values()), {}).items())]
             found.gaps_ms.append([round((b - a) * 1000, 1) for a, b in pairwise(times)])
             found.calls_before_first.extend(first_calls)
+            if delivery == progressive.PROGRESSIVE:
+                lead = (report.get("multi") or {}).get("lead")
+                found.leads.append(
+                    progressive.STOP_OFF
+                    if lead is None
+                    else progressive.DELIVERED
+                    if lead["delivered"]
+                    else str(lead["stop"])
+                )
             if calls is not None:
                 assert calls.delivered_ms is not None, "no first delivery observed"
                 trace = TurnTrace(
@@ -948,6 +972,8 @@ async def test_p_12__haiku(
         f"| {gap and gap['mean']} | {summary['total_ms']['p50'] if season.total_ms else None} / "
         f"{summary['total_ms']['p90'] if season.total_ms else None} | {tokens['input']:.0f} "
         f"| {tokens['output']:.0f} | {document['usd']} | {verdict} |\n\n"
+        f"Leads delivered early (#1164): {summary['leads']['delivered']} of "
+        f"{summary['leads']['turns']} turns; stops {summary['leads']['stops']}.\n\n"
         "## Calls before the first delivery (#1137)\n\n"
         "Times are ms from the request; `…`: still running at the first delivery. "
         "Labels are `stage:purpose(speaker)`.\n\n" + breakdown(season.traces)
@@ -1033,8 +1059,8 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
         f"NFR-PERF-9 (p50 ≤ {BOUND_MS} ms) is judged on the pooled p50 excluding the stress case.",
         "",
         "| Scenario | Primaries | Turns | First delivery p50 / p90 (ms) | Total p50 (ms) "
-        "| Input tokens | Output tokens | USD | Problems |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Leads delivered | Input tokens | Output tokens | USD | Problems |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for row in found["scenarios"]:
         first = row["season"]["first_delivery_ms"]
@@ -1043,6 +1069,7 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
         lines.append(
             f"| {label} | {row['primaries']} | {row['season']['turns']} "
             f"| {first and first['p50']} / {first and first['p90']} | {total and total['p50']} "
+            f"| {row['season']['leads']['delivered']} / {row['season']['leads']['turns']} "
             f"| {row['tokens']['input']:.0f} | {row['tokens']['output']:.0f} | {row['usd']} "
             f"| {len(row['season']['problems'])} |"
         )
@@ -1050,7 +1077,8 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
         pooled = found[name]
         lines.append(
             f"| **pooled, {label}** | — | {pooled and pooled['turns']} "
-            f"| **{pooled and pooled['p50']}** / {pooled and pooled['p90']} | — | — | — | — | — |"
+            f"| **{pooled and pooled['p50']}** / {pooled and pooled['p90']} | — | — | — | — | — "
+            "| — |"
         )
     tokens = found["tokens"]
     skipped = found["skipped"]

@@ -8,7 +8,8 @@ stand-in gives each turn ten story minutes (``STORY_MINUTES_PER_TURN``): with
   not hold it is still contradicted and repaired; past the window, or once the scene has moved
   elsewhere, "the tray" names nothing tracked, so a fresh tray is minted and the claim is novel.
   The old tray and its fact stay (invariant 6).
-- A new fact about the tray restarts its window.
+- A new fact about the tray restarts its window, and so does a claim that only restates canon
+  (``supported``); a rewind drops such a restatement with its turn.
 - A named or owned object never lapses, nor one a pending directive names.
 - A rewind computes lapse from its own timeline: with the minting turn truncated, the tray's
   facts are not current, so it lapses.
@@ -241,6 +242,128 @@ async def test_without_a_new_fact_the_window_passes(
         kind, _ = await _verdict(engine, story)
         assert kind == "novel"
         assert len(await trays(engine, story)) == 2
+
+
+async def _restate(client: Any, engine: AsyncEngine, stub: Any, story: str, wren: str) -> None:
+    """A turn whose only claim repeats canon: Maren still holds the tray (``supported``)."""
+    await _turn(client, stub, story, wren, FIRST, HOLDS)
+    kind, _ = await _verdict(engine, story)
+    assert kind == "supported"
+
+
+async def test_a_restated_claim_restarts_the_window(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """Window 15: the tray's only fact is three turns (30 minutes) old, but each turn since
+    restated it (``supported``, no new fact), so it is still tracked: the denial is
+    contradicted and no fresh tray is minted."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        stub = epistrel.models.stub
+        await _window(client, story, 15)
+        tray = await _minted_tray(client, engine, stub, story, ids["Wren"])
+        for _ in range(3):
+            await _restate(client, engine, stub, story, ids["Wren"])
+        facts = await rows(
+            engine,
+            "SELECT f.id FROM facts f JOIN propositions p ON p.id = f.proposition_id "
+            "WHERE f.story_id = :s AND p.object_id = :t",
+            s=story,
+            t=tray,
+        )
+        assert len(facts) == 1  # restating wrote nothing
+
+        # The decision reads the restating turns through the read set, and the commit-time
+        # re-check sees them leave the timeline.
+        head = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                               s=story))[0].n)  # fmt: skip
+        read_set = StructuredReadSet()
+        read_set.start_attempt()
+        async with engine.connect() as conn:
+            index = await load_index(conn, story)
+            gone = await lapse.lapsed(
+                conn, story, index, position=(head, 0), lookup=KeyedLookup(conn, read_set)
+            )
+        assert tray not in gone
+        assert any(t == "operations" for t, _ in read_set.retrieved)
+        op = _Op(read_set)
+        async with engine.connect() as conn:
+            assert await lapse.recheck(conn, op)  # type: ignore[arg-type]
+        last = await rows(
+            engine,
+            "SELECT operation_id FROM operations WHERE story_id = :s AND kind = 'turn' "
+            "AND status = 'committed' ORDER BY narrative_turn DESC LIMIT 1",
+            s=story,
+        )
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE operations SET membership = 'dormant' WHERE operation_id = :o"),
+                {"o": last[0].operation_id},
+            )
+        async with engine.connect() as conn:
+            assert not await lapse.recheck(conn, op)  # type: ignore[arg-type]
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE operations SET membership = 'active' WHERE operation_id = :o"),
+                {"o": last[0].operation_id},
+            )
+
+        await _turn(client, stub, story, ids["Wren"], LATER, NOT_HOLDING)
+        kind, _ = await _verdict(engine, story)
+        assert kind == "contradicted"
+        assert [str(t.id) for t in await trays(engine, story)] == [tray]
+
+
+async def test_a_fork_keeps_its_restatements(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """Window 15: forked after three restating turns, the fork's copied turns restate its own
+    tray (ids remapped), so there too the denial is contradicted and nothing new is minted."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        stub = epistrel.models.stub
+        await _window(client, story, 15)
+        await _minted_tray(client, engine, stub, story, ids["Wren"])
+        for _ in range(3):
+            await _restate(client, engine, stub, story, ids["Wren"])
+        head = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                               s=story))[0].n) - 1  # fmt: skip
+        fork = await client.post(f"/stories/{story}/fork", json={"at_turn": head}, headers=WRITE)
+        assert fork.status_code == 201, fork.text
+        forked = fork.json()["story_id"]
+        (wren,) = await rows(
+            engine, "SELECT id FROM characters WHERE story_id = :s AND name = 'Wren'", s=forked
+        )
+        (tray,) = await trays(engine, forked)
+        await _turn(client, stub, forked, str(wren.id), LATER, NOT_HOLDING)
+        kind, _ = await _verdict(engine, forked)
+        assert kind == "contradicted"
+        assert [str(t.id) for t in await trays(engine, forked)] == [str(tray.id)]
+
+
+async def test_a_rewind_drops_a_restatement(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """Window 15: minted, then a restating turn, truncated away. The replacement turn is idle,
+    and the next (20 minutes after the only fact) sees no restatement on its timeline (the
+    truncated turn's is no longer active), so the tray lapsed and the denial is novel."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        stub = epistrel.models.stub
+        await _window(client, story, 15)
+        tray = await _minted_tray(client, engine, stub, story, ids["Wren"])
+        kept = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                               s=story))[0].n) - 1  # fmt: skip
+        await _restate(client, engine, stub, story, ids["Wren"])
+        cut = await client.post(f"/stories/{story}/truncate", json={"to_turn": kept}, headers=WRITE)
+        assert cut.status_code == 200, cut.text
+        await _turn(client, stub, story, ids["Wren"], "Maren hums.")
+        await _turn(client, stub, story, ids["Wren"], LATER, NOT_HOLDING)
+        kind, _ = await _verdict(engine, story)
+        assert kind == "novel"
+        found = [str(t.id) for t in await trays(engine, story)]
+        assert len(found) == 2
+        assert tray in found
 
 
 async def test_an_owned_or_named_object_never_lapses(

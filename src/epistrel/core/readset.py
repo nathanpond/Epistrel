@@ -70,6 +70,7 @@ if TYPE_CHECKING:
     from epistrel.core.membership import Position, Through
     from epistrel.core.projections.structured import ProfileView, RelationshipView, SceneView
     from epistrel.core.propositions.registry import Registry
+    from epistrel.core.resolution.restated import Restatement
     from epistrel.core.verify.rules import OwnedValue
 
 logger = logging.getLogger(__name__)
@@ -770,6 +771,21 @@ class KeyedLookup:
             self.retrieved(CANON_TABLE, row.id, row.tx_from)
         return rows
 
+    async def restatements(
+        self, story_id: str, entity_ids: Sequence[str], *, before_turn: int
+    ) -> list[Restatement]:
+        """The active committed turns before ``before_turn`` whose claims restated canon
+        naming any of ``entity_ids`` (``core.resolution.restated``, one statement), each
+        recorded as a retrieved row (``operations``, versioned by its membership): a mention
+        that restarts a lapse window (FR-VERIFY-16, #1160), revalidated like ``mentions`` by
+        ``core.resolution.lapse.recheck``."""
+        from epistrel.core.resolution import restated
+
+        rows = await restated.restatements(self.conn, story_id, entity_ids, before_turn=before_turn)
+        for row in rows:
+            self.retrieved(OPERATIONS_TABLE, row.operation_id, row.version)
+        return rows
+
     def retrieved(self, table: str, row_id: str, version: str | datetime) -> None:
         """Record a row read as generation context only (semantic retrieval): not keyed."""
         self.read_set.record_retrieved(table, row_id, version)
@@ -1010,6 +1026,7 @@ CANON_TABLE = "facts"
 PROFILE_TABLE = "profile"
 RELATIONSHIPS_TABLE = "relationships"
 SCENE_TABLE = "scene"
+OPERATIONS_TABLE = "operations"
 """The ``Retrieved.table`` names of a canon or projection read made as context through
 ``KeyedLookup``."""
 
@@ -1233,6 +1250,7 @@ __all__ = [
     "COMMIT_REVISION_SETTING",
     "EMPTY_RESULT",
     "KEYED_READERS",
+    "OPERATIONS_TABLE",
     "PROFILE_TABLE",
     "READSET_MAX_KEYS",
     "REBASE_CHECKS",

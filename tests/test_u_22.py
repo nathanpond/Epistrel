@@ -908,7 +908,28 @@ def _declared(obj: str, *, relation: str = "polishes", extracted: bool = False) 
         ("a chance", None),  # an idiom's head (ADR-249)
         ("a stranger", None),  # an open phrase
         ("an unknown man", None),
-        ("a tray at the gala", None),  # a clause
+        # A trailing place or time phrase is dropped (#1160)
+        ("a tray at the gala", "the tray"),
+        ("the tray on the counter", "the tray"),
+        ("a lantern by the door", "the lantern"),
+        ("a tray during the feast", "the tray"),
+        ("a tray on the innkeeper's table", "the tray"),
+        ("a tray from the kitchen early", "the tray"),
+        ("the inside pocket", "the inside pocket"),  # a preposition as the head's adjective
+        # ...but never an "of" phrase, a clause, an empty or numeric phrase, or a head the
+        # other rules refuse
+        ("a piece of cake", None),
+        ("a tray of ale", None),
+        ("the tray she dropped at the gala", None),
+        ("a tray at the gala that the innkeeper hosted", None),
+        ("a tray at", None),
+        ("a tray in 1920", None),
+        ("a few coins on the table", None),
+        ("a coin on the table", None),
+        ("a chance at glory", None),
+        ("a stranger at the door", None),
+        ("the old silver serving tray on the counter", None),
+        ("the blame for the spilled tray", None),
         ("the tray", "the tray"),  # ADR-251's definite object, unchanged
     ],
 )
@@ -1006,7 +1027,8 @@ def test_u_22__what_never_lapses() -> None:
 def test_u_22__the_lapse_window_and_scene() -> None:
     """The window is ``object_lapse_minutes`` or more story minutes since the last mention; a
     clock that runs back passes nothing; the scene ended when both places are known and
-    differ; the last mention is the latest (turn, beat), none when nothing names it."""
+    differ; the last mention is the latest (turn, beat) of a fact or a restating turn, none when
+    no fact names it."""
     assert not lapse.window_passed(600, 659, 60)
     assert lapse.window_passed(600, 660, 60)
     assert lapse.window_passed(600, 661, 60)
@@ -1028,6 +1050,12 @@ def test_u_22__the_lapse_window_and_scene() -> None:
     ]
     assert lapse.last_mention(found) == (5, 2)
     assert lapse.last_mention([_mention(narrative_turn=None, beat=None)]) == (0, 0)
+    # A later turn that restated canon about it is a mention too (read as its first beat); with
+    # no current fact naming it, a restatement does not keep it.
+    assert lapse.last_mention(found, 7) == (7, 0)
+    assert lapse.last_mention(found, 4) == (5, 2)
+    assert lapse.last_mention(found, 5) == (5, 2)
+    assert lapse.last_mention([], 7) is None
 
 
 @pytest.mark.part("M12", "FR-VERIFY-16")

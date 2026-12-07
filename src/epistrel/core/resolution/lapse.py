@@ -26,16 +26,18 @@ Places, events, people and any entity no turn minted never lapse.
 **When.** A candidate lapses at the first of:
 
 - **the window**: its last mention (the latest current fact naming it, at the turn and beat it
-  was written) is ``object_lapse_minutes`` (a story setting, default 60) or more story minutes
-  before the turn, on the world clock (``TimeBasis.at``: the stand-in's ten minutes a turn
-  when the clock is off). Each new mention restarts it;
+  was written, or the latest active turn whose claims restated canon about it, a ``supported``
+  verdict: ``core.resolution.restated``) is ``object_lapse_minutes`` (a story setting,
+  default 60) or more story minutes before the turn, on the world clock (``TimeBasis.at``:
+  the stand-in's ten minutes a turn when the clock is off). Each new mention restarts it;
 - **the scene's end**: the scene's place as the turn starts is known and is not the place of
   the scene at the turn of its last mention (nobody present now is where it was last seen);
 - **nothing names it**: no current fact names it (its claims were rewound, truncated or are
   not in this fork's history).
 
 **Concurrency** (FR-CONC-4,16). The reads (the facts naming each candidate, through
-``KeyedLookup.mentions``; the scenes, through ``KeyedLookup.scene``) are recorded in the turn's
+``KeyedLookup.mentions``; the turns restating them, through ``KeyedLookup.restatements``; the
+scenes, through ``KeyedLookup.scene``) are recorded in the turn's
 read set as retrieved rows, and each decision is remembered with the read set. ``recheck`` (a
 ``REBASE_CHECKS`` entry) recomputes every decision the current attempt made against current
 state, the current ``object_lapse_minutes`` included, and regenerates the turn when one
@@ -159,12 +161,15 @@ def scene_ended(last_place: str | None, current_place: str | None) -> bool:
     return last_place is not None and current_place is not None and last_place != current_place
 
 
-def last_mention(found: Sequence[Mention]) -> tuple[int, int] | None:
+def last_mention(found: Sequence[Mention], restated: int | None = None) -> tuple[int, int] | None:
     """The latest ``(turn, beat)`` of ``found`` (a version written outside a turn reads as
-    turn 0), or ``None`` when nothing names the object."""
+    turn 0) and of ``restated`` (the latest turn whose claims restated canon about the object,
+    read as its first beat: a verdict records no beat), or ``None`` when no current fact names
+    the object (a restatement of a fact no longer current does not keep it)."""
     if not found:
         return None
-    return max((f.narrative_turn or 0, f.beat or 0) for f in found)
+    latest = max((f.narrative_turn or 0, f.beat or 0) for f in found)
+    return latest if restated is None else max(latest, (restated, 0))
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +261,10 @@ async def lapsed(
     for row in rows:
         for name in row.names:
             by_entity.setdefault(name, []).append(row)
+    restated: dict[str, int] = {}
+    for again in await lookup.restatements(story_id, ids, before_turn=turn):
+        for name in again.names:
+            restated[name] = max(restated.get(name, 0), again.narrative_turn)
     directed = await _directed(conn, story_id, ids)
     now = basis.at((turn, 0))
     out: set[str] = set()
@@ -264,7 +273,7 @@ async def lapsed(
         mentions = by_entity.get(entity, [])
         if entity in directed or important(mentions, OWNS):
             continue
-        last = last_mention(mentions)
+        last = last_mention(mentions, restated.get(entity))
         if last is None or window_passed(basis.at(last), now, minutes):
             out.add(entity)
         else:

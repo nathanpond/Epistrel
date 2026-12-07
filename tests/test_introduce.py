@@ -214,7 +214,8 @@ def left(
         ("a stranger", None),  # an open phrase
         ("a dozen eggs", None),
         ("an unknown man", None),
-        ("a tray at the gala", None),  # a clause
+        ("a tray at the gala", "the tray"),  # #1160: a trailing place phrase is dropped
+        ("the tray she dropped at the gala", None),  # a clause
         ("Ohio", None),  # no determiner
         ("the long winter of the war", None),  # too long
         ("what happened at the gala", None),

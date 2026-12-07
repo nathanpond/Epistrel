@@ -110,6 +110,7 @@ from epistrel.core import (
     summary_port,
     timeline_effects,
     turn_gate,
+    turn_memo,
 )
 from epistrel.core import importing as story_importing
 from epistrel.core.commit import boundary as _boundary  # noqa: F401 - registers #154
@@ -587,6 +588,7 @@ class Operation:
             self.turn_stage,
         )
         self.status = OperationStatus.IN_FLIGHT
+        turn_memo.forget_bound()  # #1137: the next stage reads the story as this one left it
 
     @classmethod
     async def resumed(cls, db: Database, operation_id: str) -> Operation | None:
@@ -662,6 +664,8 @@ class Operation:
         async with self._connection() as conn:
             async with conn.begin():
                 result = await self._read_phase(conn, read)
+            # #1137: a read the turn shares from here is taken after the capture.
+            turn_memo.forget_bound()
             # The insert runs after the snapshot, read committed: its foreign-key check locks
             # the story row, which a REPEATABLE READ transaction cannot do once a concurrent
             # commit has updated it.
@@ -777,6 +781,7 @@ class Operation:
         async with self._connection() as conn:
             async with conn.begin():
                 result = await self._read_phase(conn, read)
+            turn_memo.forget_bound()  # #1137: as at ``begin``
             async with conn.begin():
                 await conn.execute(
                     update(operations)
@@ -843,6 +848,8 @@ class Operation:
                 .where(operations.c.operation_id == self.operation_id)
                 .values(config_revisions=self.config_revisions)
             )
+        # #1137: a re-check (and what follows it) reads under the configuration just captured.
+        turn_memo.forget_bound()
         return moved
 
     def use_read_set(self, source: ReadSetSource) -> None:
@@ -998,6 +1005,7 @@ class Operation:
             raise
         self.status = OperationStatus.COMMITTED
         self._continuing = False
+        turn_memo.forget_bound()  # #1137: the story moved
         if self.kind is OperationKind.TURN:
             # The turn's atomic commit (NFR-PERF-3; #76), as P-03 times it.
             stages.observe("commit", time.perf_counter() - started)

@@ -23,6 +23,8 @@ from sqlalchemy import Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from epistrel.core import membership
+
 VERDICT_SECTIONS: tuple[str, ...] = ("verify", "verify_follow_up")
 """The ``turn_report`` sections that list a turn's verdicts (the orchestrator's
 ``eval_hooks.VERDICT_SECTIONS``; Core does not import the orchestrator)."""
@@ -44,7 +46,7 @@ class Restatement:
 
 
 _QUERY = text(
-    "SELECT o.operation_id, o.narrative_turn, o.membership_tx, o.committed_at, "
+    "SELECT o.operation_id, o.narrative_turn, o.membership, o.membership_tx, o.committed_at, "
     "p.subject_id, p.object_id, p.object_set "
     "FROM operations o "
     "CROSS JOIN LATERAL jsonb_array_elements("
@@ -58,7 +60,7 @@ _QUERY = text(
     "THEN v.verdict->'evidence_ids' ELSE '[]'::jsonb END) AS e(pid) "
     "JOIN propositions p ON p.id = e.pid "
     "WHERE o.story_id = :story AND o.kind = 'turn' AND o.status = 'committed' "
-    "AND o.membership = 'active' AND o.narrative_turn >= :since AND o.narrative_turn < :turn "
+    "AND o.narrative_turn >= :since AND o.narrative_turn < :turn "
     "AND v.verdict->>'kind' = ANY(:kinds) "
     "AND (p.subject_id = ANY(:ids) OR p.object_id = ANY(:ids) OR p.object_set ?| :ids) "
     "ORDER BY o.narrative_turn, o.operation_id"
@@ -96,6 +98,8 @@ async def restatements(
     )
     by_op: dict[str, tuple[int, str, set[str]]] = {}
     for row in rows:
+        if not membership.row_active(row.operation_id, row.membership):
+            continue  # a truncated or swapped-out turn (read through the helper, #130)
         named = {str(row.subject_id)}
         if row.object_id is not None:
             named.add(str(row.object_id))

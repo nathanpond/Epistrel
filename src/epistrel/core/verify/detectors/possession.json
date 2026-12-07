@@ -1,7 +1,7 @@
 {
   "category": "possession",
   "language": "en",
-  "description": "Possession language (FR-VERIFY-13 (b)): the subject comes to hold the item. holds(subject = the nearest mention before the verb, else the beat's actor; object = the nearest mention after it). ADR-249 (#1137): when no tracked item follows the verb, a definite noun phrase after it (\"her glass\", \"the tray\") names an item the turn may mint (#479), and a phrase whose head is in `not_items` is no possession at all (\"holds her gaze\", \"lifts her chin\", \"takes a slow sip\"): no claim and no flag. The transfer table reads the same list.",
+  "description": "Possession language (FR-VERIFY-13 (b)): the subject comes to hold the item. holds(subject = the nearest mention before the verb, else the beat's actor; object = the nearest mention after it). ADR-249 (#1137): when no tracked item follows the verb, a definite noun phrase after it (\"her glass\", \"the tray\") names an item the turn may mint (#479), and a phrase whose head is in `not_items` is no possession at all (\"holds her gaze\", \"lifts her chin\", \"takes a slow sip\"): no claim and no flag. The transfer table reads the same list. ADR-257 (#1137): `requests` lists the forms of a request or an offer, which state no change of hands: a base-form verb (\"hand\", not \"hands\") in a `say` or `think` beat is no possession or transfer claim and flags nothing when its clause holds one of `offers` before it (\"I'll throw in the wick\", \"can you hand me…\"), opens with one of `openers` (\"let me take that\"), or opens the sentence or quotation after `leads` only (\"please\", \"just\", \"don't\") and a comma-set address (\"Dov, hand me the lantern\"; an imperative), or follows one of `coordinators` after such a verb (\"hand me the map and hold the lantern\"). An imperative led by a `handover` word (\"Here, take it\") is an act happening now and is read as before.",
   "predicate": "holds",
   "roles": {
     "subject": "before",
@@ -117,6 +117,73 @@
     "wage",
     "wages"
   ],
+  "requests": {
+    "leads": [
+      "alright",
+      "and",
+      "come",
+      "do",
+      "don't",
+      "fine",
+      "go",
+      "just",
+      "look",
+      "never",
+      "not",
+      "now",
+      "oh",
+      "ok",
+      "okay",
+      "on",
+      "please",
+      "quick",
+      "quickly",
+      "so",
+      "sure",
+      "then",
+      "well",
+      "yes"
+    ],
+    "openers": [
+      "let me",
+      "let us",
+      "let's"
+    ],
+    "offers": [
+      "allow me to",
+      "can you",
+      "can't you",
+      "could you",
+      "i am going to",
+      "i am gonna",
+      "i can",
+      "i could",
+      "i will",
+      "i would",
+      "i'd",
+      "i'll",
+      "i'm going to",
+      "i'm gonna",
+      "shall i",
+      "should i",
+      "want me to",
+      "we can",
+      "we could",
+      "we will",
+      "we'll",
+      "will you",
+      "won't you",
+      "would you"
+    ],
+    "coordinators": [
+      "and",
+      "or",
+      "then"
+    ],
+    "handover": [
+      "here"
+    ]
+  },
   "lemmas": [
     {
       "lemma": "pocket",

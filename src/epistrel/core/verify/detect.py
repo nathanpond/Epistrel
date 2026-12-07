@@ -37,6 +37,10 @@ its prose was declared. ``detect_render(beats, …)`` (once per render, every be
   ``DetectionEnv.states``): then it is that State's ``state_value`` claim
   (``core.states.verify.state_claim``). A negation cue back to the clause start makes a claim
   ``negated``; a question, a conditional or a modal suppresses the clause (nothing is asserted).
+  So does a request or an offer in a ``say`` or ``think`` beat (ADR-257, ``_requested``): a
+  possession or transfer verb in its base form asked for ("Hand me the lantern", "Dov, hold
+  this", "let me take that", "can you pass the salt") or offered ("I'll throw in the wick")
+  states no change of hands; "Here, take it" is a handover happening now and is read as before.
   A word the tables list is a noun, not a verb, after a determiner or a possessive ("her
   pocket"). A hit whose argument is an unresolved common noun ("the key" with no such entity) is
   noise and never becomes a claim: only resolved-entity and literal sketches proceed.
@@ -55,7 +59,8 @@ survives verification.
 hit became no proposition, or found protected content (ADR-249: a risk claim that normalized is
 checked like any claim, so it is not also sent to extraction; an ownership or handover verb's
 untracked definite object, "her glass", is minted as #479 mints an extraction's, and an idiom,
-"holds her gaze", claims nothing); when it
+"holds her gaze", claims nothing; ADR-257: a request or an offer, "Hand me the lantern", is no
+hit that flags); when it
 is a ``say`` beat (ADR-250: not a ``think``) with an uncovered person mention
 (``UNCOVERED_MENTION``, #478: a
 named person who is not the speaker and whom no declared proposition or detector claim of the
@@ -706,6 +711,8 @@ class _Beat:
     sketches: list[tuple[str, ClaimSketch, tuple[int, int]]] = field(default_factory=list)
     givers: dict[int, str] = field(default_factory=dict)
     """#519: a transfer sketch's giver, by its index in ``sketches``."""
+    requests: set[int] = field(default_factory=set)
+    """ADR-257: the token indices of verbs read as a request or an offer (no claim, no flag)."""
 
     def hit(self, category: str) -> None:
         self.hits[category] = self.hits.get(category, 0) + 1
@@ -880,6 +887,73 @@ def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
     return "the " + " ".join(words) if definite else None
 
 
+REQUEST_CATEGORIES: frozenset[str] = frozenset({"possession", "transfer"})
+"""ADR-257 (#1137): the verb tables whose verb in a request or an offer claims nothing."""
+REQUEST_CHANNELS: frozenset[str] = frozenset({"say", "think"})
+"""ADR-257: the channels whose words are the speaker's own, so a request or an offer is theirs.
+A ``do`` beat's bare verb ("take the lantern", a player's input) is the act itself."""
+_QUOTES = frozenset('"“”')
+
+
+@cache
+def _requests() -> Mapping[str, frozenset[str]]:
+    """ADR-257: the possession table's ``requests`` word lists (leads, openers, offers,
+    coordinators, handover)."""
+    raw: Mapping[str, Sequence[str]] = _table("possession").get("requests", {})
+    return {k: frozenset(v) for k, v in raw.items()}
+
+
+def _utterance(beat: _Beat, at: int) -> int:
+    """The index of the first token of ``tokens[at]``'s sentence, or of the quotation it is in
+    when one opens inside the sentence (``she says, "Hand me…"``)."""
+    sentence = beat.tokens[at].sentence
+    i = at
+    while i > 0 and beat.tokens[i - 1].sentence == sentence:
+        if any(c in _QUOTES for c in beat.text[beat.tokens[i - 1].end : beat.tokens[i].start]):
+            break
+        i -= 1
+    return i
+
+
+def _requested(beat: _Beat, lemma: Lemma, start: int, end: int, at: int) -> bool:
+    """ADR-257 (#1137): whether the verb at ``tokens[at]`` is asked for or offered, not done: a
+    base form (``lemma.lemma``: "hand", never "hands" or "handed") whose clause holds an offer
+    or a question asking for it before it ("I'll throw in the wick", "can you hand me…"), opens
+    with an opener ("let me take that"), or that opens its sentence or quotation with only
+    leads ("please", "just", "don't") and comma-set capitalized address ("Dov, hand me…")
+    before it: an imperative. An imperative led by a handover word ("Here, take it") is an act
+    happening now, not a request. A base form right after a coordinator follows an earlier
+    request of its sentence ("hand me the map and hold the lantern")."""
+    if " ".join(beat.text.casefold()[start:end].split()) != lemma.lemma:
+        return False
+    cues = _requests()
+    token = beat.tokens[at]
+    first = _utterance(beat, at)
+    clause = [t.word for t in beat.tokens[first:at] if t.clause == token.clause]
+    if any(_phrase_in(clause, p) for p in cues.get("offers", ())):
+        return True
+    leads = cues.get("leads", frozenset())
+    k = 0
+    while k < len(clause) and clause[k] in leads:
+        k += 1
+    opened = clause[k:]
+    if any(opened[: len(p.split())] == p.split() for p in cues.get("openers", ())):
+        return True
+    joined = at > first and beat.tokens[at - 1].word in cues.get("coordinators", ())
+    if joined and any(first <= r < at for r in beat.requests):
+        return True
+    if opened:
+        return False
+    handover = cues.get("handover", frozenset())
+    for t in beat.tokens[first:at]:
+        if t.word in handover:
+            return False  # "Here, take it": a handover happening now
+        address = t.clause != token.clause and beat.text[t.start].isupper() and t.word != "i"
+        if t.word not in leads and not address:
+            return False
+    return True
+
+
 def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
     taken: list[tuple[int, int]] = []
     hits = []
@@ -905,6 +979,14 @@ def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
         token = beat.tokens[at]
         beat.hit(table.category)
         if _suppressed(beat.text, beat.tokens, at):
+            beat.noise += 1
+            continue
+        if (
+            table.category in REQUEST_CATEGORIES
+            and beat.channel in REQUEST_CHANNELS
+            and _requested(beat, lemma, start, end, at)
+        ):
+            beat.requests.add(at)  # ADR-257: asked for or offered, nothing changes hands
             beat.noise += 1
             continue
         negated = _negated(beat.tokens, at)

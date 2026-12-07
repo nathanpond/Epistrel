@@ -45,7 +45,10 @@ relation registers too), and every detected claim goes to #142's verifier
 ``StagedSource`` lays the turn's earlier permitted claims over canon, so a later beat sees what an
 earlier one established (the same-turn overlay). One ``Introductions`` per turn (#479,
 ``core.verify.introduce``; shared by the follow-up's and the repairs' re-checks and the composed
-message's detection) mints an id for an untracked place or object a claim names. A ``say``'s
+message's detection) mints an id for an untracked place or object a claim names. #1163: a
+render's check runs in two phases (``turn_check``, ``TurnCheck``): phase A normalizes and runs
+layers (a) and (b), phase B runs the extraction backstop and then verifies every beat in beat
+order; ``TurnCheck.verify_to`` can verify a settled prefix of beats between the two. A ``say``'s
 labels follow
 (``core.turns.beats``): ``objective_relation`` from the verdicts, ``belief_relation``
 ``unknown``, ``intent`` as declared. Salience (#146) reads every render's observable beats.
@@ -177,7 +180,7 @@ import asyncio
 import contextlib
 import copy
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -347,7 +350,7 @@ from epistrel.core.turns.beats import (
     write_utterances,
 )
 from epistrel.core.verify import attribution, duplicates
-from epistrel.core.verify.detect import DeclaredClaim, DetectBeat, DetectedClaim
+from epistrel.core.verify.detect import DeclaredClaim, DetectBeat, DetectedClaim, Detection
 from epistrel.core.verify.introduce import Introductions
 from epistrel.core.verify.normalize import (
     RELATION_ALIASES,
@@ -416,7 +419,7 @@ from epistrel.orchestrator.lite.schemas import (
 )
 from epistrel.orchestrator.models.access import ModelAccessLayer
 from epistrel.orchestrator.models.adapter import ModelParams
-from epistrel.orchestrator.models.config import routes_of
+from epistrel.orchestrator.models.config import Route, routes_of
 from epistrel.orchestrator.models.errors import ModelError, ModelUnavailable
 from epistrel.orchestrator.models.facts import runtime_facts
 from epistrel.orchestrator.models.metrics import CallLog, model_seconds_since, recording
@@ -2181,7 +2184,7 @@ async def prefetch_env(
     read_set: StructuredReadSet,
     configuration: StoryProfile,
 ) -> Prefetched:
-    """#1137 (NFR-PERF-9): the detection environment ``_check_turn`` reads for ``read``'s
+    """#1137 (NFR-PERF-9): the detection environment ``_begin_check`` reads for ``read``'s
     render, read while the render's model call is in flight, on a connection of its own: the
     deployment's verify settings and the input speaker's, the rendering character's and the
     narrator's contexts and protected indexes, at the turn's start (a narrated reactor's view
@@ -2212,10 +2215,27 @@ async def check_turn(
     rendered: Rendered,
     **kwargs: Any,
 ) -> Checked:
-    """``_check_turn`` with the render's beats at their declared steps (#168: ``step_of``) and
-    its verified steps staged for the could-have-known replay (``replay.staged_paths``); #174:
-    the rendering character's acceptances of earlier staged beats (``staged_beliefs``) staged
-    there too; #640: ``timed_before``, a sequential turn's earlier renders, timed first."""
+    """``turn_check``'s two phases in sequence (``TurnCheck.finish``): the render's whole check
+    (see the module docstring)."""
+    async with turn_check(db, models, story_id, read, rendered, **kwargs) as check:
+        return await check.finish()
+
+
+@contextlib.asynccontextmanager
+async def turn_check(
+    db: AsyncEngine,
+    models: ModelAccessLayer,
+    story_id: str,
+    read: TurnRead,
+    rendered: Rendered,
+    **kwargs: Any,
+) -> AsyncIterator[TurnCheck]:
+    """#1163: a render's check after its phase A (``_begin_check``), with the render's beats at
+    their declared steps (#168: ``step_of``) and its verified steps staged for the could-have-known
+    replay (``replay.staged_paths``) until it exits; #174: the rendering character's acceptances
+    of earlier staged beats (``staged_beliefs``) staged there too; #640: ``timed_before``, a
+    sequential turn's earlier renders, timed first. Phase B is ``TurnCheck.finish`` (after an
+    optional ``TurnCheck.verify_to``); the verification connection closes on exit."""
     owners = render_steps.beat_steps([b for b in rendered.beats if not b.narrator])
     before: Checked | None = kwargs.pop("timed_before", None)
     with (
@@ -2233,10 +2253,14 @@ async def check_turn(
             replay.stage_path(
                 accepted.witness, accepted.proposition, accepted.position, f"beat:{accepted.beat}"
             )
-        return await _check_turn(db, models, story_id, read, rendered, **kwargs)
+        check = await _begin_check(db, models, story_id, read, rendered, **kwargs)
+        try:
+            yield check
+        finally:
+            await check.aclose()
 
 
-async def _check_turn(
+async def _begin_check(
     db: AsyncEngine,
     models: ModelAccessLayer,
     story_id: str,
@@ -2260,24 +2284,25 @@ async def _check_turn(
     settle_salience: bool = True,
     staged_beliefs: Sequence[Acceptance] = (),
     prefetched: Awaitable[Prefetched] | None = None,
-) -> Checked:
-    """Detect and verify the player's input and every render's beats (see the module
-    docstring). #174: a sequential turn's earlier primaries keep the unspent extraction and
-    salience reservations for the later ones (``release_extraction``, ``settle_salience``), and
-    a later primary's staged acceptances join its belief record set (``staged_beliefs``). A
-    follow-up render's check (``first_claim``: where its claim ids start) sees the claims the
-    turn's earlier beats staged (``staged_before``) and reads no salience. A
-    repair's re-check (#151) runs without the model backstop when ``backstop`` is off (layers
-    a and b only) and reuses the entailment answers of ``answers_from``, the turn's verifiers.
-    ``clock`` (#155) takes the time of its normalize, detection, verify and entailment
-    stages. ``introductions`` are the turn's minted places and objects (#479; a follow-up's and
-    a repair's re-check share the turn's, so one name is one id). ``prefetched`` (#1137): the
-    detection environment ``prefetch_env`` read while the render was in flight."""
+) -> TurnCheck:
+    """Phase A of the check of the player's input and every render's beats (see the module
+    docstring): the detection environment, the declared claims and steps normalized, and layers
+    (a) and (b) over the groups (``TurnCheck``). #174: a sequential turn's earlier primaries keep
+    the unspent extraction and salience reservations for the later ones (``release_extraction``,
+    ``settle_salience``), and a later primary's staged acceptances join its belief record set
+    (``staged_beliefs``). A follow-up render's check (``first_claim``: where its claim ids
+    start) sees the claims the turn's earlier beats staged (``staged_before``) and reads no
+    salience. A repair's re-check (#151) runs without the model backstop when ``backstop`` is
+    off (layers a and b only) and reuses the entailment answers of ``answers_from``, the turn's
+    verifiers. ``clock`` (#155) takes the time of its normalize, detection, verify and
+    entailment stages. ``introductions`` are the turn's minted places and objects (#479; a
+    follow-up's and a repair's re-check share the turn's, so one name is one id).
+    ``prefetched`` (#1137): the detection environment ``prefetch_env`` read while the render
+    was in flight."""
     clock = clock or StageClock()
     detecting = time.perf_counter()
     clock.begin("detection")
     settings = configuration.settings
-    routes = routes_of(settings)
     turn = read.turn
     input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
     # #176: a narrated reaction's reactor speaks in its own view.
@@ -2404,12 +2429,6 @@ async def _check_turn(
                 )
             )
     clock.add("normalize", time.perf_counter() - normalizing)
-    detecting = time.perf_counter()
-    clock.begin("detection")
-    scene_context = SceneContext(
-        present_entities=list(read.present)[:100], last_beats=list(read.last_beats)
-    )
-    outcomes: list[DetectionOutcome] = []
     input_beats = [
         DetectBeat(1, channel, text, input_speaker, input=True)
         for channel, text in ((SAY, say), (DO, do))
@@ -2425,8 +2444,12 @@ async def _check_turn(
         if authority_rules.is_narrated(b)
     ]
     groups: list[list[DetectBeat]] = []
+    configs: list[DetectionConfig] = []
     if input_beats:
         groups.append(input_beats)
+        # #156: the player's input is detected by layers (a) and (b) only; only a render's
+        # extraction is reserved (B).
+        configs.append(replace(config, level=DECLARED_LEVEL))
     narrator_beats = [b for b in rendered.beats if b.narrator]
     character_beats = [
         b for b in rendered.beats if not b.narrator and not authority_rules.is_narrated(b)
@@ -2446,82 +2469,243 @@ async def _check_turn(
                     for b in render_group
                 ]
             )
-    for group in groups:
-        # #156: the player's input is detected by layers (a) and (b) only; only a render's
-        # extraction is reserved (B).
-        is_input = bool(input_beats) and group is groups[0]
-        async with db.begin() as conn:
-            detector = ClaimDetector(
-                replace(config, level=DECLARED_LEVEL) if is_input else config,
-                env,
-                models=models,
-                budget=budget,
-                routes=routes,
-                scene_context=scene_context,
-                conn=conn,
-                story_id=story_id,
-            )
-            outcomes.append(await detector.render(group, (turn, 0), operation_id=operation_id))
-            env = detector.env
-    # Every planned render was detected: what B did not spend goes back (#156).
-    if release_extraction:
-        budget.release_named(EXTRACTION)
-    mentions: dict[int, tuple[Mention, ...]] = {}
-    for outcome in outcomes:
-        for detected in outcome.detection.beats:
-            if detected.beat is not None:
-                mentions[detected.beat] = (*mentions.get(detected.beat, ()), *detected.mentions)
-    clock.add("detection", time.perf_counter() - detecting)
-    checked: list[CheckedClaim] = []
-    verifier: Verifier | None = None
-    requests: list[CanonRequest] = []
-    verifying = time.perf_counter()
-    clock.begin("verify")
-    async with db.connect() as conn:
-        verifier = await story_verifier(conn, read_set, story_id, models=models, budget=budget)
-        verifier.introductions = introductions
+            configs.append(config)
+    check = TurnCheck(
+        db=db,
+        models=models,
+        story_id=story_id,
+        read=read,
+        rendered=rendered,
+        operation_id=operation_id,
+        read_set=read_set,
+        settings=settings,
+        budget=budget,
+        clock=clock,
+        verify_settings=verify_settings,
+        env=env,
+        introductions=introductions,
+        steps=steps,
+        scene_context=SceneContext(
+            present_entities=list(read.present)[:100], last_beats=list(read.last_beats)
+        ),
+        groups=groups,
+        configs=configs,
+        narrator_beats=narrator_beats,
+        character_beats=character_beats,
+        staged_before=staged_before,
+        first_claim=first_claim,
+        with_salience=with_salience,
+        answers_from=answers_from,
+        release_extraction=release_extraction,
+        settle_salience=settle_salience,
+        staged_beliefs=staged_beliefs,
+        routes=routes_of(settings),
+    )
+    check.detect_ahead()
+    return check
+
+
+@dataclass(eq=False)
+class TurnCheck:
+    """#1163: one render's check between its two phases (``turn_check``).
+
+    **Phase A** (``_begin_check``, then ``detect_ahead``): the detection environment, the
+    declared claims and steps normalized, and layers (a) and (b) (``ClaimDetector.detect``) over
+    the groups (the input with the co-author's narrated beats, the narrator's beats, the
+    character's and its reactors'), in order, up to and including the first group layer (c)
+    will read (``detected``). A later group is detected in phase B once that extraction has run,
+    as before the split: an extraction claim's normalization can register a relation or mint an
+    id that the later group's detectors read.
+
+    **Phase B** (``finish``): layer (c) over every group (``ClaimDetector.extract``: one
+    ``extraction_backstop`` call per group that chose beats), the unspent extraction reservation
+    released, then every beat verified in beat order (claim ids in beat order from
+    ``first_claim``), the steps' ``run_all``, the self-attested claims, the commitment screens
+    (``resolution.screen``, ``resolution.determined``) and salience.
+
+    ``verify_to(n)`` (#1164's lead) verifies the beats up to ``n`` between the two, on phase A's
+    detection; ``finish`` then verifies the rest after the extraction. Without it the model
+    calls and every result are as before the split: extraction runs before any verification.
+    Logs carry no story content (invariant 3)."""
+
+    db: AsyncEngine
+    models: ModelAccessLayer
+    story_id: str
+    read: TurnRead
+    rendered: Rendered
+    operation_id: str
+    read_set: StructuredReadSet
+    settings: ProfileSettings
+    budget: TurnBudget
+    clock: StageClock
+    verify_settings: VerifySettings
+    env: Any
+    introductions: Introductions
+    steps: list[render_steps.Step]
+    scene_context: SceneContext
+    groups: list[list[DetectBeat]]
+    configs: list[DetectionConfig]
+    narrator_beats: list[TurnBeat]
+    character_beats: list[TurnBeat]
+    staged_before: Sequence[Record] = ()
+    first_claim: int = 0
+    with_salience: bool = True
+    answers_from: Sequence[Verifier | None] = ()
+    release_extraction: bool = True
+    settle_salience: bool = True
+    staged_beliefs: Sequence[Acceptance] = ()
+    routes: Mapping[str, Route] = field(default_factory=dict)
+    detected: list[extraction.Detected] = field(default_factory=list)
+    """Phase A's detection of each group it reached, in group order (see the class docstring)."""
+    outcomes: list[DetectionOutcome] = field(default_factory=list)
+    """Each group's detection with layer (c), once ``finish`` has extracted."""
+    checked: list[CheckedClaim] = field(default_factory=list)
+    verified_through: int = 0
+    """The last beat verified (``0``: none yet)."""
+    _detecting: float | None = None
+    _stack: AsyncExitStack = field(default_factory=AsyncExitStack)
+    _conn: AsyncConnection | None = None
+    _verifier: Verifier | None = None
+    _staged: StagedSource | None = None
+    _stepper: render_steps.StepVerifier | None = None
+    _verify_kwargs: dict[str, Any] = field(default_factory=dict)
+    _mentions: dict[int, tuple[Mention, ...]] = field(default_factory=dict)
+    _step_verdicts: dict[int, render_steps.StepVerdict] = field(default_factory=dict)
+    _requests: list[CanonRequest] = field(default_factory=list)
+    _rejected_bindings: list[resolution.RejectedBinding] = field(default_factory=list)
+    _finished: bool = False
+
+    def _detector(self, index: int, conn: AsyncConnection | None) -> ClaimDetector:
+        return ClaimDetector(
+            self.configs[index],
+            self.env,
+            models=self.models,
+            budget=self.budget,
+            routes=self.routes,
+            scene_context=self.scene_context,
+            conn=conn,
+            story_id=self.story_id,
+        )
+
+    def detect_ahead(self) -> None:
+        """Phase A's layers (a) and (b), group by group, until a group chooses beats for layer
+        (c) (see the class docstring). The ``detection`` stage stays open into ``finish``'s
+        extraction."""
+        self._detecting = time.perf_counter()
+        self.clock.begin("detection")
+        for index, group in enumerate(self.groups):
+            found = self._detector(index, None).detect(group, (self.read.turn, 0))
+            self.detected.append(found)
+            if found.extracts:
+                break
+
+    def prefix_ok(self, last_beat: int) -> bool:
+        """Whether ``verify_to(last_beat)`` may run: every group holding a beat up to
+        ``last_beat`` was detected in phase A, and layer (c) reads none of those beats (so the
+        extraction cannot change their claims)."""
+        if self._finished:
+            return False
+        reached = {b.index for found in self.detected for b in found.beats}
+        chosen = {c for found in self.detected for c in found.chosen if c is not None}
+        for group in self.groups:
+            for b in group:
+                if b.index <= last_beat and (b.index not in reached or b.index in chosen):
+                    return False
+        return True
+
+    async def verify_to(self, last_beat: int) -> None:
+        """#1164's seam: verify the beats up to ``last_beat`` (the input's and the lead's) on
+        phase A's detection, before the extraction. Raises ``ValueError`` when ``prefix_ok``
+        refuses it."""
+        if not self.prefix_ok(last_beat):
+            raise ValueError("the prefix holds a beat phase A did not settle")
+        if last_beat <= self.verified_through:
+            return
+        if self._detecting is not None:
+            self.clock.add("detection", time.perf_counter() - self._detecting)
+            self._detecting = None
+        await self._verify([found.detection for found in self.detected], through=last_beat)
+
+    async def finish(self) -> Checked:
+        """Phase B (see the class docstring): the extraction, then every beat not yet verified,
+        the closing checks and salience."""
+        if self._finished:
+            raise RuntimeError("the check has finished")
+        self._finished = True
+        try:
+            await self._extract()
+            await self._verify([o.detection for o in self.outcomes], through=None)
+        finally:
+            await self.aclose()
+        return await self._checked()
+
+    async def aclose(self) -> None:
+        """Close the verification connection, if open."""
+        self._conn = None
+        await self._stack.aclose()
+
+    async def _extract(self) -> None:
+        if self._detecting is None:
+            self._detecting = time.perf_counter()
+            self.clock.begin("detection")
+        for index, group in enumerate(self.groups):
+            async with self.db.begin() as conn:
+                detector = self._detector(index, conn)
+                if index < len(self.detected):
+                    found = self.detected[index]
+                else:
+                    # After an earlier group's extraction, as before the split.
+                    found = detector.detect(group, (self.read.turn, 0))
+                    self.detected.append(found)
+                self.outcomes.append(await detector.extract(found, operation_id=self.operation_id))
+        # Every planned render was detected: what B did not spend goes back (#156).
+        if self.release_extraction:
+            self.budget.release_named(EXTRACTION)
+        for outcome in self.outcomes:
+            for detected in outcome.detection.beats:
+                if detected.beat is not None:
+                    self._mentions[detected.beat] = (
+                        *self._mentions.get(detected.beat, ()),
+                        *detected.mentions,
+                    )
+        self.clock.add("detection", time.perf_counter() - self._detecting)
+        self._detecting = None
+
+    async def _open(self) -> tuple[AsyncConnection, Verifier, StagedSource]:
+        """The verification connection, the turn's verifier and its overlay, made once."""
+        if self._conn is not None and self._verifier is not None and self._staged is not None:
+            return self._conn, self._verifier, self._staged
+        read, rendered = self.read, self.rendered
+        conn = await self._stack.enter_async_context(self.db.connect())
+        self._conn = conn
+        verifier = await story_verifier(
+            conn, self.read_set, self.story_id, models=self.models, budget=self.budget
+        )
+        verifier.introductions = self.introductions
         # #979: the toward-another-character exception reads the turn's present set; the
         # player's character counts when it is the turn actor (even unplaced).
         verifier.present = frozenset(read.present_character_ids) | (
             {read.actor.id} if read.actor.is_player else frozenset()
         )
         # #198 (FR-CLOCK-19): a schedule statement is classified over the story's events.
-        verifier.schedules = schedule_statements.Book(conn, story_id, turn)
-        for earlier in answers_from:
+        verifier.schedules = schedule_statements.Book(conn, self.story_id, read.turn)
+        for earlier in self.answers_from:
             if earlier is not None:
                 verifier.adopt_answers(earlier)
         staged = StagedSource(verifier.source)
-        staged.staged.extend(staged_before)
+        staged.staged.extend(self.staged_before)
         verifier.source = staged
         if verifier.beliefs is not None:
             # #174: what the character accepted from earlier staged beats (FR-EPI-14 (b)).
-            for accepted in staged_beliefs:
+            for accepted in self.staged_beliefs:
                 verifier.beliefs.stage(
                     accepted.witness,
                     accepted.proposition,
                     accepted.position,
                     f"beat:{accepted.beat}",
                 )
-        by_beat: dict[int | None, list[DetectedClaim]] = {}
+        self._verifier, self._staged = verifier, staged
         scopes = {b.beat: b for b in rendered.beats}
-        for outcome in outcomes:
-            for claim in outcome.claims:
-                claim = await _cued(conn, story_id, claim, scopes, env)
-                by_beat.setdefault(claim.beat, []).append(claim)
-        pinned_reads = external_values.current()
-        if isinstance(pinned_reads, PinnedReads):
-            # #205: every external State a claim resolves to is pinned before any claim is
-            # checked (on demand, at the claim's beat and step), so the attempt's lookups agree.
-            await pinned_reads.ensure(
-                (
-                    claim.proposition,
-                    int(claim.beat or 0),
-                    int(getattr(scopes.get(claim.beat or -1), "step", 0) or 0),
-                )
-                for claims in by_beat.values()
-                for claim in claims
-                if claim.proposition is not None
-            )
 
         def scope_of(claim: DetectedClaim) -> tuple[str, ...] | None:
             beat = scopes.get(claim.beat or -1)
@@ -2561,190 +2745,256 @@ async def _check_turn(
             found = reactive_asserter(claim)
             return found or extraction.asserter_for(claim, read.player_id)
 
-        licensed = _licensed(read, rendered)
-        stepper = _stepper(
+        self._verify_kwargs = {
+            "operation_id": self.operation_id,
+            "player_id": read.player_id,
+            "narration_viewpoint": read.output_viewpoint,
+            "scope_of": scope_of,
+            "intent_of": intent_of,
+            "cites_of": cites_of,
+            "asserter_of": asserter_of,
+            "change_of": change_of,
+            "licensed": _licensed(read, rendered),
+        }
+        self._stepper = _stepper(
             conn,
-            story_id,
+            self.story_id,
             read,
             verifier,
-            steps,
+            self.steps,
             first_beat=rendered.steps_beat,
-            operation_id=operation_id,
-            read_set=read_set,
+            operation_id=self.operation_id,
+            read_set=self.read_set,
         )
-        owners = {b.beat: b.step for b in rendered.beats if not b.narrator and b.step}
+        return conn, verifier, staged
+
+    async def _verify(self, detections: Sequence[Detection], *, through: int | None) -> None:
+        """Verify the claims of ``detections`` on the beats after ``verified_through`` up to
+        ``through`` (``None``: every beat, then the closing checks), in beat order."""
+        verifying = time.perf_counter()
+        self.clock.begin("verify")
+        entailment_before = 0.0 if self._verifier is None else self._verifier.entailment_s
+        conn, verifier, staged = await self._open()
+        scopes = {b.beat: b for b in self.rendered.beats}
+        done = self.verified_through
+        by_beat: dict[int | None, list[DetectedClaim]] = {}
+        for detection in detections:
+            for claim in detection.claims:
+                if claim.beat is not None and claim.beat <= done:
+                    continue  # verified with the prefix
+                if through is not None and (claim.beat is None or claim.beat > through):
+                    continue  # the rest, after the extraction
+                claim = await _cued(conn, self.story_id, claim, scopes, self.env)
+                by_beat.setdefault(claim.beat, []).append(claim)
+        pinned_reads = external_values.current()
+        if isinstance(pinned_reads, PinnedReads):
+            # #205: every external State a claim resolves to is pinned before any claim is
+            # checked (on demand, at the claim's beat and step), so the attempt's lookups agree.
+            await pinned_reads.ensure(
+                (
+                    claim.proposition,
+                    int(claim.beat or 0),
+                    int(getattr(scopes.get(claim.beat or -1), "step", 0) or 0),
+                )
+                for claims in by_beat.values()
+                for claim in claims
+                if claim.proposition is not None
+            )
+        stepper = self._stepper
+        owners = {b.beat: b.step for b in self.rendered.beats if not b.narrator and b.step}
         for number in sorted(k for k in by_beat if k is not None):
             if stepper is not None and owners.get(number):
                 # #168: the steps before this beat's act step, verified before it.
                 await stepper.run_before(owners[number])
             outcome = DetectionOutcome(
-                outcomes[0].detection.with_claims(by_beat[number]), speakers={}
+                self.detected[0].detection.with_claims(by_beat[number]), speakers={}
             )
             before = len(verifier.canon_requests())
-            checked += await extraction.verify_detected(
+            self.checked += await extraction.verify_detected(
                 verifier,
                 outcome,
-                (turn, number),
-                operation_id=operation_id,
-                player_id=read.player_id,
-                narration_viewpoint=read.output_viewpoint,
-                scope_of=scope_of,
-                start=first_claim + len(checked),
-                intent_of=intent_of,
-                cites_of=cites_of,
-                asserter_of=asserter_of,
-                change_of=change_of,
-                licensed=licensed,
+                (self.read.turn, number),
+                start=self.first_claim + len(self.checked),
+                **self._verify_kwargs,
             )
             # The same-turn overlay: what this beat may establish, later beats see.
             for request in verifier.canon_requests()[before:]:
                 staged.stage(request.claim, request.claim_id or f"{number}")
-        step_verdicts: dict[int, render_steps.StepVerdict] = {}
-        if stepper is not None:
-            step_verdicts = await stepper.run_all()
-            checked = _self_attested(checked, steps, step_verdicts, rendered.beats, env.registry)
+        if through is not None:
+            self.verified_through = max(done, through)
+        else:
+            await self._close_checks(conn, verifier)
+            await self.aclose()
+        entailment_s = verifier.entailment_s - entailment_before
+        self.clock.add("verify", time.perf_counter() - verifying - entailment_s)
+        self.clock.add("entailment", entailment_s)
+
+    async def _close_checks(self, conn: AsyncConnection, verifier: Verifier) -> None:
+        """The checks after every beat: the steps' ``run_all`` and the self-attested claims
+        (#168), and the commitment screens (#154, #169)."""
+        if self._stepper is not None:
+            self._step_verdicts = await self._stepper.run_all()
+            self.checked = _self_attested(
+                self.checked,
+                self.steps,
+                self._step_verdicts,
+                self.rendered.beats,
+                self.env.registry,
+            )
         requests = verifier.canon_requests()
-        rejected_bindings: list[resolution.RejectedBinding] = []
-        if lifecycle.commitment_enabled(settings):
+        if lifecycle.commitment_enabled(self.settings):
             # #154: a binding of an open thunk that conflicts with recorded history is a
             # contradiction the repair ladder steers away from (never committed).
-            checked, rejected_bindings = await resolution.screen(
-                conn, story_id, checked, read_set=read_set, registry=env.registry
+            self.checked, self._rejected_bindings = await resolution.screen(
+                conn,
+                self.story_id,
+                self.checked,
+                read_set=self.read_set,
+                registry=self.env.registry,
             )
             # #169: a different value for a reference the world already fixed is contradicted.
-            checked = await resolution.determined(conn, story_id, checked)
+            self.checked = await resolution.determined(conn, self.story_id, self.checked)
             # A claim that resolves an open thunk commits through its dependence (#146's
             # ``depend``, reconciled), never as a second, unreconciled canon write; a rejected
             # binding commits nowhere.
-            refused = {r.claim_id for r in rejected_bindings} | {
-                c.claim_id for c in resolution.candidates(checked)
+            refused = {r.claim_id for r in self._rejected_bindings} | {
+                c.claim_id for c in resolution.candidates(self.checked)
             }
             requests = [r for r in requests if r.claim_id is None or r.claim_id not in refused]
-    entailment_s = 0.0 if verifier is None else verifier.entailment_s
-    clock.add("verify", time.perf_counter() - verifying - entailment_s)
-    clock.add("entailment", entailment_s)
-    detecting = time.perf_counter()
-    clock.begin("detection")
-    by_claim: dict[int, list[CheckedClaim]] = {}
-    for c in checked:
-        if c.claim.beat is not None:
-            by_claim.setdefault(c.claim.beat, []).append(c)
-    beats = [
-        replace(b, claims=tuple(_asserted(c) for c in by_claim.get(b.beat, [])))
-        for b in rendered.beats
-    ]
-    latent_ids = {c.claim_id for b in beats if b.kind == LATENT for c in b.claims}
-    requests = [r for r in requests if r.claim_id not in latent_ids]
-    latent = [
-        (b, c)
-        for b in beats
-        if b.kind == LATENT
-        for c in b.claims
-        if c.proposition is not None and c.verdict != "contradicted"
-    ]
-    degradation: list[tuple[str, str]] = []
-    for outcome in outcomes:
-        degradation += [(d, "extraction") for d in outcome.degradation]
-    if verifier is not None:
-        found_steps = verifier.degradation()
-        degradation += [(d, "verification") for d in found_steps]
-        if ENTAILMENT_BUDGET in found_steps:
-            # NFR-PERF-7 step 4: an entailment question the budget could not pay for took the
-            # safe disposition (#156).
-            degradation.append((planner.ENTAILMENT_SAFE_DISPOSITION, "budget"))
-    if rejected_bindings:
-        degradation.append((resolution.BINDING_REJECTED, "commitment"))
-    for b in beats:
-        if b.kind == LATENT and not any(c.proposition is not None for c in b.claims):
-            degradation.append((LATENT_UNNORMALIZED, "latent"))
-        if b.kind == LATENT and any(
-            c.verdict == "contradicted" and c.proposition is not None for c in b.claims
-        ):
-            degradation.append((CONTRADICTED_LATENT, "latent"))
-    # Salience (#146): every render's observable beats.
-    salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]] = []
-    salient_characters: list[str] = []
-    salience_counts: dict[str, int] = {}
-    mode = salience.salience_mode(settings) if with_salience else None
-    if mode is not None:
-        for render_group in (narrator_beats, character_beats):
-            sal_beats = [
-                salience.Beat(
-                    b.beat,
-                    b.kind,
-                    b.text,
-                    speaker_entity=b.character_id,
-                    speaker_name=read.names.get(b.character_id or ""),
-                    declared=b.declared_salient,
+        self._requests = requests
+
+    async def _checked(self) -> Checked:
+        """``Checked``: the beats with their claims, the degradation and salience (#146)."""
+        clock, read, settings, budget = self.clock, self.read, self.settings, self.budget
+        rendered, checked, verifier = self.rendered, self.checked, self._verifier
+        outcomes, mentions = self.outcomes, self._mentions
+        rejected_bindings, step_verdicts = self._rejected_bindings, self._step_verdicts
+        steps = self.steps
+        detecting = time.perf_counter()
+        clock.begin("detection")
+        by_claim: dict[int, list[CheckedClaim]] = {}
+        for c in checked:
+            if c.claim.beat is not None:
+                by_claim.setdefault(c.claim.beat, []).append(c)
+        beats = [
+            replace(b, claims=tuple(_asserted(c) for c in by_claim.get(b.beat, [])))
+            for b in rendered.beats
+        ]
+        latent_ids = {c.claim_id for b in beats if b.kind == LATENT for c in b.claims}
+        requests = [r for r in self._requests if r.claim_id not in latent_ids]
+        latent = [
+            (b, c)
+            for b in beats
+            if b.kind == LATENT
+            for c in b.claims
+            if c.proposition is not None and c.verdict != "contradicted"
+        ]
+        degradation: list[tuple[str, str]] = []
+        for outcome in outcomes:
+            degradation += [(d, "extraction") for d in outcome.degradation]
+        if verifier is not None:
+            found_steps = verifier.degradation()
+            degradation += [(d, "verification") for d in found_steps]
+            if ENTAILMENT_BUDGET in found_steps:
+                # NFR-PERF-7 step 4: an entailment question the budget could not pay for took
+                # the safe disposition (#156).
+                degradation.append((planner.ENTAILMENT_SAFE_DISPOSITION, "budget"))
+        if rejected_bindings:
+            degradation.append((resolution.BINDING_REJECTED, "commitment"))
+        for b in beats:
+            if b.kind == LATENT and not any(c.proposition is not None for c in b.claims):
+                degradation.append((LATENT_UNNORMALIZED, "latent"))
+            if b.kind == LATENT and any(
+                c.verdict == "contradicted" and c.proposition is not None for c in b.claims
+            ):
+                degradation.append((CONTRADICTED_LATENT, "latent"))
+        # Salience (#146): every render's observable beats.
+        salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]] = []
+        salient_characters: list[str] = []
+        salience_counts: dict[str, int] = {}
+        mode = salience.salience_mode(settings) if self.with_salience else None
+        if mode is not None:
+            for render_group in (self.narrator_beats, self.character_beats):
+                sal_beats = [
+                    salience.Beat(
+                        b.beat,
+                        b.kind,
+                        b.text,
+                        speaker_entity=b.character_id,
+                        speaker_name=read.names.get(b.character_id or ""),
+                        declared=b.declared_salient,
+                    )
+                    for b in render_group
+                ]
+                if not sal_beats:
+                    continue
+                index = {b.index: b for b in sal_beats}
+                claims = [
+                    (index[c.claim.beat], c.claim.sketch)
+                    for c in checked
+                    if c.claim.beat in index and c.claim.sketch is not None
+                ]
+                # #146 (#1108: under ``declared``, the render's declarations first and the model
+                # a gated backstop): the render's references, merged with ``rules_salient``.
+                rendered_salience = await salience.render_salience(
+                    sal_beats,
+                    claims,
+                    self.scene_context,
+                    mode=mode,
+                    models=self.models,
+                    budget=budget,
+                    routes=self.routes,
+                    bias=salience.salience_bias(settings),
+                    characters=[c for b in render_group for c in b.declared_characters],
                 )
-                for b in render_group
-            ]
-            if not sal_beats:
-                continue
-            index = {b.index: b for b in sal_beats}
-            claims = [
-                (index[c.claim.beat], c.claim.sketch)
-                for c in checked
-                if c.claim.beat in index and c.claim.sketch is not None
-            ]
-            # #146 (#1108: under ``declared``, the render's declarations first and the model a
-            # gated backstop): the render's references, merged with ``rules_salient``.
-            rendered_salience = await salience.render_salience(
-                sal_beats,
-                claims,
-                scene_context,
-                mode=mode,
-                models=models,
-                budget=budget,
-                routes=routes,
-                bias=salience.salience_bias(settings),
-                characters=[c for b in render_group for c in b.declared_characters],
-            )
-            degradation += [(d, "salience") for d in rendered_salience.degradation]
-            salient_characters.extend(rendered_salience.characters)
-            salient.extend(rendered_salience.references)
-            if mode == "declared":
-                for key, n in (
-                    ("declared", rendered_salience.declared),
-                    ("unlocated", rendered_salience.unlocated),
-                    ("backstop_beats", rendered_salience.backstop_beats),
-                    ("backstop_calls", int(rendered_salience.called)),
-                ):
-                    salience_counts[key] = salience_counts.get(key, 0) + n
-    if settle_salience:
-        budget.settle_optional(SALIENCE)
-    input_checked = [c for c in checked if c.claim.beat == 1]
-    input_mentions = [m.as_payload() for m in mentions.get(1, ())]
-    clock.add("detection", time.perf_counter() - detecting)
-    return Checked(
-        beats=beats,
-        input_claims=[_asserted(c) for c in input_checked],
-        input_mentions=input_mentions,
-        outcomes=outcomes,
-        checked=checked,
-        requests=requests,
-        latent=latent,
-        mentions=mentions,
-        verifier=verifier,
-        salient=salient,
-        salient_characters=list(dict.fromkeys(salient_characters)),
-        salience_counts=salience_counts,
-        # #1108: a share of ``declared`` turns is a shadow sample (drawn from the operation).
-        salience_shadow=mode == "declared"
-        and extraction.shadow_sampled(
-            operation_id, verify_settings.salience_shadow_sample_rate, salt="salience"
-        ),
-        degradation=degradation,
-        staged=list(staged.staged),
-        rejected_bindings=rejected_bindings,
-        introductions=introductions,
-        steps=steps,
-        step_verdicts=step_verdicts,
-        steps_beat=rendered.steps_beat,
-        step_sets=[StepSet(read.character.id, steps, step_verdicts, rendered.steps_beat)]
-        if steps
-        else [],
-    )
+                degradation += [(d, "salience") for d in rendered_salience.degradation]
+                salient_characters.extend(rendered_salience.characters)
+                salient.extend(rendered_salience.references)
+                if mode == "declared":
+                    for key, n in (
+                        ("declared", rendered_salience.declared),
+                        ("unlocated", rendered_salience.unlocated),
+                        ("backstop_beats", rendered_salience.backstop_beats),
+                        ("backstop_calls", int(rendered_salience.called)),
+                    ):
+                        salience_counts[key] = salience_counts.get(key, 0) + n
+        if self.settle_salience:
+            budget.settle_optional(SALIENCE)
+        input_checked = [c for c in checked if c.claim.beat == 1]
+        input_mentions = [m.as_payload() for m in mentions.get(1, ())]
+        clock.add("detection", time.perf_counter() - detecting)
+        staged = self._staged
+        return Checked(
+            beats=beats,
+            input_claims=[_asserted(c) for c in input_checked],
+            input_mentions=input_mentions,
+            outcomes=outcomes,
+            checked=checked,
+            requests=requests,
+            latent=latent,
+            mentions=mentions,
+            verifier=verifier,
+            salient=salient,
+            salient_characters=list(dict.fromkeys(salient_characters)),
+            salience_counts=salience_counts,
+            # #1108: a share of ``declared`` turns is a shadow sample (drawn from the operation).
+            salience_shadow=mode == "declared"
+            and extraction.shadow_sampled(
+                self.operation_id,
+                self.verify_settings.salience_shadow_sample_rate,
+                salt="salience",
+            ),
+            degradation=degradation,
+            staged=[] if staged is None else list(staged.staged),
+            rejected_bindings=rejected_bindings,
+            introductions=self.introductions,
+            steps=steps,
+            step_verdicts=step_verdicts,
+            steps_beat=rendered.steps_beat,
+            step_sets=[StepSet(read.character.id, steps, step_verdicts, rendered.steps_beat)]
+            if steps
+            else [],
+        )
 
 
 # -- the follow-up render ------------------------------------------------------------------------

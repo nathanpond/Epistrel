@@ -17058,3 +17058,19 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
   - "a tray at the gala" (a clause) and the 6-word Corin object from the A/B capture still don't mint. "the spill" mints, but permission then denies Ada's claim about Corin (`other_character_secret`).
   - So #1160 alone would not have removed the extraction call on the opener that missed P-12 on 2026-12-07.
   - ADR-251's definite objects still skip the money and idiom guard.
+
+## /n8-exec M12 round 30 — 2026-12-07 (#1137 across scenarios; #1163, #1164)
+
+- **Multi-scenario P-12 (ADR-256).** The owner: "We should test this against multiple scenarios rather than getting hung up on the gala."
+  - New `test_p_12__haiku_scenarios`: inn, market, camp, forge and ship, with the gala as the stress case.
+  - NFR-PERF-9 is judged on the pooled p50 excluding the stress case.
+  - The agent's ADR clashed with round 29's ADR-255, so I renumbered it ADR-256.
+  - First paid run, on round 29's code: pooled p50 4,707 ms excluding the stress case (miss), $0.09.
+  - 16 of 20 turns waited about 1.8 s on extraction of a later beat. In 15 of 20, the first beat was a clean `say` or `do`.
+- **Owner's choices, all three:** "Deliver clean leading beats", "Requests aren't claims", "Full streaming (#1158)".
+  - **Requests aren't claims:** ADR-257, implemented by a worktree agent.
+  - **Early delivery:** a design agent studied it (no code), and the owner approved it: "Approve, build A then B". Filed as #1163 (two-phase check, refactor) and #1164 (early delivery, ADR-258; blocked by #1163). #1164 is the first half of #1158.
+    - After a rebase post-lead: "Drop the rest".
+    - Scope: "First speaker only".
+    - Setting: "On in Interactive, flag events", i.e. `early_delivery: off|lead`, `lead` by default in Interactive, `continues: true` on continuation parts.
+- **Process note:** an unquoted heredoc ran backticked words in an issue body as shell commands and hung. #1164 was created empty, then I edited in the right body. Always quote heredocs that hold markdown.

@@ -607,7 +607,7 @@ async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
     for text in (
         "Linda passes the jogger on the path.",  # no recipient: no handover (ADR-252)
         "Linda hands over the coins.",
-        "Linda takes the coins from the table.",  # money is State's, never an item
+        "Linda takes the coins from the table.",  # money is a tracked value, never an item
     ):
         detect_render([DetectBeat(1, "do", text, LINDA)], (3, 0), env(introductions=some))
         assert some.minted == {}, text

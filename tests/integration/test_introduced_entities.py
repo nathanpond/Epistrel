@@ -116,9 +116,13 @@ async def test_a_permitted_claim_introduces_an_untracked_place(
         assert played["message"]["text"] == f"*{FIRST}*"
         report = await turn_report(engine, story)
         assert "repairs" not in report
-        ((verdict),) = report["verify"]["verdicts"]
-        assert (verdict["kind"], verdict["permission"]) == ("novel", "permitted:own")
-        assert report["commit"]["canonized"] == 1
+        # Two novel claims: the extracted cellar, and (ADR-249) the crate Maren carries, which
+        # the possession detector mints as a new item.
+        verdicts = report["verify"]["verdicts"]
+        assert [(v["kind"], v["permission"]) for v in verdicts] == [("novel", "permitted:own")] * 2
+        assert report["commit"]["canonized"] == 2
+        (crate,) = await entities_named(engine, story, "the crate")
+        assert crate.kind == "item"
         # The snake_case name is read with spaces: one place entity, named by the fact.
         (cellar,) = await entities_named(engine, story, "the cellar")
         assert cellar.kind == "place"
@@ -240,9 +244,10 @@ async def test_a_weak_relation_naming_something_untracked_passes(
 @pytest.mark.parametrize(
     ("text", "subject", "relation", "obj"),
     [
-        ("Maren wipes down the counter.", "Maren", "wipes_down", "the counter"),
+        # ADR-251: a short definite object ("the counter") would mint; these do not
+        ("Maren wipes down a counter.", "Maren", "wipes_down", "a counter"),
         ("Maren wipes her hands on her apron.", "Maren", "wipes_hands_on", "her apron"),
-        ("Maren talks about the Crossroads Inn.", "Maren", "talks_about", "the Crossroads Inn"),
+        ("Maren talks about Crossroads Inn.", "Maren", "talks_about", "Crossroads Inn"),
     ],
 )
 async def test_the_renders_own_untracked_weak_claim_is_surfaced(
@@ -275,6 +280,42 @@ async def test_the_renders_own_untracked_weak_claim_is_surfaced(
         assert dispositions == {("uncertain", "surface")}
         assert "uncertain_surfaced" in report["degradation"]
         assert report["commit"]["canonized"] == 0
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+async def test_a_declared_untyped_object_is_minted_and_tracked(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """ADR-251 (#1137): "Maren left the gala early", declared in the model's own relation, mints
+    the gala as an ``other`` entity: the claim is novel and canonized, not surfaced, and a later
+    declaration about the gala names the same entity."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        stub = epistrel.models.stub
+        for text, obj in (
+            ("Maren left the gala early.", "the gala early"),
+            ("Maren remembers the gala.", "the gala"),
+        ):
+            stub.reset()
+            relation = "left" if "left" in text else "remembers"
+            stub.script(
+                "generation",
+                [render(beat("do", text, propositions=[claim("Maren", relation, obj)]))],
+            )
+            stub.script("extraction_backstop", [claims_answer()])
+            response = await respond(client, story, body(ids["Wren"], "And then?"))
+            assert response.status_code == 200, response.text
+            assert response.json()["message"]["text"] == f"*{text}*"
+            report = await turn_report(engine, story)
+            assert "repairs" not in report
+            assert {(v["kind"], v["disposition"]) for v in report["verify"]["verdicts"]} == {
+                ("novel", None)
+            }
+            assert "uncertain_surfaced" not in report["degradation"]
+            assert report["commit"]["canonized"] == 1
+        (gala,) = await entities_named(engine, story, "the gala")
+        assert gala.kind == "other"
+        assert len(await facts_about(engine, story, str(gala.id))) == 2
 
 
 @pytest.mark.parametrize(

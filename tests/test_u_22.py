@@ -601,6 +601,9 @@ async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
     vague = DetectBeat(1, "do", "Linda takes a glass from the tray.", LINDA)
     assert detect_render([vague], (3, 0), env(introductions=some)).beats[0].flags == ("possession",)
     assert some.minted == {}
+    paid = DetectBeat(1, "do", "Linda pays the 50 gold toll at the gate.", LINDA)
+    detect_render([paid], (3, 0), env(introductions=some))
+    assert some.minted == {}  # an amount is no item to mint
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")

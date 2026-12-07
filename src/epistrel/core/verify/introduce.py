@@ -36,6 +36,14 @@ The name is the claim's text with underscores read as spaces (an extraction mode
 that share no word ("the inn" and "Crossroads Inn") still mint two entities. Merging them is
 later work (#481).
 
+**A declared claim's untyped object** (ADR-251, #1137): a declared claim whose relation has no
+object type (``any``) and that the story registered for it (an ``auto`` predicate, #131; a
+core relation such as ``knows`` never mints this way) and whose object names nothing the
+story holds mints that object as kind ``other`` when its text is a short definite noun phrase
+(``declared_object``: "the gala early" → "the gala"; never a clause such as "the gala ended
+uneventfully"). Its first claim passes as new; the thing is tracked and checked afterwards. A
+detected or extracted claim never mints in such a slot.
+
 Nothing here reads the database or calls a model. Log lines carry counts only (invariant 3).
 """
 
@@ -62,6 +70,25 @@ MINTED_KINDS: frozenset[str] = frozenset({"place", "item", "event"})
 MINTED_DETAILS: frozenset[str] = frozenset({"no_mention", "unknown_name"})
 """The resolver results that mean "no entity holds this name" (see the module docstring)."""
 
+OTHER_KIND = "other"
+"""The kind a declared claim's untyped object is minted as (ADR-251)."""
+_DEFINITE = frozenset(
+    {"the", "her", "his", "my", "your", "their", "its", "our", "this", "that", "these", "those"}
+)
+_TRAILING = frozenset(
+    {
+        "early", "late", "tonight", "today", "yesterday", "tomorrow", "again", "before",
+        "after", "now", "then", "here", "there", "already", "too", "afterwards", "ago",
+    }
+)  # fmt: skip
+_CLAUSE_WORDS = frozenset(
+    {
+        "is", "was", "were", "are", "be", "been", "being", "has", "had", "have", "did", "does",
+        "do", "not", "that", "which", "who", "whom", "what", "when", "where", "why", "how",
+        "nothing", "something", "anything", "everything", "and", "or", "but", "if", "to", "of",
+    }
+)  # fmt: skip
+_MAX_WORDS = 3
 _EDGES = "\"'`.,;:!?()[]{} \t\n"
 _SPACES = re.compile(r"\s+")
 
@@ -70,6 +97,34 @@ def entity_name(text: str) -> str:
     """``text`` as an entity name: underscores read as spaces, whitespace collapsed,
     surrounding quotes and punctuation stripped."""
     return _SPACES.sub(" ", text.replace("_", " ")).strip(_EDGES)
+
+
+def declared_object(text: str) -> str | None:
+    """ADR-251: a declared claim's untyped object as a name to mint ("the gala"), or ``None``
+    when it is no short definite noun phrase: it must start with "the" or a possessive, hold
+    one to three words after it once a trailing adverb is dropped ("early", "-ly"), and none of
+    them may read as a clause (a verb form in ``-ed``, a copula, a wh-word, an indefinite)."""
+    words = entity_name(text).casefold().split()
+    while words and (words[-1] in _TRAILING or words[-1].endswith("ly")):
+        words.pop()
+    if len(words) < 2 or words[0] not in _DEFINITE:
+        return None
+    nouns = words[1:]
+    if len(nouns) > _MAX_WORDS:
+        return None
+    for word in nouns:
+        if word in _CLAUSE_WORDS or word in _DEFINITE or not word.replace("-", "").isalpha():
+            return None
+        if len(word) > 4 and word.endswith("ed"):
+            return None
+    return "the " + " ".join(nouns)
+
+
+def _declared_name(text: str, detail: str) -> str | None:
+    if detail not in MINTED_DETAILS:
+        return None
+    name = declared_object(text)
+    return name if name is not None and descriptors_of(name) else None
 
 
 @dataclass(slots=True)
@@ -90,6 +145,21 @@ class Introductions:
         name = entity_name(text)
         if not name or open_phrase(name) or not descriptors_of(name):
             return None
+        return self._mint(name, kind, speaker)
+
+    def declarable(self, text: str, detail: str) -> bool:
+        """ADR-251: whether a declared claim's untyped object would mint (``resolve_declared``):
+        the resolver found no entity of that name and the text is a short definite noun
+        phrase."""
+        return _declared_name(text, detail) is not None
+
+    def resolve_declared(self, text: str, detail: str, speaker: str) -> str | None:
+        """ADR-251: the id for a declared claim's untyped object (``declared_object``), minted
+        as ``other`` or reused, or ``None``."""
+        name = _declared_name(text, detail)
+        return None if name is None else self._mint(name, OTHER_KIND, speaker)
+
+    def _mint(self, name: str, kind: str, speaker: str) -> str | None:
         if self.minted:
             mention = resolve_reference(name, speaker, ResolutionContext(self._index))
             if mention.entity_id is not None:
@@ -115,4 +185,11 @@ class Introductions:
         return tuple(NewEntity(e.id, e.canonical_name) for e in found)
 
 
-__all__ = ["MINTED_DETAILS", "MINTED_KINDS", "Introductions", "entity_name"]
+__all__ = [
+    "MINTED_DETAILS",
+    "MINTED_KINDS",
+    "OTHER_KIND",
+    "Introductions",
+    "declared_object",
+    "entity_name",
+]

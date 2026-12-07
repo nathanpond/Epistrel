@@ -431,6 +431,7 @@ def extraction_sketch(claim: ExtractedClaim, span: tuple[int, int]) -> ClaimSket
         polarity=Polarity.NEGATED if claim.polarity == "negated" else Polarity.AFFIRMED,
         span=span,
         declared=True,
+        extracted=True,
     )
 
 

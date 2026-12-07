@@ -828,8 +828,9 @@ def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
     ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
     a definite phrase's text to mint (#479: "her glass" → "the glass"), which ``normalize``
     turns into a new item when nothing the story holds matches; else ``None`` (an indefinite
-    "a glass" or nothing at all, as before: the hit can become no claim). A body part or the
-    like right before the verb ("her chin lifting") is the idiom too."""
+    "a glass", an amount "the 50 gold toll", or nothing at all, as before: the hit can become
+    no claim). A body part or the like right before the verb ("her chin lifting") is the idiom
+    too."""
     before = [t for t in beat.tokens if t.end <= start and t.clause == clause]
     if before and before[-1].word in _not_items():
         return _IDIOM
@@ -850,6 +851,8 @@ def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
         return None
     if words[-1] in _not_items():
         return _IDIOM
+    if any(w[:1].isdigit() or w in _number_words() for w in words):
+        return None  # an amount ("pay the 50 gold toll") is the quantity detectors', no item
     return "the " + " ".join(words) if definite else None
 
 

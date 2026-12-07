@@ -494,6 +494,12 @@ async def time_basis(conn: AsyncConnection, story_id: str) -> TimeBasis:
         turn_memo.put_in_transaction(conn, key, basis)
     else:
         basis = found
+    return with_in_turn(basis, story_id)
+
+
+def with_in_turn(basis: TimeBasis, story_id: str) -> TimeBasis:
+    """``basis`` (a ``time_basis`` answer) with the in-turn times of the ``turn_scope`` here
+    (#1137: a basis read ahead of a render's check takes the check's own)."""
     return basis if basis.advances is None else replace(basis, in_turn=_in_turn(story_id))
 
 
@@ -748,4 +754,5 @@ __all__ = [
     "story_time_at",
     "time_basis",
     "turn_scope",
+    "with_in_turn",
 ]

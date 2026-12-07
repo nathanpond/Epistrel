@@ -174,9 +174,10 @@ Logs carry ids and counts only (invariant 3).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -2168,6 +2169,41 @@ def _turn_thoughts(beats: Sequence[TurnBeat]) -> list[PrivateRecord]:
     ]
 
 
+Prefetched = tuple[VerifySettings, extraction.OpenEnv]
+"""#1137: what ``prefetch_env`` reads ahead of a render's check."""
+
+
+async def prefetch_env(
+    db: AsyncEngine,
+    story_id: str,
+    read: TurnRead,
+    *,
+    read_set: StructuredReadSet,
+    configuration: StoryProfile,
+) -> Prefetched:
+    """#1137 (NFR-PERF-9): the detection environment ``_check_turn`` reads for ``read``'s
+    render, read while the render's model call is in flight, on a connection of its own: the
+    deployment's verify settings and the input speaker's, the rendering character's and the
+    narrator's contexts and protected indexes, at the turn's start (a narrated reactor's view
+    is read once the render is in, ``OpenEnv.covering``). Its reads are recorded in
+    ``read_set``, so the commit revalidates them as it does ``load_env``'s (FR-CONC-4). Only
+    for a render no stage of the attempt committed before (the turn's first primary): what it
+    reads is then what the check would read."""
+    input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
+    async with db.connect() as conn:
+        verify_settings = await read_section(conn, VerifySettings)
+        opened = await extraction.open_env(
+            conn,
+            story_id,
+            read_set,
+            position=(read.turn, 0),
+            speakers=[input_speaker, read.character.id],
+            config=DetectionConfig.of(configuration.settings, verify_settings),
+            addressed=read.actor.id,
+        )
+    return verify_settings, opened
+
+
 async def check_turn(
     db: AsyncEngine,
     models: ModelAccessLayer,
@@ -2223,6 +2259,7 @@ async def _check_turn(
     release_extraction: bool = True,
     settle_salience: bool = True,
     staged_beliefs: Sequence[Acceptance] = (),
+    prefetched: Awaitable[Prefetched] | None = None,
 ) -> Checked:
     """Detect and verify the player's input and every render's beats (see the module
     docstring). #174: a sequential turn's earlier primaries keep the unspent extraction and
@@ -2234,7 +2271,8 @@ async def _check_turn(
     a and b only) and reuses the entailment answers of ``answers_from``, the turn's verifiers.
     ``clock`` (#155) takes the time of its normalize, detection, verify and entailment
     stages. ``introductions`` are the turn's minted places and objects (#479; a follow-up's and
-    a repair's re-check share the turn's, so one name is one id)."""
+    a repair's re-check share the turn's, so one name is one id). ``prefetched`` (#1137): the
+    detection environment ``prefetch_env`` read while the render was in flight."""
     clock = clock or StageClock()
     detecting = time.perf_counter()
     clock.begin("detection")
@@ -2242,28 +2280,36 @@ async def _check_turn(
     routes = routes_of(settings)
     turn = read.turn
     input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
-    async with db.connect() as conn:
-        verify_settings = await read_section(conn, VerifySettings)
+    # #176: a narrated reaction's reactor speaks in its own view.
+    reactors = [
+        str(b.character_id)
+        for b in rendered.beats
+        if b.narrated_by is not None and b.character_id is not None
+    ]
+    speakers = list(dict.fromkeys([input_speaker, read.character.id, *reactors]))
+    if prefetched is not None:
+        # #1137: read during the render; a reactor's view is read now.
+        verify_settings, opened = await prefetched
         config = DetectionConfig.of(settings, verify_settings)
         if not backstop:
             config = replace(config, level=DECLARED_LEVEL)
-        # #176: a narrated reaction's reactor speaks in its own view.
-        reactors = [
-            str(b.character_id)
-            for b in rendered.beats
-            if b.narrated_by is not None and b.character_id is not None
-        ]
-        speakers = list(dict.fromkeys([input_speaker, read.character.id, *reactors]))
-        env = await extraction.load_env(
-            conn,
-            story_id,
-            read_set,
-            position=(turn, 0),
-            speakers=speakers,
-            config=config,
-            # #483: the replies answer the input's actor, whose beat is not in the window yet.
-            addressed=read.actor.id,
-        )
+        env = await opened.covering(db, speakers)
+    else:
+        async with db.connect() as conn:
+            verify_settings = await read_section(conn, VerifySettings)
+            config = DetectionConfig.of(settings, verify_settings)
+            if not backstop:
+                config = replace(config, level=DECLARED_LEVEL)
+            env = await extraction.load_env(
+                conn,
+                story_id,
+                read_set,
+                position=(turn, 0),
+                speakers=speakers,
+                config=config,
+                # #483: the replies answer the input's actor, whose beat is not in the window.
+                addressed=read.actor.id,
+            )
     introductions = Introductions() if introductions is None else introductions
     env = replace(env, introductions=introductions).with_private(_turn_thoughts(rendered.beats))
     clock.add("detection", time.perf_counter() - detecting)
@@ -6326,6 +6372,11 @@ async def play(
                 planned.append((planner.BEAT_REPLACED, "deadline"))
             return rendered, replaced
 
+        prefetch_for: list[TurnRead] = []
+        """#1137: the render whose check environment is read once its model call starts."""
+        prefetching: list[asyncio.Task[Prefetched]] = []
+        """#1137: that environment, being read."""
+
         async def render_primary(
             k: int,
             read_k: TurnRead,
@@ -6469,6 +6520,20 @@ async def play(
                 if spec is None:
                     timing.assemble_s += time.perf_counter() - assembling
                     rendering[:] = [read_k.character.id]
+                if spec is None and prefetch_for and prefetch_for[0] is read_k:
+                    # #1137: the check's reads start with the render's model call.
+                    prefetch_for.clear()
+                    prefetching[:] = [
+                        asyncio.create_task(
+                            prefetch_env(
+                                db,
+                                story_id,
+                                read_k,
+                                read_set=read_set,
+                                configuration=configuration,
+                            )
+                        )
+                    ]
                 char_render, n = await render_beats(
                     models,
                     inputs,
@@ -6955,6 +7020,11 @@ async def play(
                         rendered_k, replaced = replace_unextractable(read_k, adopted[0], next_beat)
                         outcome_k = adopted[1]
                     else:
+                        if k == 0 and merged is None:
+                            # #1137 (NFR-PERF-9): the first render's check environment is read
+                            # while its model call is in flight (nothing of the attempt is
+                            # committed yet, so it reads what the check would).
+                            prefetch_for[:] = [read_k]
                         rendered_k, outcome_k, replaced = await render_primary(
                             k, read_k, next_beat, prebuilt=prebuilt
                         )
@@ -7017,6 +7087,7 @@ async def play(
                         start_speculation(
                             k, rendered_k, max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
                         )
+                    prefetch_for.clear()
                     checked_k = await check_turn(
                         db,
                         models,
@@ -7041,6 +7112,7 @@ async def play(
                         staged_beliefs=turn_stage.accepted(primary.id),
                         # #640: a sequential render starts where the earlier ones ended.
                         timed_before=None if simultaneous else merged,
+                        prefetched=prefetching.pop() if prefetching else None,
                     )
                     # #187: the render's effects dry-run, its narrated State changes read.
                     await read_states(checked_k, turn_stage, read_k.turn)
@@ -7175,6 +7247,13 @@ async def play(
                         if not holds_fallback(merged, committed_beats):
                             await release(merged)
         except BaseException:
+            prefetch_for.clear()
+            for task in prefetching:
+                # #1137: a check the turn did not reach reads nothing more.
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+            prefetching.clear()
             for spec in pending_spec:
                 # #1117: a speculation the turn did not reach ends with it; its calls count.
                 await spec.cancel()

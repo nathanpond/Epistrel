@@ -1,0 +1,706 @@
+{
+ "clean": {
+  "beats": [
+   [
+    1,
+    "player_input",
+    "Hm?"
+   ],
+   [
+    2,
+    "beat_do",
+    "Maren smiles at the window."
+   ],
+   [
+    3,
+    "message_rendered",
+    "*Maren smiles at the window.*"
+   ]
+  ],
+  "detection": {
+   "beats": [
+    {
+     "beat": 1,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "off",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "player"
+    },
+    {
+     "beat": 2,
+     "channel": "do",
+     "event_id": null,
+     "extraction": "skipped",
+     "flags": [],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    }
+   ],
+   "checked": 0,
+   "claims": [],
+   "declared": 0,
+   "degradation": [],
+   "detected": 0,
+   "detector_hits": 0,
+   "extraction_claims": 0,
+   "matched": 0,
+   "message": {
+    "beat": null,
+    "channel": "message",
+    "event_id": null,
+    "extraction": "off",
+    "flags": [],
+    "hits": {
+     "entity_mention": 1
+    },
+    "layers": [
+     "declared",
+     "detector"
+    ],
+    "noise": 0,
+    "speaker": "player"
+   },
+   "protected_index_truncated": false,
+   "shadow": null,
+   "shadow_missed": null,
+   "verified_new": 0
+  },
+  "purposes": [
+   "generation",
+   "salience_detection"
+  ],
+  "used_by_kind": {
+   "render": 1,
+   "salience": 1
+  },
+  "verdicts": []
+ },
+ "flagged": {
+  "beats": [
+   [
+    1,
+    "player_input",
+    "Well?"
+   ],
+   [
+    2,
+    "beat_do",
+    "Maren smiles at the window."
+   ],
+   [
+    3,
+    "beat_say",
+    "«regeneration»"
+   ],
+   [
+    4,
+    "message_rendered",
+    "*Maren smiles at the window.*\n\nMaren: \"«regeneration»\""
+   ]
+  ],
+  "detection": {
+   "beats": [
+    {
+     "beat": 1,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "off",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "player"
+    },
+    {
+     "beat": 2,
+     "channel": "do",
+     "event_id": null,
+     "extraction": "skipped",
+     "flags": [],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    },
+    {
+     "beat": 3,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [
+      "uncovered_mention",
+      "incomplete"
+     ],
+     "hits": {
+      "entity_mention": 1
+     },
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    }
+   ],
+   "checked": 0,
+   "claims": [
+    {
+     "category": "extracted",
+     "channel": "say",
+     "layer": "extraction",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      3,
+      0,
+      18
+     ],
+     "unnormalized": null
+    }
+   ],
+   "declared": 0,
+   "degradation": [],
+   "detected": 1,
+   "detector_hits": 0,
+   "extraction_claims": 1,
+   "matched": 0,
+   "message": {
+    "beat": null,
+    "channel": "message",
+    "event_id": null,
+    "extraction": "ran",
+    "flags": [],
+    "hits": {
+     "entity_mention": 1
+    },
+    "layers": [
+     "declared",
+     "detector",
+     "extraction"
+    ],
+    "noise": 0,
+    "speaker": "player"
+   },
+   "protected_index_truncated": false,
+   "shadow": null,
+   "shadow_missed": null,
+   "verified_new": 0
+  },
+  "purposes": [
+   "generation",
+   "extraction_backstop",
+   "salience_detection",
+   "regeneration",
+   "generation",
+   "extraction_backstop"
+  ],
+  "used_by_kind": {
+   "composed": 1,
+   "extraction": 1,
+   "polish": 1,
+   "render": 1,
+   "repair": 1,
+   "salience": 1
+  },
+  "verdicts": [
+   [
+    0,
+    "novel",
+    null
+   ]
+  ]
+ },
+ "reaction": {
+  "beats": [
+   [
+    1,
+    "player_input",
+    "Jenni, what now?"
+   ],
+   [
+    2,
+    "beat_say",
+    "I think we wait."
+   ],
+   [
+    3,
+    "beat_do",
+    "Bobby nods slowly."
+   ],
+   [
+    4,
+    "message_rendered",
+    "Jenni: \"I think we wait.\"\n\n*Bobby nods slowly.*"
+   ]
+  ],
+  "detection": {
+   "beats": [
+    {
+     "beat": 1,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "off",
+     "flags": [
+      "time",
+      "incomplete"
+     ],
+     "hits": {
+      "time": 1
+     },
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "player"
+    },
+    {
+     "beat": 2,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    },
+    {
+     "beat": 3,
+     "channel": "do",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«1»"
+    }
+   ],
+   "checked": 0,
+   "claims": [
+    {
+     "category": "entity_mention",
+     "channel": "message",
+     "layer": "detector",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      null,
+      0,
+      5
+     ],
+     "unnormalized": null
+    },
+    {
+     "category": "entity_mention",
+     "channel": "message",
+     "layer": "detector",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      null,
+      28,
+      33
+     ],
+     "unnormalized": null
+    }
+   ],
+   "declared": 0,
+   "degradation": [],
+   "detected": 2,
+   "detector_hits": 2,
+   "extraction_claims": 0,
+   "matched": 0,
+   "message": {
+    "beat": null,
+    "channel": "message",
+    "event_id": null,
+    "extraction": "ran",
+    "flags": [],
+    "hits": {
+     "entity_mention": 2
+    },
+    "layers": [
+     "declared",
+     "detector",
+     "extraction"
+    ],
+    "noise": 0,
+    "speaker": "player"
+   },
+   "protected_index_truncated": false,
+   "shadow": null,
+   "shadow_missed": null,
+   "verified_new": 0
+  },
+  "purposes": [
+   "generation",
+   "extraction_backstop",
+   "salience_detection",
+   "generation",
+   "extraction_backstop"
+  ],
+  "used_by_kind": {
+   "composed": 1,
+   "extraction": 1,
+   "polish": 1,
+   "render": 1,
+   "salience": 1
+  },
+  "verdicts": []
+ },
+ "repaired": {
+  "beats": [
+   [
+    1,
+    "player_input",
+    "So?"
+   ],
+   [
+    2,
+    "beat_do",
+    "«regeneration»"
+   ],
+   [
+    3,
+    "message_rendered",
+    "*«regeneration»*"
+   ]
+  ],
+  "detection": {
+   "beats": [
+    {
+     "beat": 1,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "off",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "player"
+    },
+    {
+     "beat": 2,
+     "channel": "do",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [],
+     "hits": {
+      "entity_mention": 1
+     },
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    }
+   ],
+   "checked": 0,
+   "claims": [
+    {
+     "category": "extracted",
+     "channel": "do",
+     "layer": "extraction",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      2,
+      6,
+      24
+     ],
+     "unnormalized": null
+    }
+   ],
+   "declared": 0,
+   "degradation": [],
+   "detected": 1,
+   "detector_hits": 0,
+   "extraction_claims": 1,
+   "matched": 0,
+   "message": {
+    "beat": null,
+    "channel": "message",
+    "event_id": null,
+    "extraction": "off",
+    "flags": [],
+    "hits": {},
+    "layers": [
+     "declared",
+     "detector"
+    ],
+    "noise": 0,
+    "speaker": "player"
+   },
+   "protected_index_truncated": false,
+   "shadow": null,
+   "shadow_missed": null,
+   "verified_new": 0
+  },
+  "purposes": [
+   "generation",
+   "extraction_backstop",
+   "salience_detection",
+   "regeneration",
+   "extraction_backstop"
+  ],
+  "used_by_kind": {
+   "extraction": 2,
+   "render": 1,
+   "repair": 1,
+   "salience": 1
+  },
+  "verdicts": [
+   [
+    0,
+    "contradicted",
+    null
+   ]
+  ]
+ },
+ "progressive": {
+  "beats": [
+   [
+    1,
+    "player_input",
+    "Who is here?"
+   ],
+   [
+    2,
+    "beat_do",
+    "Bobby taps the brass key against the desk."
+   ],
+   [
+    3,
+    "beat_say",
+    "Jenni says the lamp has been on all night."
+   ],
+   [
+    4,
+    "beat_say",
+    "Dot says hello to everyone."
+   ],
+   [
+    5,
+    "message_rendered",
+    "*Bobby taps the brass key against the desk.*\n\nJenni: \"Jenni says the lamp has been on all night.\"\n\nDot: \"Dot says hello to everyone.\""
+   ]
+  ],
+  "detection": {
+   "beats": [
+    {
+     "beat": 1,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "off",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector"
+     ],
+     "noise": 0,
+     "speaker": "player"
+    },
+    {
+     "beat": 2,
+     "channel": "do",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«0»"
+    },
+    {
+     "beat": 3,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«1»"
+    },
+    {
+     "beat": 4,
+     "channel": "say",
+     "event_id": null,
+     "extraction": "ran",
+     "flags": [
+      "incomplete"
+     ],
+     "hits": {},
+     "layers": [
+      "declared",
+      "detector",
+      "extraction"
+     ],
+     "noise": 0,
+     "speaker": "«2»"
+    }
+   ],
+   "checked": 0,
+   "claims": [
+    {
+     "category": "entity_mention",
+     "channel": "message",
+     "layer": "detector",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      null,
+      1,
+      6
+     ],
+     "unnormalized": null
+    },
+    {
+     "category": "entity_mention",
+     "channel": "message",
+     "layer": "detector",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      null,
+      46,
+      51
+     ],
+     "unnormalized": null
+    },
+    {
+     "category": "entity_mention",
+     "channel": "message",
+     "layer": "detector",
+     "matched_declared_id": null,
+     "matched_thunk_id": null,
+     "merged": [],
+     "protected_ref": null,
+     "shape": "«shape»",
+     "span": [
+      null,
+      99,
+      102
+     ],
+     "unnormalized": null
+    }
+   ],
+   "declared": 0,
+   "degradation": [],
+   "detected": 3,
+   "detector_hits": 3,
+   "extraction_claims": 0,
+   "matched": 0,
+   "message": {
+    "beat": null,
+    "channel": "message",
+    "event_id": null,
+    "extraction": "off",
+    "flags": [],
+    "hits": {
+     "entity_mention": 3
+    },
+    "layers": [
+     "declared",
+     "detector"
+    ],
+    "noise": 0,
+    "speaker": "player"
+   },
+   "protected_index_truncated": false,
+   "shadow": null,
+   "shadow_missed": null,
+   "verified_new": 0
+  },
+  "purposes": [
+   "generation",
+   "extraction_backstop",
+   "salience_detection",
+   "generation",
+   "extraction_backstop",
+   "salience_detection",
+   "generation",
+   "extraction_backstop",
+   "salience_detection"
+  ],
+  "used_by_kind": {
+   "extraction": 3,
+   "render": 3,
+   "salience": 3
+  },
+  "verdicts": []
+ }
+}

@@ -10,10 +10,20 @@ makes that true by construction:
 - **Per-primary settlement.** The whole-turn steps that could still change an earlier primary's
   beats run per primary, over that primary's beats, at its settle (the last primary's included,
   before the follow-up renders): its due-event cut (``time_stops``/``reach_stops``), its repair
-  (``repair_turn``, whose drop rule, ``drop_fallbacks``, counts the earlier primaries' beats and
-  never drops one), its reconciliation against the earlier ones, its State settlement
-  (``settle_states``) and its perception validation (``validate_perception``). The turn-wide
-  steps after the follow-up run over the follow-up's beats only.
+  (``repair_turn``, whose drop rule, ``drop_fallbacks``, counts the earlier primaries' beats),
+  its reconciliation against the earlier ones, its State settlement (``settle_states``) and its
+  perception validation (``validate_perception``). The turn-wide steps after the follow-up run
+  over the follow-up's beats only.
+- **A held fallback line** (ADR-243, FR-REPAIR-5). The drop rule never drops a delivered beat,
+  and a speaker with a real line in the turn never also keeps its safe fallback line
+  ("X changes the subject."). So a settled primary whose part keeps a fallback line that a
+  later line of the same speaker could still drop (``pipeline.holds_fallback``) is **held**:
+  it is not committed or delivered, and neither is any primary after it. At each later
+  primary's settle, and after the follow-up's repair, the drop rule runs over the turn with
+  only the delivered beats fixed, so the later line drops the held fallback line. Once no held
+  part keeps an undecided fallback line, or the turn has rendered everything (the follow-up
+  repaired, or a deadline or budget stop), the held primaries commit, each as its own speaker
+  stage in order, without the dropped lines. A turn with no fallback line is never held.
 - **A fixed overlay.** The settled beats of earlier primaries stand: a later beat (a later
   primary's, or the follow-up narrator's) that conflicts with one is the one reconciled away
   (``reconcile.reconcile_turn``'s ``fixed``), even where the author rule would let a narrator

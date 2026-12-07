@@ -147,16 +147,39 @@ async def await_turn(
     db: AsyncEngine, story_id: str, operation_id: str, *, wait_s: float, key: str | None
 ) -> Outcome:
     """Wait for the queued turn to finish, at most ``wait_s`` seconds; then 202
-    (``TurnAccepted`` with the turns still ahead of it). ``wait_s`` 0 answers 202 at once."""
+    (``TurnAccepted`` with the turns still ahead of it). ``wait_s`` 0 answers 202 at once.
+    A staged turn (a progressive one included) finishes once it is over, not at its first
+    stage's commit (``turn_gate.outcome``), and its waiter waits for its stored response too
+    (``_answered``; #1139)."""
     deadline = time.monotonic() + wait_s
     while True:
         outcome = await turn_gate.outcome(db, story_id, operation_id)
-        if outcome.done:
-            return outcome
         left = deadline - time.monotonic()
+        if outcome.done and (left <= 0 or await _answered(db, story_id, outcome, key)):
+            return outcome
         if left <= 0:
             raise TurnAccepted(operation_id=operation_id, position=outcome.position, key=key)
         await turn_gate.wakeups.wait(story_id, min(WAIT_POLL_S, left))
+
+
+async def _answered(db: AsyncEngine, story_id: str, outcome: Outcome, key: str | None) -> bool:
+    """#1139: whether a finished turn's answer can be read now. A staged turn (#212; a
+    progressive one, #1113) stores its response after its last stage, in a transaction of its
+    own, so its waiter waits for the key to be ``done`` (or gone) rather than giving it only
+    ``RESULT_GRACE_S`` (``answer``); past the waiter's own wait it is answered as before (the
+    grace, then a reference: the response was lost to a crash). Any other turn's result is
+    stored in its commit, or it failed: it is read at once, as before."""
+    if not outcome.staged or outcome.error_code is not None or key is None:
+        return True
+    async with db.connect() as conn:
+        status = await conn.scalar(
+            select(idempotency_keys.c.status).where(
+                idempotency_keys.c.scope == Scope.STORY.value,
+                idempotency_keys.c.scope_id == story_id,
+                idempotency_keys.c.key == key,
+            )
+        )
+    return status is None or status == KeyStatus.DONE.value
 
 
 async def answer(

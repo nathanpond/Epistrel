@@ -16909,3 +16909,57 @@ The #1115 agent flagged that `core.history._audience` routes only operations who
 
 ## 2026-12-05 — round 25: P-12 paid run, NFR-PERF-9 missed (#1130)
 P-12's paid run on claude-haiku-5-5 (Interactive, progressive, 3 primaries, 10 turns): first delivery p50 7,566 ms / p90 13,130 ms against the 3.5 s bound — a miss, recorded not gated (the AC's terms). Total p50 26.1 s, gap mean 6.6 s, cost $0.06 (M12 paid ≈ $11.1 of $50). The stub benchmark (1.5 s/call) gives 2.8 s with one call before the first delivery, so live Haiku waits on more than its render; the harness didn't capture which calls. Filed #1137 (needs-triage) with the breakdown work; the owner decides. Rule 3 fix on the way: `test_p_12__haiku` imported `tests.live_support` inside the test, after the autouse fixture stripped `EPISTREL_*`, so it could never see its endpoint; the import is now module-level.
+
+## /n8-exec M12 round 26 — 2026-12-06
+
+- **Setup:** six worktree agents off 9b4609de; the coordinator integrated by cherry-pick onto `milestone/m12-round26`. ADR-log conflicts (243, 244, 247) were resolved by keeping every ADR in number order and regenerating the indexes with `adr_index --write`. `docs/openapi.json` was regenerated. Combined targeted set on the integrated head: 260 passed (23 min).
+- **#1146:** closed by rolling PR #993 (merged 1f976a1b; 28/28 checks). The lite P-04 report still needs a local run before about 2026-12-24.
+- **#1137 steer reverted:** the owner chose "Prompt steer first"; it was measured ($0.064) and did not quiet the gate (first delivery p50 5,456 ms; extraction on 10/10 turns), so it was reverted (598bed11) and the decision went back to the owner.
+
+### #1149, #1150, #1145 (test gaps; commits 314d672e, 171ceb40, 8fd43a80)
+- **#1149, Rule 1 deviation from the issue wording:** the test's writer locks in id order: it holds the lower row, then wants the higher one. The issue's higher-then-lower holder deadlocks even against correct id-order locking, which is what the existing opposite-order control shows. The test forces the scan order, by reversing the disk order and allowing sequential scans only, so that dropping `lock_in_id_order` is detectable. With the default plan the mutant would be equivalent. Mutant: 1 failed (`LockNotAvailable`). Restored: 7 passed (3 random-order runs).
+- **#1150:** uses a `Speculation`-subclass seam that skews the speculation's guard context, draft guards and read-set hashes, and runs the real adoption code. It is not end to end: in the stub-scriptable stories, any presence, age or row change also changes the prompt, so the hash discards first; ADR-240 calls these two checks defence in depth. A clock-only complement is adopted.
+  - Both mutants together: 5 failed. `consistent` alone: 1 failed. `same_guard` alone: 4 failed. Too strict: the clock-only case fails.
+- **#1145:** the guard hashes `ModelParams` constants by value (`model_dump`) rather than refactoring `importance.py`. That pins all five module-level `BUILT_IN_PARAMS`, including the verifier's `max_tokens=100`. `fit_steers` and `cut_at_word` are added to SOURCES. A new `unguarded_params()` check keeps every module-level ModelParams guarded.
+  - Snapshot: +7 entries, no bump.
+  - Mutants M1, M2 and M3 each fail the guard (3, 1 and 1 failed).
+### #1139, #1151, #1152 (+ #1147 item 1) (commits 067a9666, 83acf68b, 8ec6c71b)
+- **#1139, Rule 1:** "done" for a queued staged turn now means abandoned, or completed with the story's slot given back (`core.turn_gate._turn_over`, the delivery stream's `turn_settled` test). The waiter also waits, within its own `wait_s`, for the request's key row to be `done`. A stage-aware check alone still lost the race against the stage-5 response store when `RESULT_GRACE_S=0`. A crashed staged turn's waiter now gets its reference after the turn deadline rather than after 5 s.
+  - Rejected: a separate grace constant; the waiter recomposing the response itself.
+  - Non-progressive staged (effects) turns had the same bug and are fixed by the same change; ordinary turns are untouched.
+- **#1151:** test only. Mutant `pipeline.py:6533` (`if False and …`): 1 failed (`KeyError: 'incomplete'`).
+- **#1152 (ADR-247, amends ADR-241):** the interrupted settlement's report holds the degradation `settlement_incomplete` (cause `interrupted`), with `model_calls`, `call_counts`, `budget` and `elapsed_ms` null. They are null, not estimated, because no call log is stored before settlement and the moment of death is not stored. A same-key retry's recomposed answer carries the degradation. Mutant: 1 failed.
+- **#1147 item 1, Rule 1 (real bug):** truncating a turn while its settlement ran gave a 500 (`RevalidationRequired` escaped). `settle()` now raises `TimelineChanged` (409) and the turn is abandoned. ADR-247 corrects ADR-241's claim that a control-action refusal closes the turn `settlement_incomplete`.
+- **Known gap (pre-existing):** when a resume's `close_unsettled` loses a race with a discard, `resume()` still reports COMPLETED.
+
+### #1140 (ADR-243, amends ADR-236; commit 86b72237)
+- **Mechanism:** a progressive part holding a safe-fallback line that no committed stage holds is held back. It is neither committed nor delivered, nor is any later primary's part. Held parts release as separate speaker stages once no held fallback is undecided, after the follow-up's repair, or just before a deadline or budget `Stopped`. `drop_fallbacks(fixed=)` now means the delivered beats. A drop pass runs after each later settle and at the final repair.
+- **Rejected:** delivering the part without the line and appending it later, because ADR-242's beat-range parts must never be edited. Also rejected: committing only the beats before the line; guessing whether the speaker will speak again; one combined stage, because `stage_turn` allows one speaker entry per commit.
+- **Cost:** on turns with a fallback line only. Stub at 100 ms per call: first delivery 0.91 s → about 2.0 s when a follow-up is owed, 1.67 s for a lone fallback. Last delivery unchanged; `whole` byte-identical.
+- **Reachability:** case 2 (a primary's real reaction inside a later primary's render) is unreachable today, because `roles.judge` drops it. It is covered by a unit test. Case 1 is tested end to end.
+- **Other choices:** speculation previews no commit while a part is held. Rebase edge case accepted and documented. FR-REPAIR-5 and FR-EXT-16 get inline amendment markers.
+- **Mutants:** `holds_fallback` returning False gives 3 failed; final `fixed=settled_beats` gives 2 failed; skipping `without_dropped` gives 1 failed.
+
+### #1153 (ADR-244, amends ADR-242; commit 544fd7dd)
+- **Behaviour:** a delivery read naming no viewpoint gets none of an omniscient turn's parts. The stream sends only its ending (same event ids); the long poll and the operation view return `delivered: []`. This mirrors `result` null. A null `operations.viewpoint` is treated as omniscient.
+- **Character turns:** their no-viewpoint default is unchanged (the owner scoped the decision to omniscient), so the stream/`result` asymmetry for character turns is deliberate and written into ADR-244.
+- **Rejected:** stripping only think/latent beats, since the other beats of an omniscient turn are unfiltered too; and a 422, since a stream consumer still needs the ending.
+- **Mutant:** 1 failed.
+- **API-visible:** a Console stream of an omniscient turn must pass `?viewpoint=omniscient`.
+
+### #1132, #1143 (commits bf98392c, 122be84a; no paid calls)
+- **#1132:** `e06.released_fallback` counts a `safe_fallback` step only when it carries no beat (the turn's own fallback) or its rung is `safe_fallback`; a dropped think/latent beat (rung `dropped`) is a new informational `e06.dropped_beat`. The fix classifies by `rung`, because `kind` is stripped from API degradation details. A `state_settled` beat is not a released line. ADR-203's wording already matched, so there is no ADR.
+- **#1143:** E-06 reads each case's first-turn `turn_report` and adds `e06.regeneration_accepted` (rung 3 beats over `repair.regenerations`).
+- **Offline replays** (the recorded calls replayed byte-exact; each reproduced its report's old figure):
+  - released_fallback on Full 3 seeds: 5.67% → 3.33%, against a baseline of 4.0% → 1.0% and round 20's 2.0% → 1.0%.
+  - Regeneration acceptance: baseline 55.6%, round 20 42.4%, Full 3-seed 28.8%, Interactive 30.3%.
+  - Per-render figure: 0.146 is 1 seed; 0.161 is 3 seeds.
+- **Out of scope:** the same over-count in `tools/model_matrix.py:1789` and `evals/suites/smoke.py:158` was left alone.
+
+### #1137 (commits de8438b6, 6d9d0688; steer 4ac1331e reverted by 598bed11)
+- **Harness:** P-12 records each turn's calls by stage, timed from the request.
+- **Breakdown** (two paid seasons, ~$0.17): first delivery p50 4.3 s and 5.0 s. Every turn waits on the first render (p50 2.3 s), then a gated extraction (~1.5 s; uncovered mentions, possessions, undeclared `do`). 4 in 20 turns also regenerate.
+- **Owner decision (2026-12-06):** "Prompt steer first". The character render (`structured_generation.j2`) now asks for a proposition for what a beat claims about a character, place or possession it names, in speech as in action, and for an action to go in its own `do` beat.
+  - Applied to every preset, not only Interactive: more complete declarations also mean fewer extraction calls on Full.
+  - The template hash is a fingerprint input, so there is no revision bump; evals INDEX regenerated.
+- **Rejected for now:** delivering before extraction (breaks NFR-PERF-7 step 7) and the coverage-rule change; both are the owner's fallback options.

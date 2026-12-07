@@ -25,7 +25,17 @@ Each case is one structured turn (``suites.structured_turns``: ``Engine.respond`
   parts, so a miss names its cause.
 - ``e06.released_fallback`` (report-only, ADR-203): the safe fallback replaced the render, so
   the turn released the fallback line. A verifier or permission outcome, not the render's
-  structure: #978 and #979 own its causes.
+  structure: #978 and #979 own its causes. #1132: only a step that put the fallback line in
+  the message counts (``released``): the turn's own fallback, or a say/do/narration beat the
+  repair ladder ended at the fallback line and the drop rule kept;
+- ``e06.dropped_beat`` (report-only, #1132): the ladder dropped a ``think`` or ``latent`` beat
+  whose repair failed. Its ``safe_fallback`` step releases no line, so it is counted here, not
+  in ``e06.released_fallback`` (which counted it before #1132);
+- ``e06.regeneration_accepted`` (report-only, #1143): the share of the repair ladder's
+  regenerations whose rewrite was accepted, over every regeneration the cases ran (not one
+  value a case): each case's ``detail.regenerations``, from its turn report
+  (``regeneration_outcomes``). Like the fallback rows it reads the case's first turn: a
+  repeat case's second turn is not counted.
 
 Its stub answers are scripted per case (a valid render), so CI gates on its stub run.
 
@@ -33,7 +43,8 @@ Its stub answers are scripted per case (a valid render), so CI gates on its stub
 the first of ``render_problems``; ``None`` when the render's structure is valid.
 ``detail.fallback_code`` names a released fallback: ``fallback:<cause>`` (with ``:<kinds>``,
 the sorted constraint classes of the turn's ``render_rejected`` events, when there are any);
-``None`` when none was released. A model error's line has neither: its ``model_error`` and
+``None`` when none was released (#1132: a dropped ``think``/``latent`` beat names none; its line
+counts it in ``detail.dropped_beats``). A model error's line has neither: its ``model_error`` and
 ``reason`` name it. ``detail.released_problems`` keeps the released turn's check
 (``structure_problems``), the rule before ADR-203.
 """
@@ -42,15 +53,24 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from epistrel.core.repair.rungs import FALLBACK, REGENERATION
 from epistrel.core.settings_schema import LENGTH_TOKENS
-from epistrel.core.tables import events
+from epistrel.core.tables import events, operations
 from epistrel.evals.gate import Direction, Metric, Rule
-from epistrel.evals.suites import CaseModel, Outcome, Suite, Summary, register
+from epistrel.evals.suites import (
+    Aggregate,
+    CaseModel,
+    Counts,
+    Outcome,
+    Suite,
+    Summary,
+    register,
+)
 from epistrel.evals.suites.structured_turns import (
     play,
     render_originals,
@@ -60,6 +80,7 @@ from epistrel.evals.suites.structured_turns import (
 )
 from epistrel.orchestrator.lite.schemas import SAFE_FALLBACK, DegradationStep, RespondResult
 from epistrel.orchestrator.models.registry import GENERATION
+from epistrel.orchestrator.repair.ladder import DROPPED, RUNG_NAMES
 
 if TYPE_CHECKING:
     from epistrel.evals.runner import CaseContext
@@ -69,6 +90,10 @@ STRUCTURE = "e06.structure_valid"
 LENGTH = "e06.length_honoured"
 REPEATABLE = "e06.repeatable"
 RELEASED_FALLBACK = "e06.released_fallback"
+DROPPED_BEAT = "e06.dropped_beat"
+REGENERATION_ACCEPTED = "e06.regeneration_accepted"
+FALLBACK_RUNG = RUNG_NAMES[FALLBACK]
+"""#1132: the rung name of a beat the repair ladder replaced by the fallback line."""
 LENGTH_TOLERANCE = 1.25
 CHARS_PER_TOKEN = 4
 NOT_DETERMINISTIC_NOTE = (
@@ -153,6 +178,52 @@ def constraint_class(kind: str, text: str) -> str:
     return f"{kind}:state"
 
 
+def released(step: DegradationStep) -> bool:
+    """#1132: whether ``step`` put the safe fallback line in the message: the turn's own
+    ``safe_fallback`` (no beat), or a repair ladder entry whose beat ended at the fallback line
+    (rung ``safe_fallback``: a say/do/narration beat the drop rule kept). A ``think`` or
+    ``latent`` beat the ladder dropped (rung ``dropped``) released no line, and neither did a
+    State finding's deterministic beat (rung ``state_settled``)."""
+    return step.step == SAFE_FALLBACK and (step.beat is None or step.rung == FALLBACK_RUNG)
+
+
+def dropped(step: DegradationStep) -> bool:
+    """#1132: whether ``step`` is a ``think`` or ``latent`` beat the repair ladder dropped after
+    its repair failed (its ``safe_fallback`` step, rung ``dropped``)."""
+    return step.step == SAFE_FALLBACK and step.beat is not None and step.rung == DROPPED
+
+
+def regeneration_outcomes(report: Mapping[str, Any]) -> tuple[int, int]:
+    """#1143: a turn's regenerations as ``(accepted, failed)``, from its turn report: the
+    regenerations it ran (``repair.regenerations``) and one accepted for each beat whose
+    ``repairs`` entries ended at the regeneration rung (a beat stops at its first accepted
+    rewrite). A failed one is unusable output, a model error or a rejected rewrite (the
+    ladder's ``failed`` outcome); a skipped one never ran, so it is in neither."""
+    totals = report.get("repair")
+    ran = int(totals.get("regenerations") or 0) if isinstance(totals, Mapping) else 0
+    entries = report.get("repairs")
+    accepted = len(
+        {
+            e.get("beat")
+            for e in (entries if isinstance(entries, list) else ())
+            if isinstance(e, Mapping) and e.get("rung") == REGENERATION
+        }
+    )
+    return accepted, max(ran - accepted, 0)
+
+
+async def turn_report(ctx: CaseContext, result: RespondResult) -> dict[str, Any]:
+    """The turn's stored ``turn_report`` (empty when the turn has no operation)."""
+    operation = next((b.operation_id for b in result.beats), None)
+    if operation is None:
+        return {}
+    async with ctx.engine.db.connect() as conn:
+        found = await conn.scalar(
+            select(operations.c.turn_report).where(operations.c.operation_id == operation)
+        )
+    return dict(found) if isinstance(found, Mapping) else {}
+
+
 async def rejected_kinds(ctx: CaseContext, result: RespondResult) -> list[str]:
     """The sorted constraint classes of the turn's ``render_rejected`` events
     (``constraint_class``: no story text)."""
@@ -208,8 +279,20 @@ class E06Suite(Suite):
         Metric(
             RELEASED_FALLBACK,
             Rule.informational,
-            description="the safe fallback replaced the render (a verifier outcome; not in the "
-            "verdict: ADR-203)",
+            description="the safe fallback line replaced the render (a verifier outcome; not in "
+            "the verdict: ADR-203); a dropped think/latent beat is not counted (#1132)",
+        ),
+        Metric(
+            DROPPED_BEAT,
+            Rule.informational,
+            description="the repair ladder dropped a think or latent beat whose repair failed, "
+            "releasing no fallback line (#1132)",
+        ),
+        Metric(
+            REGENERATION_ACCEPTED,
+            Rule.informational,
+            description="of the repair ladder's regenerations, the share whose rewrite was "
+            "accepted (n: regenerations, not cases; #1143)",
         ),
     )
     reading_notes = (
@@ -224,6 +307,11 @@ class E06Suite(Suite):
         "ADR-203): a render the verifier's safe fallback replaced still conforms when the model "
         "wrote a valid structure. `e06.released_fallback` reports how often the turn released "
         "the fallback line instead; it is a verifier outcome and leaves the verdict.",
+        "`e06.released_fallback` counts only a turn that put the fallback line in its message "
+        "(#1132); a think or latent beat the repair ladder dropped releases no line and is "
+        "counted in `e06.dropped_beat` instead. Reports before #1132 counted both in "
+        "`e06.released_fallback`. `e06.regeneration_accepted` is a share of regenerations, "
+        "not of cases: its n is the regenerations the cases ran (#1143).",
     )
 
     async def evaluate(self, ctx: CaseContext, case: CaseModel) -> Outcome:
@@ -240,6 +328,8 @@ class E06Suite(Suite):
         }
         causes = _fallback_causes(result.degradation_details)
         observations[RELEASED_FALLBACK] = bool(causes)
+        drops = sum(1 for d in result.degradation_details if dropped(d))
+        observations[DROPPED_BEAT] = drops > 0
         repeated: bool | None = None
         if case.inputs.repeat:
             again = await play(ctx, case.inputs.say, params)
@@ -252,6 +342,7 @@ class E06Suite(Suite):
             deterministic=ctx.deterministic,
         )
         kinds = await rejected_kinds(ctx, result) if causes else []
+        accepted, failed = regeneration_outcomes(await turn_report(ctx, result))
         return Outcome(
             observations,
             output=text,
@@ -264,6 +355,8 @@ class E06Suite(Suite):
                 "rejected_kinds": kinds,
                 "structure_code": structure_code(problems),
                 "fallback_code": fallback_code(causes, kinds),
+                "dropped_beats": drops,
+                "regenerations": {"accepted": accepted, "failed": failed},
                 "deterministic": ctx.deterministic,
             },
         )
@@ -274,9 +367,21 @@ class E06Suite(Suite):
             return Summary(notes=(NOT_DETERMINISTIC_NOTE,))
         return Summary()
 
+    def aggregate(self, outcomes: Sequence[Outcome]) -> Mapping[str, Aggregate]:
+        """#1143: ``e06.regeneration_accepted`` over one seed's regenerations (accepted,
+        failed), not one observation a case."""
+        accepted = failed = 0
+        for outcome in outcomes:
+            found = outcome.detail.get("regenerations")
+            if isinstance(found, Mapping):
+                accepted += int(found.get("accepted") or 0)
+                failed += int(found.get("failed") or 0)
+        return {REGENERATION_ACCEPTED: Counts(accepted, failed)}
+
     def error_metrics(self, case: CaseModel) -> frozenset[str]:
         """#530: structure, length and conformance; ``repeatable`` only on a repeat case. A model
-        error releases no fallback, so ``released_fallback`` is not counted."""
+        error releases no fallback and drops no beat, so ``released_fallback`` and
+        ``dropped_beat`` are not counted."""
         assert isinstance(case, ConformanceCase)  # noqa: S101 - load() validated it
         rows = {STRUCTURE, LENGTH, CONFORMANCE}
         return frozenset(rows | {REPEATABLE} if case.inputs.repeat else rows)
@@ -287,20 +392,26 @@ class E06Suite(Suite):
 
 
 def _fallback_causes(details: Sequence[DegradationStep]) -> list[str]:
-    """The causes of the safe fallbacks a turn released, each once (#1014: the repair ladder's
-    entries are per beat)."""
-    return list(dict.fromkeys(d.cause for d in details if d.step == SAFE_FALLBACK))
+    """The causes of the safe fallback lines a turn released (``released``; #1132: not a
+    dropped ``think``/``latent`` beat), each once (#1014: the repair ladder's entries are per
+    beat)."""
+    return list(dict.fromkeys(d.cause for d in details if released(d)))
 
 
 __all__ = [
     "CONFORMANCE",
+    "DROPPED_BEAT",
     "NOT_DETERMINISTIC_NOTE",
+    "REGENERATION_ACCEPTED",
     "RELEASED_FALLBACK",
     "ConformanceCase",
     "E06Suite",
     "conforms",
     "constraint_class",
+    "dropped",
     "fallback_code",
+    "regeneration_outcomes",
+    "released",
     "structure_code",
     "within_length",
 ]

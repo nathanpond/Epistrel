@@ -9,10 +9,18 @@ under ``delivery = progressive`` each primary, once settled, commits as a stage.
   beats only. Complement: the same turn under ``whole`` commits once, with no stage.
 - ``test_m12_1113_queue``: under ``turn_concurrency = queue`` a second turn sent during the
   stages waits in the queue and runs after the completion.
+- ``test_m12_1113_queue_held_stages`` (#1139): the blocking request whose queued turn is the
+  progressive one answers its own finished turn, never a reference, even though its turn's
+  operation is ``committed`` from its first stage on and its later stages take longer than
+  ``queue_drainer.RESULT_GRACE_S`` (patched to 0): while they are held the request still waits.
 - ``test_m12_1113_deadline``: the deadline passing after stage 1 ends the turn ``incomplete``
   there: the request answers stage 1's beats with ``incomplete {reason: deadline, delivered}``,
   the later primaries are never rendered, history shows the turn ``incomplete``, the slot is
   free, a same-key retry replays the answer and the next turn starts normally.
+- ``test_m12_1113_budget`` (#1151): the call budget refusing the next primary's render after
+  stage 1 ends the turn ``incomplete {reason: budget}`` there, never #1092's safe fallback
+  line: stage 1 stays committed, the later primaries have no render call, and a same-key retry
+  answers what was committed.
 - ``test_m12_1113_model_failure_retry``: a required model failure after stage 1 fails the
   request and leaves the turn ``incomplete`` at 1; a retry with the same ``Idempotency-Key``
   answers what was committed and the turn's state without rendering anything again.
@@ -48,6 +56,7 @@ from epistrel.config import Settings
 from epistrel.core.concurrency import Regenerate, RevalidationState
 from epistrel.core.concurrency import decide as original_decide
 from epistrel.core.events.operation import Operation
+from epistrel.orchestrator import queue_drainer
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.structured import pipeline, speculation
 from tests import multi_support as ms
@@ -280,6 +289,70 @@ async def test_m12_1113_queue(
         assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 5
 
 
+async def test_m12_1113_queue_held_stages(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    monkeypatch.setattr(queue_drainer, "RESULT_GRACE_S", 0.0)
+    held: dict[str, asyncio.Event] = {}
+    reached, release = asyncio.Event(), asyncio.Event()
+    original = Operation.commit
+
+    async def commit(self: Operation, decide: Any = None) -> None:
+        # Each turn's first speaker stage: the first turn's is held until the second is
+        # queued, the second's (the queued turn's) until the test has watched its request wait.
+        await original(self, decide)
+        if self.operation_id not in held and 0 in _parts(self):
+            held[self.operation_id] = asyncio.Event()
+            if len(held) == 2:
+                reached.set()
+            await (held[self.operation_id] if len(held) == 1 else release).wait()
+
+    monkeypatch.setattr(Operation, "commit", commit)
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine, turn_concurrency="queue")
+        _script(stub)
+        first = asyncio.create_task(respond(client, story, _three(ids), {KEY: "h-1"}))
+        for _ in range(1200):
+            if held:
+                break
+            await asyncio.sleep(0.05)
+        second = asyncio.create_task(respond(client, story, _three(ids, "Next?"), {KEY: "h-2"}))
+        for _ in range(1200):
+            queued = await rows(
+                engine,
+                "SELECT count(*) AS n FROM operations WHERE story_id = :s AND status = 'queued'",
+                s=story,
+            )
+            if queued[0].n:
+                break
+            await asyncio.sleep(0.05)
+        assert queued[0].n == 1
+        (first_op,) = held
+        held[first_op].set()
+        one = await asyncio.wait_for(first, 60)
+        await asyncio.wait_for(reached.wait(), 60)
+        # The queued turn committed its first stage (its operation is ``committed``) and is
+        # held there, longer than the grace: its blocking request is still waiting.
+        op = await _turn_op(engine, story)
+        assert (op.status, op.turn_stage) == ("committed", "intent_committed")
+        await asyncio.sleep(0.5)
+        early = second.done()
+        release.set()
+        two = await asyncio.wait_for(second, 60)
+    assert not early, two.text  # #1139: it was answered a reference at the first stage
+    assert one.status_code == 200, one.text
+    assert two.status_code == 200, two.text
+    assert "reference" not in two.json()
+    assert two.json()["turn"] == one.json()["turn"] + 1
+    assert two.json()["timeline_revision"] == one.json()["timeline_revision"] + 5
+    assert "incomplete" not in two.json()
+
+
 # -- failure after stage k ------------------------------------------------------------------------
 
 
@@ -347,6 +420,69 @@ async def test_m12_1113_deadline(
         assert nxt.status_code == 200, nxt.text
         assert nxt.json()["turn"] == op.narrative_turn + 1
         assert "incomplete" not in nxt.json()
+
+
+async def test_m12_1113_budget(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _room(client, engine)
+        before = await sp.revision(engine, story)
+        _script(stub)
+        affordable = TurnBudget.affordable
+        with monkeypatch.context() as patched, _after_stage(patched, 0, hold=False) as (reached, _):
+            # After stage 1 the call budget cannot afford another render.
+            patched.setattr(
+                TurnBudget,
+                "affordable",
+                lambda self, purpose, *, first: (
+                    not (reached.is_set() and purpose == "generation")
+                    and affordable(self, purpose, first=first)
+                ),
+            )
+            answer = await respond(client, story, _three(ids), {KEY: "b-1"})
+        assert answer.status_code == 200, answer.text
+        found = answer.json()
+        assert found["incomplete"] == {"reason": "budget", "delivered": [ids["Bobby"]]}
+        texts = [b["text"] for b in found["beats"]]
+        assert BOBBY in texts
+        assert JENNI not in texts
+        assert DOT not in texts
+        # Never #1092's safe fallback line: the later primaries have no beat and no render call.
+        later = {ids["Jenni"], ids["Dot"]}
+        assert [b for b in found["beats"] if b.get("actor_character_id") in later] == []
+        assert ms.render_prompts(stub, "Jenni") == []
+        assert ms.render_prompts(stub, "Dot") == []
+        # The committed stage is kept; the turn ended incomplete there with its slot free.
+        op = await _turn_op(engine, story)
+        assert op.turn_stage == "abandoned"
+        assert [(e["stage"], e["status"]) for e in op.stage_log] == [
+            (SPEAKER, "done"),
+            ("incomplete", "budget"),
+            ("response", "done"),
+        ]
+        kept = await rows(
+            engine,
+            "SELECT payload->>'text' AS text FROM events WHERE operation_id = :o "
+            "AND type LIKE 'beat_%'",
+            o=op.operation_id,
+        )
+        assert [k.text for k in kept] == [BOBBY]
+        assert await sp.revision(engine, story) == before + 1
+        assert await _holder(engine, story) is None
+        # A same-key retry answers what was committed, rendering nothing.
+        stub.calls.clear()
+        again = await respond(client, story, _three(ids), {KEY: "b-1"})
+        assert again.status_code == 200, again.text
+        assert again.json()["incomplete"] == found["incomplete"]
+        assert again.json()["message"] == found["message"]
+        assert [b["text"] for b in again.json()["beats"]] == texts
+        assert not [c for c in stub.calls if c.purpose == "generation"]
 
 
 async def test_m12_1113_model_failure_retry(

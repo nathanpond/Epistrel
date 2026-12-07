@@ -16,6 +16,11 @@ same thing the same way:
   ``character_id`` null. A part the viewpoint perceived nothing of is not delivered (its id is
   skipped), so the stream never says that a character acted where the viewpoint could not
   perceive it.
+- **The viewpoint.** The one the read names (``omniscient`` or ``character:<id>``). A read
+  naming none gets a character turn's parts for the turn's own output viewpoint, and none of an
+  omniscient turn's (#1153, ADR-244; FR-RESP-12: omniscient output is never a default): only
+  its ending, as ``GET /operations/{id}`` withholds a viewpoint-bound result from a read naming
+  none.
 - **Ids.** Part ``k`` (0-based) of ``n`` speaker stages has id ``k + 1``, the follow-up part
   ``n + 1`` and the ending ``n + 2``: ordinals of committed stages, stable across reads, so a
   reconnect's ``Last-Event-ID`` names exactly what the client holds.
@@ -58,7 +63,9 @@ from epistrel.core.enums import (
 from epistrel.core.errors import EpistrelError, InvalidRequest
 from epistrel.core.history import HistoryItem, delivered_parts, story_player_view
 from epistrel.core.operation_view import OperationNotFound
+from epistrel.core.settings_schema import OMNISCIENT
 from epistrel.core.tables import operations, stories
+from epistrel.core.viewpoint import is_omniscient
 
 SPEAKER_DELIVERED = "speaker_delivered"
 TURN_SETTLED = "turn_settled"
@@ -223,14 +230,25 @@ def _bounds(speakers: Sequence[Mapping[str, Any]], completed: bool) -> list[int 
 
 
 async def read(db: AsyncEngine, operation_id: str, viewpoint: str | None) -> Delivery:
-    """What the operation has delivered to ``viewpoint`` (``None``: its own output viewpoint)
-    and its ending; 404 for an unknown operation."""
+    """What the operation has delivered to ``viewpoint`` and its ending; 404 for an unknown
+    operation. ``None`` (the read names none): a character turn's own output viewpoint, and
+    nothing of an omniscient turn (see ``withheld``)."""
     row = await _row(db, operation_id)
     return await _read(db, operation_id, viewpoint, row)
 
 
+def withheld(viewpoint: str | None, own: str | None) -> bool:
+    """#1153 (ADR-244, FR-RESP-12: omniscient "is never a default"): whether a read naming
+    ``viewpoint`` gets none of the parts of a turn produced for ``own``. A read naming no
+    viewpoint of an omniscient turn (or one that recorded none) gets the turn's ending only,
+    as ``GET /operations/{id}`` withholds a viewpoint-bound result from a read naming none;
+    a character turn's parts go to such a read for its own viewpoint, as before."""
+    return viewpoint is None and (own is None or is_omniscient(own))
+
+
 async def _read(db: AsyncEngine, operation_id: str, viewpoint: str | None, row: Any) -> Delivery:
-    seen = str(viewpoint or row.viewpoint or "omniscient")
+    own = _text(row.viewpoint)
+    seen = str(viewpoint or own or OMNISCIENT)
     speakers = _speakers(row.stage_log)
     ending = _ending(row, operation_id, speakers)
     if ending is not None and ending.event == TURN_SETTLED:
@@ -238,6 +256,8 @@ async def _read(db: AsyncEngine, operation_id: str, viewpoint: str | None, row: 
         ending = Ending(ending.id, ending.event, settled_of(reported.turn_report))
     if not speakers or row.story_id is None:
         return Delivery(operation_id, seen, False, [], ending)
+    if withheld(viewpoint, own):
+        return Delivery(operation_id, seen, True, [], ending)
     completed = _value(row.turn_stage) == StagedTurnStage.COMPLETED.value
     bounds = _bounds(speakers, completed)
     view = await story_player_view(db, str(row.story_id))
@@ -430,4 +450,5 @@ __all__ = [
     "settled_of",
     "stream",
     "waiters",
+    "withheld",
 ]

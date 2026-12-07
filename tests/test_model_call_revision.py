@@ -12,7 +12,9 @@ runs the same check, and a part lives in one file.
 
 #1003 widened the set to every ``*_params`` helper that computes a model call's params (listed,
 with what is excluded and the inline call sites it cannot see, in ``tests.model_call_support``'s
-docstring), so a token-ceiling formula edit fails here too.
+docstring), so a token-ceiling formula edit fails here too. #1145 added module-level
+``ModelParams`` constants (hashed as the fields they set: a computed ceiling's edit fails) and
+#1122's steer fitting (``directives.fit_steers``, ``cut_at_word``).
 
 Not covered: behaviour reached only through data (a model-config row, a stored policy, a
 story's settings), which the deployment owns or the fingerprint already carries.
@@ -34,6 +36,7 @@ from epistrel.evals.presets import PRESETS
 from epistrel.orchestrator import directives
 from epistrel.orchestrator.compose import compose
 from epistrel.orchestrator.compose.compose import MIN_POLISH_TOKENS, POLISH_CHARS_PER_TOKEN
+from epistrel.orchestrator.jobs.handlers import importance
 from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.orchestrator.structured import pipeline, prompt
 from tests import model_call_support as support
@@ -209,3 +212,75 @@ def test_a_time_steering_change_fails_the_guard(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(AssertionError, match="bump MODEL_CALL_REVISION") as caught:
         support.check_snapshot()
     assert "source:epistrel.orchestrator.structured.pipeline._fixed_steering" in str(caught.value)
+
+
+IMPORTANCE_PARAMS = "const:epistrel.orchestrator.jobs.handlers.importance.BUILT_IN_PARAMS"
+
+
+def test_every_module_level_model_params_is_guarded() -> None:
+    """#1145: each module-level ``ModelParams`` in a guarded module is hashed as the fields it
+    sets, the batched importance call's computed ceiling and the verifier's among them; none is
+    left out (``unguarded_params``)."""
+    current = support.entries()
+    pinned = support.read_snapshot()["entries"]
+    for key in (
+        IMPORTANCE_PARAMS,
+        "const:epistrel.orchestrator.verify.verifier.BUILT_IN_PARAMS",
+        "const:epistrel.orchestrator.jobs.handlers.consolidation.BUILT_IN_PARAMS",
+    ):
+        assert key in current, key
+        assert pinned[key] == current[key], key
+    assert support.unguarded_params() == []
+
+
+def test_a_params_constant_change_fails_the_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1145 (M1): the batched importance call's ceiling raised by ten tokens (``60 + 25 *
+    MAX_PER_RUN``), with no source line of a guarded function changed, fails the guard and
+    names the constant."""
+    raised = 60 + 25 * importance.MAX_PER_RUN
+    assert importance.BUILT_IN_PARAMS.max_tokens == raised - 10
+    monkeypatch.setattr(
+        importance, "BUILT_IN_PARAMS", ModelParams(temperature=0.0, max_tokens=raised)
+    )
+    with pytest.raises(AssertionError, match="bump MODEL_CALL_REVISION") as caught:
+        support.check_snapshot()
+    assert IMPORTANCE_PARAMS in str(caught.value)
+
+
+def _fit_steers_dropping_cuts(
+    steers: Sequence[tuple[str, str]], room: int
+) -> tuple[list[tuple[str, str]], bool]:
+    """``directives.fit_steers`` without its cut steer (#1145's M2: the steer that does not fit
+    is dropped, never cut)."""
+    kept: list[tuple[str, str]] = []
+    used = 0
+    for steer_id, text in steers:
+        gap = 1 if kept else 0
+        if used + gap + len(text) <= room:
+            kept.append((steer_id, text))
+            used += gap + len(text)
+            continue
+        return kept, True
+    return kept, False
+
+
+def _cut_mid_word(text: str, room: int) -> str:
+    """``directives.cut_at_word`` cutting mid-word (#1145's M3)."""
+    return text[:room]
+
+
+@pytest.mark.parametrize(
+    ("name", "mutant"),
+    [("fit_steers", _fit_steers_dropping_cuts), ("cut_at_word", _cut_mid_word)],
+)
+def test_a_steer_fitting_change_fails_the_guard(
+    monkeypatch: pytest.MonkeyPatch, name: str, mutant: Any
+) -> None:
+    """#1145 (M2, M3): #1122's steer fitting decides which queued steers reach the narrator's
+    prompt and where a cut one ends; a change to either fails the guard and names it."""
+    dotted = f"epistrel.orchestrator.directives.{name}"
+    assert dotted in support.SOURCES
+    monkeypatch.setattr(directives, name, mutant)
+    with pytest.raises(AssertionError, match="bump MODEL_CALL_REVISION") as caught:
+        support.check_snapshot()
+    assert f"source:{dotted}" in str(caught.value)

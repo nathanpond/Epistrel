@@ -22,11 +22,13 @@ from tools.e06_tally import code_of, refusals, render, shape, tally
 from epistrel.evals import SUITES, Verdict
 from epistrel.evals.report import Host
 from epistrel.evals.runner import AdapterConfig, deterministic_of
-from epistrel.evals.suites import Outcome
+from epistrel.evals.suites import Counts, Outcome
 from epistrel.evals.suites import e06_conformance as e06
 from epistrel.evals.suites.e06_conformance import (
     CONFORMANCE,
+    DROPPED_BEAT,
     NOT_DETERMINISTIC_NOTE,
+    REGENERATION_ACCEPTED,
     RELEASED_FALLBACK,
     REPEATABLE,
     ConformanceCase,
@@ -36,6 +38,7 @@ from epistrel.evals.suites.e06_conformance import (
     structure_code,
     within_length,
 )
+from epistrel.orchestrator.lite.schemas import DegradationStep
 from epistrel.orchestrator.models.capability import E06_THRESHOLD, check_prompt_params
 from tests.eval.suite_support import SETS, assert_floors_pass, by_id, strict_verdict, stub_run
 from tests.live_support import live_layer
@@ -240,7 +243,7 @@ def _beat(channel: str, text: str, beat: int) -> SimpleNamespace:
 
 
 def _turn(*beats: SimpleNamespace, fallback: bool = False) -> SimpleNamespace:
-    cause = [SimpleNamespace(step="safe_fallback", cause="repair")] if fallback else []
+    cause = [DegradationStep(step="safe_fallback", cause="repair")] if fallback else []
     return SimpleNamespace(
         beats=list(beats),
         message=SimpleNamespace(text=" ".join(b.text for b in beats) or "…"),
@@ -510,3 +513,130 @@ def test_e_06__m11_constraint_class() -> None:
     assert constraint_class("do_not_assert", "Gold cannot go below 0.") == "do_not_assert:state"
     assert constraint_class("policy", "anything") == "policy"
     assert "Tomas" not in constraint_class("do_not_assert", secret)
+
+
+def _ladder_step(rung: str, kind: str, beat: int, step: str = "safe_fallback") -> DegradationStep:
+    """A repair ladder's per-beat ``degradation_details`` entry (#1014's shape)."""
+    return DegradationStep(
+        step=step,
+        cause="repair",
+        beat=beat,
+        character_id="char-1",
+        rung=rung,
+        violations=("uncertain",),
+        kind=kind,
+    )
+
+
+async def _played(
+    monkeypatch: pytest.MonkeyPatch, result: Any, report: dict[str, Any] | None = None
+) -> Outcome:
+    """E-06's ``evaluate`` on ``result`` with a valid original render and ``report`` as the
+    turn's stored report (``play``, the originals, the rejected kinds and the report faked)."""
+
+    async def play(*_: Any, **__: Any) -> Any:
+        return result
+
+    async def originals_of(*_: Any) -> dict[int, str]:
+        return {1: "The lamp was lit at dusk.", 2: "She hides the key."}
+
+    async def kinds(*_: Any) -> list[str]:
+        return []
+
+    async def stored(*_: Any) -> dict[str, Any]:
+        return report or {}
+
+    monkeypatch.setattr(e06, "play", play)
+    monkeypatch.setattr(e06, "render_originals", originals_of)
+    monkeypatch.setattr(e06, "rejected_kinds", kinds)
+    monkeypatch.setattr(e06, "turn_report", stored)
+    ctx: Any = SimpleNamespace(deterministic=False)
+    return await E06Suite().evaluate(ctx, _case(repeat=False))
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+async def test_e_06__m12_dropped_beat_is_no_released_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1132: a ``think`` beat whose repair failed is dropped by the ladder (its ``safe_fallback``
+    step ends at rung ``dropped``) and releases no fallback line, so ``e06.released_fallback``
+    is false and ``e06.dropped_beat`` counts it; the line names no fallback.
+
+    Complements asserted: a say beat the ladder ended at the fallback line is a released
+    fallback (alone, and beside a dropped think, its cause named once), as is the turn's own
+    fallback (no beat); a State finding's deterministic beat and a fallback line the drop rule
+    removed are neither."""
+
+    def with_steps(*steps: DegradationStep) -> Any:
+        turn = _turn(_beat("say", "Welcome.", 1))
+        turn.degradation = ["safe_fallback"]
+        turn.degradation_details = list(steps)
+        return turn
+
+    think = _ladder_step("dropped", "think", 2)
+    only_think = await _played(monkeypatch, with_steps(think))
+    assert only_think.observations[RELEASED_FALLBACK] is False
+    assert only_think.observations[DROPPED_BEAT] is True
+    assert only_think.detail["fallback_causes"] == []
+    assert only_think.detail["fallback_code"] is None
+    assert only_think.detail["dropped_beats"] == 1
+    assert e06.dropped(think)
+    assert not e06.released(think)
+
+    line = _ladder_step("safe_fallback", "say", 1)
+    say_line = await _played(monkeypatch, with_steps(line))
+    assert say_line.observations[RELEASED_FALLBACK] is True
+    assert say_line.observations[DROPPED_BEAT] is False
+    assert say_line.detail["fallback_code"] == "fallback:repair"
+    both = await _played(monkeypatch, with_steps(line, think))
+    assert both.observations[RELEASED_FALLBACK] is True
+    assert both.observations[DROPPED_BEAT] is True
+    assert both.detail["fallback_causes"] == ["repair"]
+    turn_level = DegradationStep(step="safe_fallback", cause="retry_budget")
+    assert e06.released(turn_level)
+    assert not e06.dropped(turn_level)
+    settled = _ladder_step("state_settled", "do", 1)
+    assert not e06.released(settled)
+    assert not e06.dropped(settled)
+    kept_out = _ladder_step("dropped", "say", 1, step="repair_dropped")
+    assert not e06.released(kept_out)
+    assert not e06.dropped(kept_out)
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+async def test_e_06__m12_regeneration_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1143: a case's regenerations come from its turn report: ``repair.regenerations`` ran,
+    one accepted for each beat whose ``repairs`` entries end at the regeneration rung (3), the
+    rest failed. ``e06.regeneration_accepted`` is their share over a seed's cases, not a case
+    rate.
+
+    Complements asserted: a beat that ended at the fallback (rung 4) after its regenerations
+    accepted none of them; a beat a deterministic rung accepted (narrowing, rung 1) is no
+    accepted regeneration; a turn report with no repair section counts nothing; a beat's
+    several violations count it once."""
+    report = {
+        "repair": {"renders": 1, "renders_regenerated": 1, "regenerations": 3},
+        "repairs": [
+            {"beat": 1, "rung": 3, "attempts": 2, "accepted": True},
+            {"beat": 1, "rung": 3, "attempts": 2, "accepted": True},
+            {"beat": 2, "rung": 4, "attempts": 1, "accepted": False},
+            {"beat": 3, "rung": 1, "attempts": 0, "accepted": True},
+        ],
+    }
+    assert e06.regeneration_outcomes(report) == (1, 2)
+    failed_only = {"repair": {"regenerations": 2}, "repairs": [{"beat": 1, "rung": 4}]}
+    assert e06.regeneration_outcomes(failed_only) == (0, 2)
+    assert e06.regeneration_outcomes({}) == (0, 0)
+    narrowed = {
+        "repair": {"regenerations": 0},
+        "repairs": [{"beat": 1, "rung": 1, "accepted": True}],
+    }
+    assert e06.regeneration_outcomes(narrowed) == (0, 0)
+
+    played = await _played(monkeypatch, _turn(_beat("say", "Welcome.", 1)), report)
+    assert played.detail["regenerations"] == {"accepted": 1, "failed": 2}
+    clean = await _played(monkeypatch, _turn(_beat("say", "Welcome.", 1)))
+    assert clean.detail["regenerations"] == {"accepted": 0, "failed": 0}
+    assert E06Suite().aggregate([played, clean, played])[REGENERATION_ACCEPTED] == Counts(2, 4)
+    assert E06Suite().aggregate([clean])[REGENERATION_ACCEPTED] == Counts(0, 0)
+    assert REGENERATION_ACCEPTED in {m.id for m in E06Suite.metrics}

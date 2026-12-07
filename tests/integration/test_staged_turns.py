@@ -14,6 +14,8 @@
 - **FR-CONC-16 at the claim**: a provider no longer write-capable when the turn claims cancels
   the row (listed ``reconciliation_required``), and the outcome step narrates the attempt as
   not carried out.
+- **A queued staged turn** (#1139, FR-CONC-5): the blocking request waiting on it answers the
+  finished turn, not a reference at the intent's commit.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from epistrel.core import orphans, turn_gate
 from epistrel.core import outbox as core_outbox
 from epistrel.core.ids import new_ulid
 from epistrel.core.states import contingency
+from epistrel.orchestrator import queue_drainer
 from epistrel.orchestrator.jobs import settlement
 from epistrel.orchestrator.structured import staged
 from tests import effect_support as es
@@ -281,3 +284,59 @@ async def test_a_provider_no_longer_write_capable_at_claim(
         listed = (await epistrel.reconciliation(AUTHOR, story)).listings
         assert [(e.outbox_id, e.reason) for e in listed] == [(row.id, "reconciliation_required")]
         assert (await sp.staged_op(engine, story)).turn_stage == "completed"
+
+
+async def test_a_queued_staged_turn_answers_its_finished_turn(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    states_delivered: None,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1139 (FR-EXT-16, FR-CONC-5): a blocking request whose queued turn is a staged turn waits
+    for that turn's completion and answers it, never a reference, though the turn's operation is
+    ``committed`` from its intent on and its outcome wait takes longer than
+    ``queue_drainer.RESULT_GRACE_S`` (patched to 0)."""
+    monkeypatch.setattr(queue_drainer, "RESULT_GRACE_S", 0.0)
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, cal, _, fake = await sp.sync_story(client, engine, epistrel)
+        patched = await client.patch(
+            f"/stories/{story}/settings", json={"turn_concurrency": "queue"}, headers=WRITE
+        )
+        assert patched.status_code == 200, patched.text
+        first_go, second_go = asyncio.Event(), asyncio.Event()
+        fake.script_writes("gold", ps.Hang(first_go), ps.Hang(second_go))
+        sp.script_purchase(epistrel.models.stub, cal)
+        first = asyncio.create_task(sp.buy(client, story, cal))
+        await asyncio.wait_for(fake.hanging.wait(), 60)
+        held = await sp.staged_op(engine, story)
+        second = asyncio.create_task(sp.buy(client, story, cal))
+        for _ in range(1200):
+            queued = await rows(
+                engine,
+                "SELECT count(*) AS n FROM operations WHERE story_id = :s AND status = 'queued'",
+                s=story,
+            )
+            if queued[0].n:
+                break
+            await asyncio.sleep(0.05)
+        assert queued[0].n == 1
+        first_go.set()
+        one = await asyncio.wait_for(first, 60)
+        for _ in range(1200):
+            op = await sp.staged_op(engine, story)
+            if op.operation_id != held.operation_id and op.turn_stage == "awaiting_outcome":
+                break
+            await asyncio.sleep(0.05)
+        assert (op.status, op.turn_stage) == ("committed", "awaiting_outcome")
+        await asyncio.sleep(0.5)
+        early = second.done()
+        second_go.set()
+        two = await asyncio.wait_for(second, 60)
+        await ps.drop_outbox_jobs(engine, story)
+    assert not early, two.text  # #1139: it was answered a reference at the intent's commit
+    assert one.status_code == 200, one.text
+    assert two.status_code == 200, two.text
+    assert "reference" not in two.json()
+    assert two.json()["turn"] == one.json()["turn"] + 1
+    assert sp.WENT in two.json()["message"]["text"]

@@ -1915,7 +1915,8 @@ class Engine:
         reaches (#346).
 
         #1115 (ADR-242): a progressive turn's view carries ``delivered``, its delivered parts
-        for the read's viewpoint (``viewpoint``, else the turn's own output viewpoint). With
+        for the read's viewpoint (``viewpoint``, else a character turn's own output viewpoint;
+        an omniscient turn's are withheld, ``[]``, from a read naming none: #1153, ADR-244). With
         ``wait`` (1 to 30 seconds) the read is a long poll: it answers once the turn delivered
         a part after the ``since_delivered``-th (default: as many as when the read began) or
         ended, or when the wait ends, with ``delivered`` set for any turn; 503
@@ -1956,7 +1957,8 @@ class Engine:
     ) -> AsyncIterator[delivery.Event]:
         """#1115 (ADR-236, ADR-242): the operation's delivery as server-sent events
         (``core.delivery.stream``): a progressive turn's ``speaker_delivered`` parts for the
-        viewpoint (``viewpoint``, else the turn's own output viewpoint; FR-RESP-12,13), then
+        viewpoint (``viewpoint``, else a character turn's own output viewpoint; FR-RESP-12,13;
+        none of an omniscient turn's to a read naming none, #1153, ADR-244), then
         ``turn_settled`` or ``turn_incomplete``; a reconnect's ``last_event_id`` skips what the
         client holds. Every check runs before the stream starts: 404 for an unknown operation,
         422 for a viewpoint outside the story's cast or a malformed ``Last-Event-ID``, 503

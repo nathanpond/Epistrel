@@ -17027,3 +17027,19 @@ Branch `milestone/m12-round28`. Owner decisions (2026-12-07), all `Refs #1137`:
 - **ADR-254**, owner's choice "Yes, outside quotes = scene": a name outside the quotes of a `say` beat that quotes its speech is a checked `present_at` scene mention.
 - **DB cuts:** the owner chose "Load checks during the call, Build turn guard once" from the profile. Implemented by a subagent on branch `round28-dbcuts` and reviewed before merge.
 - **Streaming the first render:** filed as #1158 under #1101 at the owner's request. Plan only; no code yet.
+
+## Ad-hoc — 2026-12-07 (scene objects lapse by importance; indefinite declared objects minted; #1160)
+
+- **Change:** filed #1160 in M12 under #1101.
+  - A minted texture object, and its location and possession facts, lapse at the first of two points: a story-time window passes (default 60 minutes), or its scene ends.
+  - Anything named, protected, owned or referred to by a directive or plot thread never lapses, and each new mention restarts the window.
+  - A lapsed fact no longer binds, and a later reference mints a fresh object.
+  - A declared claim's indefinite object ("a tray") is then minted as a lapsing object.
+  - Nothing is deleted (invariant 6): lapse closes validity or retires the object from name matching.
+  - Decided by Claude, owner's choices not asked: references after a lapse mint fresh objects (my recommendation; the owner gave no choice on it). The 60-minute default was my suggestion.
+  **Why:** #1137. A captured same-hour A/B P-12 on Haiku (2026-12-07) gave main 7,196 ms and round 28 5,718 ms; both held every first line for extraction. The cause is declared claims with indefinite objects, such as `Brann | spilled | a tray`, which fail with `unresolved_entity` and so leave their subjects uncovered. Minting indefinites was held back because minted entities accumulate for good. The owner: "after an hour or so … it's available for story use again". The owner's choices: "File it; lapse by importance, whichever comes first".
+  **Affects:**
+  - ADR-249 and ADR-251 (the minting rules) and FR-COMMIT-5's indefinite rule, which become amendments in #1160's ADR-255;
+  - a new requirement, assigned to M12;
+  - #1158 (streaming), which targets the same 1.5 s, so the two are to be sequenced;
+  - M13 (Audit) plans that assume minted entities are permanent.

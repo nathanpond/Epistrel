@@ -293,6 +293,10 @@ IllustrationMode = Literal["on_request", "auto"]
 DEFAULT_ILLUSTRATION_MODE: IllustrationMode = "on_request"
 DEFAULT_MAX_AUTO_IMAGES_PER_TURN = 1
 MAX_AUTO_IMAGES_PER_TURN_LIMIT = 4
+DEFAULT_OBJECT_LAPSE_MINUTES = 60
+OBJECT_LAPSE_MINUTES_LIMIT = 10_080
+"""FR-VERIFY-16 (#1160, ADR-255): a minted scene object's lapse window, in story minutes, 1 to
+10,080 (a week); the owner's default is an hour."""
 TIE_BREAK_PATTERN = r"^(request_order|director|state:[a-z][a-z0-9_]{0,63})$"
 """FR-MULTI-8 (#175): a ``simultaneous`` turn's tie-break, ``request_order`` (the earlier-named
 primary's action stands), ``director`` (one narrator call chooses) or ``state:<name>`` (#188: a
@@ -583,6 +587,18 @@ class StorySettings(BaseModel):
     directive's content never becomes canon. Read as the turn starts (prospective). No effect
     under Lite or with verification off. Genesis copies the scenario's
     ``story_settings_defaults.directive_support``."""
+
+    object_lapse_minutes: Annotated[StrictInt, INTERPRETIVE] = Field(
+        default=DEFAULT_OBJECT_LAPSE_MINUTES, ge=1, le=OBJECT_LAPSE_MINUTES_LIMIT
+    )
+    """How long a small object a turn minted stays tracked (FR-VERIFY-16; #1160, ADR-255), in
+    story minutes on the world clock since its last mention, 1 to 10,080, default 60. A minted
+    ``item`` or ``other`` that nothing makes important (a name, an owner, a protected or
+    secret fact, an author's directive) lapses once this window passes or once nobody present
+    is at the place where it was last mentioned: it drops out of the turn's name index and
+    render context, so a later mention mints a fresh object. Nothing is deleted. No effect
+    under Lite. Genesis copies the scenario's ``story_settings_defaults.object_lapse_minutes``.
+    Interpretive: a structured turn's name resolution depends on it (re-checked at commit)."""
 
     illustration_mode: Annotated[IllustrationMode, PROSPECTIVE] = DEFAULT_ILLUSTRATION_MODE
     """Automatic illustration (FR-IMG-6; #265): ``on_request`` (the default) makes a story image

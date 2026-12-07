@@ -62,7 +62,7 @@ from epistrel.core.resolution.entities import (
     descriptors_of,
     resolve_reference,
 )
-from epistrel.core.verify.normalize import open_phrase
+from epistrel.core.verify.normalize import OPEN_PHRASES, open_phrase
 
 MINTED_KINDS: frozenset[str] = frozenset({"place", "item", "event"})
 """The argument types whose unresolved argument mints an entity: a place or an object, and
@@ -88,6 +88,17 @@ _CLAUSE_WORDS = frozenset(
         "nothing", "something", "anything", "everything", "and", "or", "but", "if", "to", "of",
     }
 )  # fmt: skip
+_INDEFINITE_ARTICLES = frozenset({"a", "an"})
+"""FR-VERIFY-16 (#1160): the articles a declared indefinite object may start with ("some"
+stays open: "some ale" is an amount)."""
+_QUANTIFIERS = frozenset(
+    {
+        "few", "couple", "dozen", "score", "lot", "lots", "bit", "handful", "bunch", "little",
+        "several", "many", "much", "number", "pair", "piece", "unknown", "mysterious", "unseen",
+        "certain", "other", "another", "same",
+    }
+)  # fmt: skip
+"""Words that make an indefinite an amount or an open reference, never an object to mint."""
 _MAX_WORDS = 3
 _EDGES = "\"'`.,;:!?()[]{} \t\n"
 _SPACES = re.compile(r"\s+")
@@ -103,11 +114,20 @@ def declared_object(text: str) -> str | None:
     """ADR-251: a declared claim's untyped object as a name to mint ("the gala"), or ``None``
     when it is no short definite noun phrase: it must start with "the" or a possessive, hold
     one to three words after it once a trailing adverb is dropped ("early", "-ly"), and none of
-    them may read as a clause (a verb form in ``-ed``, a copula, a wh-word, an indefinite)."""
+    them may read as a clause (a verb form in ``-ed``, a copula, a wh-word, an indefinite).
+    FR-VERIFY-16 (#1160, ADR-255): "a"/"an" may start it too ("a tray" → "the tray"), unless
+    the phrase is an open one (``normalize.OPEN_PHRASES``: "a stranger"), a quantity or an
+    open reference ("a few", "a dozen", "an unknown"), an amount, money or an idiom's head
+    (``detect.no_item``: "a chance")."""
+    from epistrel.core.verify.detect import no_item  # here: detect imports this module
+
     words = entity_name(text).casefold().split()
     while words and (words[-1] in _TRAILING or words[-1].endswith("ly")):
         words.pop()
-    if len(words) < 2 or words[0] not in _DEFINITE:
+    if len(words) < 2:
+        return None
+    indefinite = words[0] in _INDEFINITE_ARTICLES
+    if not indefinite and words[0] not in _DEFINITE:
         return None
     nouns = words[1:]
     if len(nouns) > _MAX_WORDS:
@@ -117,6 +137,12 @@ def declared_object(text: str) -> str | None:
             return None
         if len(word) > 4 and word.endswith("ed"):
             return None
+    if indefinite and (
+        " ".join(words) in OPEN_PHRASES
+        or any(w in _QUANTIFIERS or w in _INDEFINITE_ARTICLES for w in nouns)
+        or no_item(nouns)
+    ):
+        return None
     return "the " + " ".join(nouns)
 
 

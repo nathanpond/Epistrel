@@ -134,7 +134,7 @@ from epistrel.core.profiles.schema import ProfileSettings
 from epistrel.core.propositions.model import Polarity
 from epistrel.core.readset import KeyedLookup, StructuredReadSet
 from epistrel.core.resolution import context as resolution
-from epistrel.core.resolution import identity
+from epistrel.core.resolution import identity, lapse
 from epistrel.core.resolution.entities import (
     PLAYER,
     EntityIndex,
@@ -989,10 +989,14 @@ async def retrieve(
     extra_event_types: Iterable[str] = (),
     kinds: Iterable[MemoryKind] | None = None,
     include_quarantined: bool = False,
+    lapse_objects: bool = False,
 ) -> RetrievalResult:
     """Retrieve for ``query`` (see the module docstring). ``kinds`` keeps only memories of
     those kinds (every kind when ``None``): Q-03's arm without the reflection tier (#143).
-    ``include_quarantined`` lets quarantined memories back in (the debugging read's flag)."""
+    ``include_quarantined`` lets quarantined memories back in (the debugging read's flag).
+    ``lapse_objects`` (FR-VERIFY-16, #1160): a turn's render context, whose names resolve
+    without the lapsed scene objects and whose canon leaves them out
+    (``core.resolution.lapse``)."""
     iq = include_quarantined
     wanted = None if kinds is None else frozenset(MemoryKind(k) for k in kinds)
     clk = _Clock()
@@ -1027,8 +1031,14 @@ async def retrieve(
 
     # 1. resolve
     index = await resolution.load_index(conn, story_id)
-    speaker = await _speaker(index, query.actor)
     basis = await resolution.load_time_basis(conn, story_id)
+    gone: frozenset[str] = frozenset()
+    if lapse_objects:
+        gone = await lapse.lapsed(
+            conn, story_id, index, position=position, lookup=lookup, basis=basis
+        )
+        index = lapse.without(index, gone)
+    speaker = await _speaker(index, query.actor)
     # #171: the reader's identities (its holder's ``same_as``) expand the query's entities.
     holder = identity.holder_of_viewpoint(viewpoint)
     identities = await identity.identities_for(
@@ -1317,7 +1327,9 @@ async def retrieve(
 
     # 5. profiles and canon
     subjects = [
-        e for e in dict.fromkeys((*resolved.entities, *participants)) if e != speaker_entity
+        e
+        for e in dict.fromkeys((*resolved.entities, *participants))
+        if e != speaker_entity and e not in gone
     ]
     profiles: list[ProfileView] = []
     as_of = min(max(now_turn, 0), head)

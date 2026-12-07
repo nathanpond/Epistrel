@@ -212,6 +212,7 @@ async def introduce(
             entity_id=new.entity_id,
             descriptors=descriptors_of(new.name),
             operation_id=operation.operation_id,
+            minted=True,  # FR-VERIFY-16 (#1160): it may lapse (``core.resolution.lapse``)
         )
 
 

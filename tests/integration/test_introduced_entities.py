@@ -244,8 +244,8 @@ async def test_a_weak_relation_naming_something_untracked_passes(
 @pytest.mark.parametrize(
     ("text", "subject", "relation", "obj"),
     [
-        # ADR-251: a short definite object ("the counter") would mint; these do not
-        ("Maren wipes down a counter.", "Maren", "wipes_down", "a counter"),
+        # ADR-251, ADR-255: a short definite or indefinite object would mint; these do not
+        ("Maren wipes down some counters.", "Maren", "wipes_down", "some counters"),
         ("Maren wipes her hands on her apron.", "Maren", "wipes_hands_on", "her apron"),
         ("Maren talks about Crossroads Inn.", "Maren", "talks_about", "Crossroads Inn"),
     ],

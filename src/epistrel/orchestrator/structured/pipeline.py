@@ -5854,6 +5854,7 @@ async def play(
                 read_set=read_set,
                 lexical=lexical,
                 settings=settings,
+                lapse_objects=True,  # FR-VERIFY-16 (#1160)
             )
         # NFR-PERF-1's span: the pipeline's own total, the query embedding left out (#153).
         stages.observe("retrieve", found.timings.get("total", 0.0) / 1000)

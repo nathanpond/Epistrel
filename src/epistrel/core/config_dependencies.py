@@ -43,6 +43,9 @@ its provider, that provider's write capability and confirmation mode,
 confirmation mode, re-checks the turn, whose
 ``orchestrator.structured.rebase.recheck_routes`` (a ``REBASE_CHECKS`` entry) regenerates it
 when an effect it routed is routed otherwise now.
+#1160 adds ``object_lapse_minutes`` (FR-VERIFY-16, a story setting): which minted objects the
+turn's name index left out (``core.resolution.lapse.recheck``, a ``REBASE_CHECKS`` entry,
+regenerates a turn whose lapse decision differs under the new window).
 
 The set values are hashes (``hash_member``), so detection at commit is a compare. At commit,
 under the story lock, ``changed`` names the dependencies whose value moved since the capture:
@@ -92,9 +95,10 @@ STRUCTURED_DEPENDENCIES = (
     "co_author_knowledge",
     "state_definitions",
     "provider_routes",
+    "object_lapse_minutes",
 )
 """What a structured turn's commit is re-checked against when it changes (#136, #144, #161,
-#180, #185, #598, #214)."""
+#180, #185, #598, #214, #1160)."""
 
 VERIFICATION_PREFIX = "verification."
 
@@ -241,6 +245,10 @@ async def capture(
         captured["player_authority"] = StorySettings.from_row(story.settings).player_authority
     if "co_author_knowledge" in members:
         captured["co_author_knowledge"] = StorySettings.from_row(story.settings).co_author_knowledge
+    if "object_lapse_minutes" in members:
+        captured["object_lapse_minutes"] = StorySettings.from_row(
+            story.settings
+        ).object_lapse_minutes
     if "author_locks" in members:
         from epistrel.core.canon.facts import locked_keys  # here: canon imports the read set
 

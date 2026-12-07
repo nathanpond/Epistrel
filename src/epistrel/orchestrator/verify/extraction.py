@@ -99,6 +99,7 @@ from epistrel.core.propositions.model import Polarity, Proposition
 from epistrel.core.propositions.registry import Registry, auto_name, load
 from epistrel.core.propositions.vocabulary import STATE_VALUE
 from epistrel.core.readset import KeyedLookup, StructuredReadSet
+from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import (
     SharedContext,
     load_context,
@@ -326,6 +327,11 @@ async def open_env(
     index = await load_index(conn, story_id)
     lookup = KeyedLookup(conn, read_set)
     turn = turn_of(position)
+    # FR-VERIFY-16 (#1160): names resolve against the index without the lapsed scene objects;
+    # the protected index and the private records keep every entity.
+    named_index = await lapse.current_index(
+        conn, story_id, index, position=position, lookup=lookup, basis=basis
+    )
     contexts: dict[str, ResolutionContext] = {}
     protected: dict[str, ProtectedIndex | None] = {}
     # The speakers share one canon read and one scene and relationships read (#452).
@@ -343,7 +349,7 @@ async def open_env(
                 story_id,
                 position=position,
                 speaker=speaker,
-                index=index,
+                index=named_index,
                 lookup=lookup,
                 shared=shared,
                 # #546: the speaker's holder's identities, as its protected index reads them.

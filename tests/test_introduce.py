@@ -204,7 +204,17 @@ def left(
         ("the_spring_gala", "the spring gala"),
         ("the gala ended uneventfully", None),  # a clause
         ("the gala was over", None),
-        ("a gala", None),  # indefinite
+        ("a gala", "the gala"),  # FR-VERIFY-16 (ADR-255): an indefinite mints, named "the"
+        ("an old tray", "the old tray"),
+        ("some ale", None),  # an amount stays open
+        ("a few coins", None),
+        ("a 50 gold toll", None),
+        ("a coin", None),  # money (ADR-252)
+        ("a chance", None),  # an idiom's head (ADR-249)
+        ("a stranger", None),  # an open phrase
+        ("a dozen eggs", None),
+        ("an unknown man", None),
+        ("a tray at the gala", None),  # a clause
         ("Ohio", None),  # no determiner
         ("the long winter of the war", None),  # too long
         ("what happened at the gala", None),
@@ -231,7 +241,7 @@ def test_a_declared_claims_untyped_object_mints_as_other() -> None:
     assert again.object_id == gala.id
     assert len(minted.minted) == 1
 
-    for text in ("the gala ended uneventfully", "a gala"):
+    for text in ("the gala ended uneventfully", "some gala"):
         assert isinstance(left(text, Introductions()), Unnormalizable), text
     untouched = Introductions()
     assert isinstance(left("the gala", untouched, declared=False), Unnormalizable)
@@ -306,7 +316,7 @@ def test_a_weak_relation_naming_something_untracked_is_marked(
 @pytest.mark.parametrize(
     ("subject", "relation", "obj"),
     [
-        ("Wren", "looks_up_from", "a stool"),  # the player's character (ADR-251: indefinite)
+        ("Wren", "looks_up_from", "some stools"),  # the player's character (an open phrase)
         ("the bar", "reminds", "Wren"),
         ("the stew", "pleases", "Maren"),  # Maren, from the narrator: another character
     ],
@@ -329,7 +339,7 @@ def test_a_composed_renders_own_character_is_not_the_narrators_other() -> None:
     her own render's beats; Wren, not a render character, is still another."""
     composed = dataclasses.replace(CAST, composing=frozenset({MAREN}))
     sketch = ClaimSketch(
-        subject_text="Maren", relation_text="wipes_down", object_text="a counter", declared=True
+        subject_text="Maren", relation_text="wipes_down", object_text="some counters", declared=True
     )
     found = normalize(
         sketch,

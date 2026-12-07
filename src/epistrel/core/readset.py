@@ -64,7 +64,7 @@ from epistrel.core.tables import stories
 from epistrel.core.tables.readset import proposition_changes
 
 if TYPE_CHECKING:
-    from epistrel.core.canon.facts import Fact, FactChange, FactLink, Reading
+    from epistrel.core.canon.facts import Fact, FactChange, FactLink, Mention, Reading
     from epistrel.core.epistemic.partitions import Belief
     from epistrel.core.events.operation import Operation
     from epistrel.core.membership import Position, Through
@@ -77,6 +77,7 @@ logger = logging.getLogger(__name__)
 KEYED_READERS: tuple[str, ...] = (
     "epistrel.core.resolution.context",
     "epistrel.core.resolution.identity",
+    "epistrel.core.resolution.lapse",
     "epistrel.core.retrieval.pipeline",
     "epistrel.core.verify.rules",
     "epistrel.core.verify.normalize",
@@ -746,6 +747,27 @@ class KeyedLookup:
         )
         for link in rows:
             self.retrieved(CANON_TABLE, link.id, link.tx_from)
+        return rows
+
+    async def mentions(
+        self,
+        story_id: str,
+        entity_ids: Sequence[str],
+        *,
+        through_position: Through | None = None,
+    ) -> list[Mention]:
+        """The current canon versions naming any of ``entity_ids`` (``canon.mentions``, one
+        statement), each recorded as a retrieved row (``facts``, its ``tx_from``): what a lapse
+        decision rests on (FR-VERIFY-16, #1160). A lapse decision is not keyed: it is
+        revalidated at commit by its own rebase re-check (``core.resolution.lapse.recheck``),
+        which recomputes it against current state."""
+        from epistrel.core.canon import facts as canon
+
+        rows = await canon.mentions(
+            self.conn, story_id, entity_ids, through_position=through_position
+        )
+        for row in rows:
+            self.retrieved(CANON_TABLE, row.id, row.tx_from)
         return rows
 
     def retrieved(self, table: str, row_id: str, version: str | datetime) -> None:

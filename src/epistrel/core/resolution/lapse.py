@@ -208,11 +208,12 @@ async def lapse_minutes(conn: AsyncConnection, story_id: str) -> int:
 
 
 async def _directed(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> set[str]:
-    """The ids of ``ids`` a pending directive's parsed changes name."""
+    """The ids of ``ids`` a pending (queued, not yet consumed) directive's parsed changes name."""
     rows = await conn.scalars(
         select(cast(directives.c.changes, Text)).where(
             directives.c.story_id == story_id,
             directives.c.disposition.in_(PENDING_DIRECTIVES),
+            directives.c.consumed_by_operation_id.is_(None),
         )
     )
     texts = list(rows)

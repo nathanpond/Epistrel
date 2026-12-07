@@ -974,6 +974,8 @@ def test_u_22__what_never_lapses() -> None:
         _entry("the Silver Chalice"),
         _entry("Ada's ring"),  # owned by name
         _entry("Ada\u2019s ring"),
+        _entry("the innkeeper's ring"),  # owned, though a description
+        _entry("the twins' cart"),
         _entry("the tray", kind="place"),
         _entry("the tray", kind="event"),
         _entry("the tray", kind="person"),

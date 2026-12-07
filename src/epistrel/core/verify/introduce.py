@@ -25,7 +25,8 @@ this turn's memory and in the turn's own records of the claim.
   (quantities, durations, dates), ``person``, ``organization``, ``any`` and unregistered
   predicates (no argument types) never mint.
 - **Not an indefinite.** "something", "a mug", "some ale" leave the argument open
-  (``normalize.open_phrase``, FR-COMMIT-5); they are never minted.
+  (``normalize.open_phrase``, FR-COMMIT-5); they are never minted in a typed slot (a declared
+  claim's untyped object may be, below).
 - **Reuse within the turn.** The name is first resolved, with the same resolver, against the
   entities this turn has already minted. A hit of the same kind reuses that id. A hit of
   another kind, or an ambiguous one, mints nothing. So "the inn" twice in one turn is one
@@ -42,7 +43,15 @@ core relation such as ``knows`` never mints this way) and whose object names not
 story holds mints that object as kind ``other`` when its text is a short definite noun phrase
 (``declared_object``: "the gala early" → "the gala"; never a clause such as "the gala ended
 uneventfully"). Its first claim passes as new; the thing is tracked and checked afterwards. A
-detected or extracted claim never mints in such a slot.
+detected or extracted claim never mints in such a slot. FR-VERIFY-16 (#1160, ADR-255): an
+indefinite one mints too ("spilled a tray" → "the tray"), unless it is an open phrase ("a
+stranger"), a quantity ("a few", "a dozen"), an amount, money or an idiom's head
+(``detect.no_item``); "some ale" and "something" stay open.
+
+**Minted objects lapse** (FR-VERIFY-16): ``canonize.introduce`` marks each entity it creates
+(``entities.minted``), and a minted ``item`` or ``other`` that nothing makes important drops out
+of later turns' name index once its window passes or its scene ends
+(``core.resolution.lapse``), so the same name then mints a fresh object.
 
 Nothing here reads the database or calls a model. Log lines carry counts only (invariant 3).
 """

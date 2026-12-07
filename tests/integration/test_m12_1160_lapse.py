@@ -9,7 +9,7 @@ stand-in gives each turn ten story minutes (``STORY_MINUTES_PER_TURN``): with
   elsewhere, "the tray" names nothing tracked, so a fresh tray is minted and the claim is novel.
   The old tray and its fact stay (invariant 6).
 - A new fact about the tray restarts its window.
-- A named or owned object never lapses.
+- A named or owned object never lapses, nor one a pending directive names.
 - A rewind computes lapse from its own timeline: with the minting turn truncated, the tray's
   facts are not current, so it lapses.
 - A declared indefinite object mints ("Maren polishes a lantern" → "the lantern").
@@ -20,9 +20,11 @@ Synthetic sentences only (invariant 3).
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
@@ -292,6 +294,49 @@ async def test_an_owned_or_named_object_never_lapses(
         )
         kind, _ = await _verdict(engine, story)
         assert kind == "contradicted"
+
+
+async def test_an_object_a_pending_directive_names_never_lapses(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """Past the window: a tray a queued directive's changes name still binds; once the
+    directive is consumed it no longer counts, and the tray lapses."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        stub = epistrel.models.stub
+        tray = await _minted_tray(client, engine, stub, story, ids["Wren"])
+        directive = "01JD00000000000000000000D1"
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO directives (id, story_id, principal, text, kind, classified_by, "
+                    "disposition, changes) VALUES (:id, :s, 'author', 'Keep the tray close.', "
+                    "'ephemeral', 'request', 'steer_queued', CAST(:c AS jsonb))"
+                ),
+                {"id": directive, "s": story, "c": json.dumps([{"entity_id": tray}])},
+            )
+        await _window(client, story, 10)
+        head = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                               s=story))[0].n)  # fmt: skip
+        async with engine.connect() as conn:
+            index = await load_index(conn, story)
+            basis = await load_time_basis(conn, story)
+            lookup = KeyedLookup(conn, StructuredReadSet())
+            kept = await lapse.lapsed(
+                conn, story, index, position=(head, 0), lookup=lookup, basis=basis
+            )
+        assert tray not in kept
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE directives SET consumed_by_operation_id = :o WHERE id = :id"),
+                {"o": "01JD00000000000000000000D2", "id": directive},
+            )
+        async with engine.connect() as conn:
+            lookup = KeyedLookup(conn, StructuredReadSet())
+            gone = await lapse.lapsed(
+                conn, story, index, position=(head, 0), lookup=lookup, basis=basis
+            )
+        assert tray in gone
 
 
 async def test_a_rewind_sees_lapse_as_of_its_own_timeline(

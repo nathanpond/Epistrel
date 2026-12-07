@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -310,9 +310,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 | 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250 |
-| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251 |
+| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252 |
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 | 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Current | — |
+| 252 | A handover with no recipient mints nothing, and money is never an item | Current | — |
 
 ---
 
@@ -3250,6 +3251,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 
 **Status:** Accepted. Amends ADR-158.
 **Amended by:** ADR-251 — a phrase holding an amount ("the 50 gold toll") is not minted, and travel and abstract objects ("take the ferry", "take the chance") are idioms.
+**Amended by:** ADR-252 — a handover with no recipient mints nothing, and money is never minted.
 **Context:** #1137 (NFR-PERF-9). After ADR-248 the first speaker's render still went to gated extraction on 9 of 10 Haiku turns (P-12 p50 3,532, 4,720 and 4,972 ms on three runs, 2026-12-07). A captured run showed why: an ownership verb in a gesture ("Ada lifts her glass from a passing tray…", "…holds Wren's gaze", "keeping her eyes on Corin", "takes a slow sip"). The possession detector builds a claim only when a tracked item follows the verb; "her glass" is not tracked, so the hit became no claim and flagged the beat. And a hit that did become a checked claim ("She pockets the key") flagged the beat too, so its line waited for a model to re-read what the detector had already checked. The owner asked, on 2026-12-07, that an untracked object be tracked from its first mention instead of flagged ("so we aren't flagging unnecessarily but can still keep continuity for future messages"), and chose that a checked risk claim is done; time words with no claim ("tonight") keep flagging.
 **Decision:** applied by #1137 (FR-VERIFY-11,13; `core.verify.detect`, `detectors/possession.json`).
 - **An untracked definite object is minted.** When no tracked item follows an ownership or handover verb (the `possession` and `transfer` tables), a definite phrase after it ("her glass", "the lantern"; up to three words, ending at a preposition, conjunction or adverb) *[amended by ADR-251: and holding no number]* is the claim's object text, and `normalize` mints it as #479 mints an extraction's (ADR-163's guard rails, #479: nothing the story holds matches, an item slot, not an indefinite). The claim is checked like any other (`novel` on first mention); only a canonized claim creates the item, which later claims then resolve to and are checked against. An indefinite object ("a glass") is never minted and the hit still becomes no claim.
@@ -3309,3 +3311,21 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - A declared texture claim whose object mints is no longer `untracked_weak`, so it is not surfaced (ADR-163, ADR-165); it is canonized like any supported claim.
 - No prompt, template, schema or model parameter changes; no migration (`other` is an existing entity kind).
 - Tests: `tests/test_introduce.py::test_declared_object_is_a_short_definite_noun_phrase`, `::test_a_declared_claims_untyped_object_mints_as_other` (a repeat reuses; a clause, an indefinite, a detected or extracted claim and a core relation never mint); `tests/integration/test_introduced_entities.py::test_a_declared_untyped_object_is_minted_and_tracked` (minted `other`, novel and canonized, the later claim names the same entity), `::test_an_unregistered_relation_with_a_mintable_object_registers`; `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged` (an amount mints nothing), `::test_u_22__an_idiom_holds_nothing` ("take the ferry", "takes the stairs two at a time"); `tests/integration/test_introduced_entities.py::test_a_permitted_claim_introduces_an_untracked_place` now also expects the crate Maren carries (ADR-249); ADR-163/165 cases in both files now use an object that does not mint ("Crossroads Inn", "a stool", "a counter").
+
+### ADR-252 — A handover with no recipient mints nothing, and money is never an item
+
+**Status:** Accepted. Amends ADR-249.
+**Context:** #1137. CI on PR #1157 failed two scenarios that pass on `main`. In both, ADR-249 minted an untracked object after a handover verb where no handover happened:
+- S-MODELING: "Jenni passes the jogger on the path" minted "the jogger" as an item, an entity the scenario requires never to exist;
+- S-EFFECT-PROSE: "Cal hands over the coins" minted "the coins" as an item Cal gave away without holding it, so the repaired beat was repaired again and dropped. Money is a tracked State there, changed through effects.
+**Decision:** applied by #1137 (FR-VERIFY-13; `core.verify.detect`, `detectors/possession.json`).
+- **No recipient, no handover.** A give-direction transfer verb ("hand", "pass", "give"…) mints an untracked object only when the clause names a recipient ("hands the lantern to Marcus"). With none ("passes the jogger", "hands over the coins") the hit makes no claim, as before ADR-249. Take-direction verbs are unchanged.
+- **Money is no item.** A phrase whose head is in the possession table's `money_words` (coin, coins, gold, silver, copper, cash, money, payment, fee, toll, wage, price, change) is never minted, like an amount (ADR-251): State effects and the quantity detectors own it.
+
+**Alternatives considered:**
+- A list of person nouns ("jogger", "driver") never minted: open-ended, and "passes" without a recipient is no handover whatever its object.
+- Reverting ADR-249's mint for transfers: it would bring back the gated extraction ADR-249 removed for "hands the lantern to Marcus".
+
+**Consequences:**
+- A no-recipient handover with an untracked object again makes no claim. When the object is a risk word, the hit flags the beat as before ADR-249.
+- Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged` ("passes the jogger", "hands over the coins", "takes the coins" mint nothing; both rules mutation-checked); `tests/scenario/test_s_modeling.py`, `tests/scenario/test_s_effect_prose.py` (pass again).

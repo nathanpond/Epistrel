@@ -823,6 +823,12 @@ def _not_items() -> frozenset[str]:
     return frozenset(_table("possession").get("not_items", ()))
 
 
+@cache
+def _money_words() -> frozenset[str]:
+    """ADR-252: money nouns, never minted as an item (``possession.json``'s ``money_words``)."""
+    return frozenset(_table("possession").get("money_words", ()))
+
+
 def _numeric(word: str) -> bool:
     return word[:1].isdigit() or word in _number_words()
 
@@ -857,8 +863,9 @@ def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
         return None
     if words[-1] in _not_items():
         return _IDIOM
-    if any(_numeric(w) for w in words):
-        return None  # an amount ("pay the 50 gold toll") is the quantity detectors', no item
+    if any(_numeric(w) for w in words) or words[-1] in _money_words():
+        return None  # an amount or money ("the 50 gold toll", "the coins") is no item: the
+        # quantity detectors and State effects own it (ADR-252)
     return "the " + " ".join(words) if definite else None
 
 
@@ -1132,6 +1139,8 @@ def _transfer(
     items = [m for m in items if str(m.entity_id) != recipient]
     named = None
     if not items:
+        if recipient is None:
+            return False  # ADR-252: "passes the jogger", "hands over the coins": no handover
         named = _untracked(beat, span[0], end, token.clause)
         if named is None:
             return False

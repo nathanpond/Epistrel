@@ -99,6 +99,24 @@
     "word",
     "words"
   ],
+  "money_words": [
+    "cash",
+    "change",
+    "coin",
+    "coins",
+    "copper",
+    "copper pieces",
+    "fee",
+    "fees",
+    "gold",
+    "money",
+    "payment",
+    "price",
+    "silver",
+    "toll",
+    "wage",
+    "wages"
+  ],
   "lemmas": [
     {
       "lemma": "pocket",

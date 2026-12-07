@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -223,7 +223,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 155 | Erasure matches a name in any case by full case-folding, and at any dash | Partly superseded | 156 |
 | 156 | The erasure fold is canonical caseless matching, `ı` is `i`, and a soft hyphen is no character | Current | — |
 | 157 | A pending catalog-scope erasure holds back what it reaches until it is reapplied | Partly superseded | 159 |
-| 158 | The extraction backstop is gated by default; a profile chooses `always` | Amended | 248 |
+| 158 | The extraction backstop is gated by default; a profile chooses `always` | Amended | 248, 249 |
 | 159 | A pending catalog-scope erasure also holds back the deployment policies and configuration changes naming its subject | Partly superseded | 161 |
 | 160 | Verification checks an affirmed claim's declared consequences, closed sets may close a key set, and a rule-free presence conflict is uncertain | Current | — |
 | 161 | A pending catalog-scope erasure withholds a policy naming its subject from a story's settings, and refuses a violation of it | Current | — |
@@ -310,6 +310,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 244 | A delivery read naming no viewpoint gets nothing of an omniscient turn | Current | — |
 | 247 | An interrupted settlement's turn report: the degradation, and null for the counters only the dead process held | Current | — |
 | 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Current | — |
+| 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Current | — |
 
 ---
 
@@ -1643,8 +1644,9 @@ Nothing is persisted: the reach is computed afresh on each call while an entry i
 ### ADR-158 — The extraction backstop is gated by default; a profile chooses `always`
 **Status:** Accepted. Amends ADR-065 and ADR-017 (the extraction backstop's default mode).
 **Amended by:** ADR-248 — which beats an incomplete parse flags (`say` only) and which uncovered mentions flag a beat (a person's, not said to them).
+**Amended by:** ADR-249 — a risk hit flags only when it becomes no claim or is protected content; a checked risk claim is not also sent to extraction.
 **Context:** ADR-065 made model extraction run on every render by default (`extraction_mode = always`), and docs/03 FR-VERIFY-13 named `always` as the default. M3 shipped the engine-profile schema (#106) with `verification.extraction_mode` defaulting to `gated`, and the deployment's profile defaults followed it, while the `Structured (M4)` profile (#129) sets `always` explicitly. At the M4 replan (2026-10-16) the owner decided the schema default stays `gated` and docs/03 is amended to match (#148).
-**Decision:** `verification.extraction_mode` defaults to `gated`: the extraction backstop runs only on the beats a deterministic detector flagged (a risk category hit: possession, transfer, quantity, time, protected content) or whose structural parse is incomplete (a `say` or `do` beat that declared nothing *[amended by ADR-248: a `say` beat; a `do` beat that declares nothing is a gesture and is not incomplete]*), and a deployment-set share of renders (`extraction_shadow_sample_rate`, 0.1) is a shadow sample: after the turn commits, the extraction runs over the beats gating skipped, under its own budget, and the claims it would have missed are recorded (`extraction_shadow`, reported by `GET /admin/evals/extraction-shadow`; FR-OBS-4). `always` remains a profile dial; the `Structured (M4)` profile sets it. Layers (a) and (b) always run, and every detected claim is checked; the guarantee and the measured rate are as ADR-065 states them (FR-VERIFY-13,14, NFR-QUAL-10).
+**Decision:** `verification.extraction_mode` defaults to `gated`: the extraction backstop runs only on the beats a deterministic detector flagged (a risk category hit: possession, transfer, quantity, time, protected content) *[amended by ADR-249: a risk hit that became no claim, or protected content; a risk claim the detector normalized is checked without extraction]* or whose structural parse is incomplete (a `say` or `do` beat that declared nothing *[amended by ADR-248: a `say` beat; a `do` beat that declares nothing is a gesture and is not incomplete]*), and a deployment-set share of renders (`extraction_shadow_sample_rate`, 0.1) is a shadow sample: after the turn commits, the extraction runs over the beats gating skipped, under its own budget, and the claims it would have missed are recorded (`extraction_shadow`, reported by `GET /admin/evals/extraction-shadow`; FR-OBS-4). `always` remains a profile dial; the `Structured (M4)` profile sets it. Layers (a) and (b) always run, and every detected claim is checked; the guarantee and the measured rate are as ADR-065 states them (FR-VERIFY-13,14, NFR-QUAL-10).
 **Consequences:**
 - A default structured story makes fewer model calls than ADR-065 assumed; the shadow sample measures what that costs in detection, per category, before an operator widens or narrows a story's mode.
 - docs/03 FR-VERIFY-13 and docs/02 §4.9 and the purpose table name `gated` as the default.
@@ -3237,3 +3239,24 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Fewer beats are read by the `extraction_backstop` under `gated`: a claim in speech or thought about a place or an item with no risk word ("the cellar floods every spring"), and an undeclared consequential action in a `do` beat with no detector verb, are no longer read by the model. The shadow sample (`extraction_shadow`, ADR-158) measures what that misses, per category.
 - No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
 - Tests: `tests/test_u_22.py::test_u_22__a_name_said_to_its_hearer_is_no_reference`, `::test_u_22__only_a_person_mention_flags`, `::test_u_22__a_gesture_declares_nothing`, and `::test_u_22__all_declared`'s bare `do` (possession only) against a bare `say` (possession and incomplete). E-10's `identity-declared` family (#478's regression) still passes.
+
+### ADR-249 — A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing
+
+**Status:** Accepted. Amends ADR-158.
+**Context:** #1137 (NFR-PERF-9). After ADR-248 the first speaker's render still went to gated extraction on 9 of 10 Haiku turns (P-12 p50 3,532, 4,720 and 4,972 ms on three runs, 2026-12-07). A captured run showed why: an ownership verb in a gesture ("Ada lifts her glass from a passing tray…", "…holds Wren's gaze", "keeping her eyes on Corin", "takes a slow sip"). The possession detector builds a claim only when a tracked item follows the verb; "her glass" is not tracked, so the hit became no claim and flagged the beat. And a hit that did become a checked claim ("She pockets the key") flagged the beat too, so its line waited for a model to re-read what the detector had already checked. The owner asked, on 2026-12-07, that an untracked object be tracked from its first mention instead of flagged ("so we aren't flagging unnecessarily but can still keep continuity for future messages"), and chose that a checked risk claim is done; time words with no claim ("tonight") keep flagging.
+**Decision:** applied by #1137 (FR-VERIFY-11,13; `core.verify.detect`, `detectors/possession.json`).
+- **An untracked definite object is minted.** When no tracked item follows an ownership or handover verb (the `possession` and `transfer` tables), a definite phrase after it ("her glass", "the lantern"; up to three words, ending at a preposition, conjunction or adverb) is the claim's object text, and `normalize` mints it as #479 mints an extraction's (ADR-163's guard rails, #479: nothing the story holds matches, an item slot, not an indefinite). The claim is checked like any other (`novel` on first mention); only a canonized claim creates the item, which later claims then resolve to and are checked against. An indefinite object ("a glass") is never minted and the hit still becomes no claim.
+- **An idiom claims nothing.** A phrase whose head is in the possession table's `not_items` ("holds Wren's gaze", "lifts her chin", "takes a slow sip", "keeps her voice level") is no possession: no claim, no flag, nothing minted; the hit counts as noise.
+- **A checked risk claim is done.** A risk-category claim the detector normalized is verified by the gate like any claim and no longer flags its beat for extraction. A beat is flagged by a risk hit only when the hit became no proposition, or for protected content (always). `uncovered_mention` and `incomplete` (ADR-248) are unchanged, as is the time detector's flag for a time phrase no claim takes.
+
+**Alternatives considered:**
+- Flagging untracked-object hits as before: the second pass could only report them as noise, and the first line waited for it on 9 of 10 turns.
+- Not flagging and not minting: later lines about the glass would go unchecked (the owner's continuity point).
+- Keeping extraction for a beat whose risk claim is checked, or only for an object already tracked: the first line would still wait whenever the speaker handles a prop.
+- Delivering before extraction and retracting: a bigger change, and a reader could see a line withdrawn.
+
+**Consequences:**
+- Fewer beats are read by the `extraction_backstop` under `gated`: a beat whose only risk is a claim the detector checked is not re-read for details the detector missed around it (an amount nearby, a giver the table does not name). The shadow sample (ADR-158) measures what that misses.
+- Props a speaker handles become entities of the story once their claim is canonized ("the glass"); a junk phrase that slips past `not_items` mints a junk item, as an extraction's can today (#481 tracks merging).
+- No prompt, template, schema or model parameter changes; no model call sends anything different; no migration.
+- Tests: `tests/test_u_22.py::test_u_22__an_untracked_item_is_minted_not_flagged`, `::test_u_22__an_idiom_holds_nothing`, and `::test_u_22__all_declared` (a bare `do` possession claim flags nothing). `tests/scenario/test_s_extract_adversarial.py::test_s_extract_adversarial__m4[gated]` (the pocketed key is detected, checked, contradicted and repaired with no render extraction; the shadow sample reads both skipped beats) and `tests/integration/test_detection.py` (two tests now flag beat 1 by a `say` that declares nothing).

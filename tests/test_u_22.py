@@ -48,6 +48,7 @@ from epistrel.core.verify.detect import (
     tables,
     unresolved,
 )
+from epistrel.core.verify.introduce import Introductions
 from epistrel.core.verify.permission import EntityInfo
 from epistrel.core.verify.protected import (
     PrivateRecord,
@@ -268,11 +269,14 @@ async def test_u_22__all_declared() -> None:
     assert outcome.extraction == {1: "skipped"}
     assert not outcome.called
 
+    # ADR-248: a `do` is never incomplete; ADR-249: a possession claim the detector could
+    # check is checked, not sent to extraction. A `say` that declared nothing still is.
     bare = DetectBeat(1, "do", "She pockets the key.", LINDA)
     flagged = detect_render([bare], (3, 0), env())
-    assert flagged.beats[0].flags == ("possession",)  # ADR-248: a `do` is never incomplete
+    assert flagged.beats[0].flags == ()
+    assert [c.category for c in flagged.claims] == ["possession"]
     spoken = DetectBeat(1, "say", "I pocketed the key.", LINDA)
-    assert detect_render([spoken], (3, 0), env()).beats[0].flags == ("possession", "incomplete")
+    assert detect_render([spoken], (3, 0), env()).beats[0].flags == ("incomplete",)
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
@@ -570,6 +574,56 @@ async def test_u_22__a_gesture_declares_nothing() -> None:
     found = detect_render([gesture, speech], (3, 0), env())
     assert [b.flags for b in found.beats] == [(), ("incomplete",)]
     assert [c.category for c in found.claims if c.beat == 1] == ["entity_mention"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
+    """ADR-249 (#1137): an ownership or handover verb whose object the story does not track
+    yet mints it (#479) when the phrase is definite ("her glass" → "the glass"): the claim is
+    checked like any claim and the beat is not flagged. Without the turn's introductions the
+    hit becomes no claim and flags, as an indefinite object ("a glass") always does."""
+    intro = Introductions()
+    beats = [
+        DetectBeat(1, "do", "Linda lifts her glass from the tray.", LINDA),
+        DetectBeat(2, "do", "Linda hands the lantern to Marcus.", LINDA),
+    ]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [(), ()]
+    assert sorted(e.canonical_name for e in intro.minted.values()) == ["the glass", "the lantern"]
+    glass, lantern = sorted(intro.minted, key=lambda i: intro.minted[i].canonical_name)
+    held = [(c.beat, c.proposition) for c in found.claims if c.proposition is not None]
+    assert [(b, p.subject_id, p.object_id, p.polarity) for b, p in held] == [
+        (1, LINDA, glass, Polarity.AFFIRMED),
+        (2, MARCUS, lantern, Polarity.AFFIRMED),
+        (2, LINDA, lantern, Polarity.NEGATED),
+    ]
+
+    alone = detect_render(beats[:1], (3, 0), env())
+    assert alone.beats[0].flags == ("possession",)
+    assert [c.category for c in alone.claims] == []
+    some = Introductions()
+    vague = DetectBeat(1, "do", "Linda takes a glass from the tray.", LINDA)
+    assert detect_render([vague], (3, 0), env(introductions=some)).beats[0].flags == ("possession",)
+    assert some.minted == {}
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_idiom_holds_nothing() -> None:
+    """ADR-249 (#1137): an ownership verb whose object is in the possession table's
+    ``not_items`` ("holds Marcus's gaze", "lifts her chin", "takes a slow sip") claims no
+    possession: no claim, no flag and nothing minted; "holds the lantern" still claims one."""
+    intro = Introductions()
+    idioms = ["Linda holds Marcus's gaze.", "Linda lifts her chin.", "Linda takes a slow sip."]
+    beats = [DetectBeat(i + 1, "do", t, LINDA) for i, t in enumerate(idioms)]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [()] * len(idioms)
+    assert [c.category for c in found.claims if c.category != "entity_mention"] == []
+    assert intro.minted == {}
+    held = detect_render(
+        [DetectBeat(1, "do", "Linda holds the lantern.", LINDA)], (3, 0), env(introductions=intro)
+    )
+    assert [c.category for c in held.claims] == ["possession"]
+    assert [e.canonical_name for e in intro.minted.values()] == ["the lantern"]
 
 
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------

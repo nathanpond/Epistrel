@@ -190,12 +190,14 @@ async def test_a_do_claim_filling_a_thunk_is_a_dependence(engine: AsyncEngine) -
 async def test_extraction_degrades_and_a_failed_sample_is_recorded(engine: AsyncEngine) -> None:
     """An extraction answer that stays invalid leaves the render on the deterministic layers
     (``extraction: failed``, ``extraction_degraded``); the turn still detects its possession
-    claim. A shadow sample whose extraction fails is recorded ``failed`` and counted apart."""
+    claim. A shadow sample whose extraction fails is recorded ``failed`` and counted apart. (Beat
+    1 is a ``say`` that declares nothing, so it is flagged: ADR-249 checks a ``do``'s possession
+    claim without extraction.)"""
     t = await ds.tavern_story(engine, mode="gated")
     mal = vs.stub_models(retries=0)
     mal.stub.script("extraction_backstop", ["not json"])
     beats = [
-        DetectBeat(1, "do", "She pockets the key.", t.linda),
+        DetectBeat(1, "say", "I pocketed the key.", t.linda),
         DetectBeat(2, "narration", "Linda smiles at Marcus.", NARRATOR),
     ]
     found = await ds.detect_turn(
@@ -251,7 +253,7 @@ async def test_extraction_shadow_route(engine: AsyncEngine, settings: Settings) 
         [ds.claims_answer(), ds.claims_answer({"beat": 2, "span": "smiles", "predicate": "x"})],
     )
     beats = [
-        DetectBeat(1, "do", "She pockets the key.", t.linda),
+        DetectBeat(1, "say", "I pocketed the key.", t.linda),  # flagged: declares nothing
         DetectBeat(2, "narration", "Linda smiles at Marcus.", NARRATOR),
     ]
     found = await ds.detect_turn(

@@ -51,7 +51,11 @@ as a new claim. A claim that fills an open thunk's slot names it (``matched_thun
 ``fills``): #150 hands it to ``core.commit.lifecycle.depend`` (the dependence) once the beat
 survives verification.
 
-**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES``; when it
+**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES`` and the
+hit became no proposition, or found protected content (ADR-249: a risk claim that normalized is
+checked like any claim, so it is not also sent to extraction; an ownership or handover verb's
+untracked definite object, "her glass", is minted as #479 mints an extraction's, and an idiom,
+"holds her gaze", claims nothing); when it
 is a ``say``/``think`` beat with an uncovered person mention (``UNCOVERED_MENTION``, #478: a
 named person who is not the speaker and whom no declared proposition or detector claim of the
 beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
@@ -789,6 +793,53 @@ def _after_word(beat: _Beat, end: int, clause: int, words: Sequence[str]) -> Men
     return None
 
 
+_IDIOM = "\x00idiom"
+"""``_untracked``'s answer for a phrase that names no item ("her gaze")."""
+_DEFINITE = frozenset(
+    {"the", "her", "his", "my", "your", "their", "its", "our", "this", "that", "these", "those"}
+)
+_PHRASE_ENDS = frozenset(
+    {
+        "from", "to", "on", "onto", "into", "in", "at", "with", "off", "down", "up", "away",
+        "back", "out", "over", "and", "or", "but", "as", "again", "then", "without", "toward",
+        "towards", "across", "through", "by", "for", "of", "under", "behind", "beside", "near",
+        "before", "after", "so", "until", "around", "against", "between", "like", "while",
+    }
+)  # fmt: skip
+
+
+@cache
+def _not_items() -> frozenset[str]:
+    """The possession table's ``not_items``: heads that name no item ("gaze", "chin", "sip")."""
+    return frozenset(_table("possession").get("not_items", ()))
+
+
+def _untracked(beat: _Beat, end: int, clause: int) -> str | None:
+    """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
+    ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
+    a definite phrase's text to mint (#479: "her glass" → "the glass"), which ``normalize``
+    turns into a new item when nothing the story holds matches; else ``None`` (an indefinite
+    "a glass" or nothing at all, as before: the hit can become no claim)."""
+    after = [t for t in beat.tokens if t.start >= end and t.clause == clause]
+    if not after:
+        return None
+    first = after[0]
+    definite = first.word in _DEFINITE
+    possessed = first.word.endswith(("'s", "s'"))
+    words: list[str] = []
+    for t in after[1:] if definite or possessed or first.word in _DETERMINERS else after:
+        if t.word in _PHRASE_ENDS or t.word.endswith("ly") or len(words) == 3:
+            break
+        if any(_usable(m) and m.span[0] < t.end and t.start < m.span[1] for m in beat.mentions):
+            break
+        words.append(t.word)
+    if not words:
+        return None
+    if words[-1] in _not_items():
+        return _IDIOM
+    return "the " + " ".join(words) if definite else None
+
+
 def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
     taken: list[tuple[int, int]] = []
     hits = []
@@ -881,11 +932,14 @@ def _sketch(
     polarity: Polarity,
     span: tuple[int, int],
     qualifiers: Mapping[str, Any] | None = None,
+    *,
+    obj_text: str | None = None,
 ) -> ClaimSketch:
     return ClaimSketch(
         relation_text=relation,
         subject_id=subject,
         object_id=obj,
+        object_text=obj_text,
         polarity=polarity,
         span=span,
         qualifiers=dict(qualifiers or {}),
@@ -987,6 +1041,17 @@ def _verb_claims(
     if category == "transfer":
         return _transfer(beat, table, lemma, subject, end, token, polarity, span, item_kinds)
     objects = _following(beat, end, token.clause, item_kinds, skip={subject})
+    if not objects and category == "possession":
+        found = _untracked(beat, end, token.clause)
+        if found is None:
+            return False
+        if found == _IDIOM:
+            beat.noise += 1  # "holds her gaze": no possession, no claim (ADR-249)
+            return True
+        sketch = _sketch(subject, table.predicate, None, polarity, span, obj_text=found)
+        beat.sketches.append((category, sketch, span))
+        beat.used.add(subject)
+        return True
     if not objects:
         return False
     obj = str(objects[0].entity_id)
@@ -1013,15 +1078,21 @@ def _transfer(
         giver_m = _after_word(beat, end, token.clause, giver_cues)
         giver = None if giver_m is None else str(giver_m.entity_id)
         items = _following(beat, end, token.clause, item_kinds, skip={subject, giver or ""})
+        named = None
         if not items:
-            return False
-        item = str(items[0].entity_id)
-        beat.sketches.append(("transfer", _sketch(subject, "holds", item, polarity, span), span))
+            named = _untracked(beat, end, token.clause)
+            if named is None:
+                return False
+            if named == _IDIOM:
+                beat.noise += 1  # no item changes hands (ADR-249)
+                return True
+        item = str(items[0].entity_id) if items else None
+        held = _sketch(subject, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
         if giver is not None and polarity is Polarity.AFFIRMED:
-            beat.sketches.append(
-                ("transfer", _sketch(giver, "holds", item, Polarity.NEGATED, span), span)
-            )
-        beat.used |= {subject, item, *([giver] if giver else [])}
+            given = _sketch(giver, "holds", item, Polarity.NEGATED, span, obj_text=named)
+            beat.sketches.append(("transfer", given, span))
+        beat.used |= {subject, *([item] if item else []), *([giver] if giver else [])}
         return True
     recipient_m = _after_word(beat, end, token.clause, recipient_cues)
     people = _following(beat, end, token.clause, None, skip={subject})
@@ -1037,18 +1108,24 @@ def _transfer(
         others = [m for m in people if m not in items]
         recipient = None if not others else str(others[0].entity_id)
     items = [m for m in items if str(m.entity_id) != recipient]
+    named = None
     if not items:
-        return False
-    item = str(items[0].entity_id)
+        named = _untracked(beat, end, token.clause)
+        if named is None:
+            return False
+        if named == _IDIOM:
+            beat.noise += 1  # no item changes hands (ADR-249)
+            return True
+    item = str(items[0].entity_id) if items else None
     if recipient is not None:
         if polarity is Polarity.AFFIRMED:
             beat.givers[len(beat.sketches)] = subject
-        beat.sketches.append(("transfer", _sketch(recipient, "holds", item, polarity, span), span))
+        held = _sketch(recipient, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
     if polarity is Polarity.AFFIRMED:
-        beat.sketches.append(
-            ("transfer", _sketch(subject, "holds", item, Polarity.NEGATED, span), span)
-        )
-    beat.used |= {subject, item, *([recipient] if recipient else [])}
+        given = _sketch(subject, "holds", item, Polarity.NEGATED, span, obj_text=named)
+        beat.sketches.append(("transfer", given, span))
+    beat.used |= {subject, *([item] if item else []), *([recipient] if recipient else [])}
     return True
 
 
@@ -1524,7 +1601,9 @@ def _detect_beat(
             )
             continue
         claims.append(claim)
-        if claim.category in RISK_CATEGORIES:
+        # ADR-249: a risk claim that normalized is checked like any claim and sends the beat to
+        # no extraction; protected content, and a hit that became no proposition, still do.
+        if claim.category in RISK_CATEGORIES and (claim.protected or claim.proposition is None):
             work.risky.add(claim.category)
     for i, claim in enumerate(claims):
         if claim.proposition is None:

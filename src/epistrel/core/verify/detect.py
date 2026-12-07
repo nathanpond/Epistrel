@@ -823,6 +823,10 @@ def _not_items() -> frozenset[str]:
     return frozenset(_table("possession").get("not_items", ()))
 
 
+def _numeric(word: str) -> bool:
+    return word[:1].isdigit() or word in _number_words()
+
+
 def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
     """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
     ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
@@ -846,12 +850,14 @@ def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
             break
         if any(_usable(m) and m.span[0] < t.end and t.start < m.span[1] for m in beat.mentions):
             break
+        if words and _numeric(t.word):
+            break  # "the stairs two at a time": a number after the noun starts another phrase
         words.append(t.word)
     if not words:
         return None
     if words[-1] in _not_items():
         return _IDIOM
-    if any(w[:1].isdigit() or w in _number_words() for w in words):
+    if any(_numeric(w) for w in words):
         return None  # an amount ("pay the 50 gold toll") is the quantity detectors', no item
     return "the " + " ".join(words) if definite else None
 

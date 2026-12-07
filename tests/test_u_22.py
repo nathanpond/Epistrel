@@ -610,14 +610,16 @@ async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
 async def test_u_22__an_idiom_holds_nothing() -> None:
     """ADR-249 (#1137): an ownership verb whose object is in the possession table's
     ``not_items`` ("holds Marcus's gaze", "lifts her chin", "takes a slow sip", "her chin
-    lifting") claims no
-    possession: no claim, no flag and nothing minted; "holds the lantern" still claims one."""
+    lifting", "take the ferry") claims no possession: no claim, no flag and nothing minted;
+    "holds the lantern" still claims one."""
     intro = Introductions()
     idioms = [
         "Linda holds Marcus's gaze.",
         "Linda lifts her chin.",
         "Linda takes a slow sip.",
         "Linda looks at Marcus, her chin lifting just a fraction.",
+        "Linda says they will take the ferry.",  # travel, not a thing held (S-SAME-TURN-BELIEF)
+        "Linda takes the stairs two at a time.",
     ]
     beats = [DetectBeat(i + 1, "do", t, LINDA) for i, t in enumerate(idioms)]
     found = detect_render(beats, (3, 0), env(introductions=intro))

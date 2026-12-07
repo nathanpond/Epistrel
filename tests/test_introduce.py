@@ -216,7 +216,6 @@ def test_declared_object_is_a_short_definite_noun_phrase(text: str, name: str | 
     assert declared_object(text) == name
 
 
-@pytest.mark.part("M12", "FR-VERIFY-13")
 def test_a_declared_claims_untyped_object_mints_as_other() -> None:
     """ADR-251: "Bobby left the gala early", declared, with ``left`` registered untyped: the
     gala is minted as ``other`` and the claim normalizes; a repeat reuses it; a clause, an

@@ -282,7 +282,6 @@ async def test_the_renders_own_untracked_weak_claim_is_surfaced(
         assert report["commit"]["canonized"] == 0
 
 
-@pytest.mark.part("M12", "FR-VERIFY-13")
 async def test_a_declared_untyped_object_is_minted_and_tracked(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:

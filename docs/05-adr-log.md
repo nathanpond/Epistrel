@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -317,6 +317,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
 | 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
+| 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
 
 ---
 
@@ -3396,3 +3397,24 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Every turn reads the facts naming the story's unimportant minted objects once (one statement), the earlier active turns' verdicts citing them once (one statement over the turn reports), and the scene at each distinct turn of a last mention inside the window.
 - No prompt, template, schema or model parameter changes; no model call sends anything different. Migration 0157 adds `entities.minted`.
 - Tests: `tests/test_u_22.py::test_u_22__a_declared_indefinite_object_mints`, `::test_u_22__an_indefinite_mints_only_from_the_renders_own_auto_claim`, `::test_u_22__what_never_lapses`, `::test_u_22__the_lapse_window_and_scene`, `::test_u_22__a_lapsed_object_leaves_the_index`; `tests/integration/test_m12_1160_lapse.py` (the dishwasher case inside and past the window and after the scene moved, a new fact restarting the window and its complement, restated claims restarting it with the re-check seeing them leave the timeline, a fork keeping them and a rewind dropping them, owned and named objects, a rewind, a declared indefinite, and the rebase re-check), each rule mutation-checked; `tests/test_introduce.py` and `tests/integration/test_introduced_entities.py` now use objects that do not mint ("some stools", "some counters") where ADR-163/165 cases used an indefinite.
+
+### ADR-256 — NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case
+
+**Status:** Accepted.
+**Context:** #1137 (NFR-PERF-9: the first visible message of an Interactive progressive turn within 3.5 s p50 on `claude-haiku-5-5`). P-12's paid run (`test_p_12__haiku`) played one story, the gala: three characters with names only, all in one room, and the player asking all three the same question about what happened at the gala on every turn. Haiku improvises the evening and its shared secret, so a season mostly measured which opener it picked: runs at one commit spread by up to 1.4 s (`docs/perf.md`), and the misses were turns whose first render named another character's secret or contradicted a claim and was re-rendered. It is also a worst case: three characters invited, every turn, to talk about each other. The owner decided on 2026-12-07: "We should test this against multiple scenarios rather than getting hung up on the gala."
+**Decision:** applied by #1137 (NFR-PERF-9; `tests/perf/test_p_12.py`, `tests/perf/p12_scenarios.py`).
+- P-12's paid run on the reference model is `test_p_12__haiku_scenarios`: five ordinary scenes (a traveller and an innkeeper, a shopper and a market trader, two companions at a night camp, a smith and an apprentice, a ship's captain, first mate and cook), one to three described characters each, every one addressed (one, two and three primaries), the player saying a different ordinary request or question each turn (one warm-up and four measured turns each), and the gala as a sixth scenario marked as the stress case.
+- NFR-PERF-9 is judged on the first delivery's p50 pooled over the measured turns of every scenario except the stress case. The run also records each scenario's p50 and p90, the p50 and p90 pooled over all six, tokens and dollars, and every turn's call trace (`build/perf/p_12_haiku_scenarios.{json,md}`). A miss is recorded, not failed, as before; the run is paid, under the owner's `EPISTREL_TEST_P12_MAX_USD` cap.
+- The gala is still run and recorded: in the multi-scenario run as the stress case, and alone by `test_p_12__haiku`, so its figures stay comparable with the earlier runs in `docs/perf.md`.
+- The stub-latency benchmark (`test_p_12__benchmark`, ADR-190's reference-host gate) and the per-turn reporting part are unchanged. `test_p_12__haiku_scenarios_estimate` (free, PR CI) plays the same scenarios on the stub, checks every one plays without a reduced, deferred or failed turn, and holds the paid run's estimate under the default cap.
+
+**Alternatives considered:**
+- Keeping the gala alone and running more seasons of it: a tighter figure for a worst case that ordinary play rarely meets.
+- Pooling the gala in: one scenario of six would weigh on the verdict with the turns least like ordinary play; it is reported beside the verdict instead.
+- Writing the scenes as scripted catalog scenarios (FR-SCN): more setup than the measurement needs; the story's character definitions carry the descriptions.
+
+**Consequences:**
+- NFR-PERF-9's wording and bound do not change (*03*); only the workload P-12 judges it on (*04* §11). Earlier ADRs' P-12 figures (ADR-248 to ADR-254) were gala seasons and stay as recorded.
+- Each paid run costs about twice a gala season: the estimate is about $0.06 (99 model calls), and on Haiku the input tokens run about four times the estimate and the output tokens about half of it (the gala seasons cost $0.05 to $0.08 against a $0.03 estimate), so roughly $0.10 to $0.20, well under the default $2 cap.
+- Four measured turns per scenario make each scenario's p90 its slowest turn; the pooled figures (20 turns without the stress case) are the ones to read.
+- No engine code, prompt, schema or model parameter changes.

@@ -57,7 +57,7 @@
   checks the paid run's call log on the stub (``_check_traces``, #1137). On a real model the
   input tokens run about four times the estimate (the histories grow): budget with that factor.
 - ``test_p_12__haiku_scenarios`` (``live_model``; paid, never run by CI): NFR-PERF-9's figure
-  since the owner's decision of 2026-12-07 (ADR-255). The gala above is a worst case (three
+  since the owner's decision of 2026-12-07 (ADR-256). The gala above is a worst case (three
   characters with names only, invited every turn to talk about each other) and on Haiku mostly
   measures which opener it picks, so this run plays ``tests/perf/p12_scenarios.py``'s
   ``SCENARIOS``: five ordinary scenes with one to three described characters, every one

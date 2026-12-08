@@ -932,6 +932,16 @@ SALIENCE_INSTRUCTION = (
 ``commitment.salience`` is ``declared`` (the schema then has the ``salient`` and ``characters``
 fields)."""
 
+OPENER_INSTRUCTION = (
+    "Begin with one short, plain `say` or `do` that answers what was just said or done. Leave "
+    "first mentions of anyone not in the scene, of who has or hands over what, and of amounts "
+    "and times to the beats after it; this is about order only, so drop nothing and add nothing."
+)
+"""#1167 (ADR-259; NFR-PERF-9): the opener steer (after the beat rules), sent only in the first
+primary's render of a progressive turn whose ``early_delivery`` resolves to ``lead``, the one
+render whose clean leading beats commit before its extraction (ADR-258). Generation steering,
+not a check: the lead rule, detection and verification are unchanged."""
+
 
 StepKind = Literal["observe", "believe", "act", "time"]
 ConfidenceName = Literal["unknown", "suspected", "believed", "known"]
@@ -1903,6 +1913,7 @@ __all__ = [
     "NARRATOR_KIND",
     "NARRATOR_KIND_CORRECTION",
     "NARRATOR_KIND_DROPPED",
+    "OPENER_INSTRUCTION",
     "RENDER_INVALID_STRUCTURE",
     "RENDER_TOKEN_FACTOR",
     "RENDER_UNAFFORDED",

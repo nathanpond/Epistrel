@@ -113,6 +113,10 @@ class RenderSections:
     salience_instruction: str = ""
     """#1108: the render's salience instruction (``render.SALIENCE_INSTRUCTION``), set only when
     the story's ``commitment.salience`` is ``declared``."""
+    opener_instruction: str = ""
+    """#1167 (ADR-259): the opener steer (``render.OPENER_INSTRUCTION``), set only for the first
+    primary's render when the turn's ``early_delivery`` is ``lead``; never the narrator's
+    (``narrator_inputs`` passes it nowhere)."""
     belief_steps: bool = False
     """#168 (FR-TURN-12): the rendering character keeps its own beliefs, so its prompt carries
     ``## How to change your mind`` (the step contract and the ``think`` cite instruction)."""
@@ -276,6 +280,7 @@ def character_inputs(
         length_target=s.length_target,
         illustrate_instruction=s.illustrate_instruction,
         salience_instruction=s.salience_instruction,
+        opener_instruction=s.opener_instruction,
         belief_steps=s.belief_steps,
         clock_contract=s.clock_contract,
         player_input=_perceived_player(actor, context),

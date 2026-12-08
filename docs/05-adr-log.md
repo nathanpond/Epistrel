@@ -36,7 +36,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247, 258 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259 |
 | FR-API | §17 | 092, 138, 228, 241, 247 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
@@ -319,7 +319,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
 | 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
 | 257 | A request or offer is not a transfer or possession claim | Current | — |
-| 258 | Early delivery: the first speaker's clean lead commits before its render is extracted | Current | — |
+| 258 | Early delivery: the first speaker's clean lead commits before its render is extracted | Amended | 259 |
+| 259 | The lead's render asks for a short, plain opener | Current | — |
 
 ---
 
@@ -3455,6 +3456,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-258 — Early delivery: the first speaker's clean lead commits before its render is extracted
 
 **Status:** Accepted. Amends ADR-236, ADR-242 and ADR-243.
+**Amended by:** ADR-259 — under `lead` the first primary's render asks for a short, plain opening `say` or `do`, with first mentions of people not in the scene, possessions and handovers, amounts and times left to later beats (an opener steer; the lead rule is unchanged).
 **Context:** #1164, part of the Interactive latency epic (#1101; NFR-PERF-9). Under `delivery: progressive` (ADR-236) the first speaker is delivered when its whole render settles. A render whose later line is flagged for gated extraction (FR-VERIFY-13) waits for the `extraction_backstop` call, about 1.8 s on `claude-haiku-5-5` (ADR-257's run), before anything is delivered, even when the beats before that line are already final: they sit in detection groups the extraction does not read, so its answer cannot change their claims. #1163 split a render's check into two phases with no change in behaviour (phase A: normalization and detection layers (a) and (b) over every group; phase B: the extraction over the beats phase A chose, then verification), and added the seam `TurnCheck.prefix_ok`/`verify_to` that verifies a prefix on phase A's detection.
 **Decision:** applied by #1164 (NFR-PERF-9, FR-MULTI-11, FR-EXT-16, FR-RESP-1).
 - **The setting.** A story setting `early_delivery` (`off` | `lead`; prospective; wired like `speculate`, ADR-240). Null, the default, is `lead` under the Interactive preset with progressive delivery and `off` otherwise; an explicit `lead` without `delivery: progressive` is 422 `validation_error` (`reason: early_delivery_conflict`), whichever is written second.
@@ -3472,8 +3474,29 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 - Editing or retracting the lead when the rest's repair or settlement disagrees: a delivered part is never edited (ADR-242); the settlement over the lead alone decides what can lead, and the rest is repaired against it.
 
 **Consequences:**
-- Under `off`, and with no lead, nothing changes (byte-identical: #1163's recorded signatures). Under `lead` a turn's beats, verdicts, beliefs and `used_by_kind` equal `off`'s; only the part boundaries differ.
+- Under `off`, and with no lead, nothing changes (byte-identical: #1163's recorded signatures). Under `lead` a turn's beats, verdicts, beliefs and `used_by_kind` equal `off`'s; only the part boundaries differ. *[amended by ADR-259: for the same renders; under `lead` the first primary's render prompt also carries the opener steer, so a model may render that primary differently]*
 - A rendered line flagged for extraction no longer delays the beats before it; a render whose first beat is flagged delivers as before.
-- No prompt, template, schema or model parameter changes; no migration (`continues` is a key of a `stage_log` entry).
+- No prompt, template, schema or model parameter changes; no migration (`continues` is a key of a `stage_log` entry). *[amended by ADR-259: the first primary's render prompt under `lead` carries the opener steer]*
 - The project invariants hold: no story content in the report or the metric (3), and what is delivered is committed (6).
 - Tests: `tests/integration/test_m12_1164_lead.py` (the lead committed while the extraction is held; a flagged first beat; a repaired tail and a dropped fallback tail leaving part 1 byte-identical in storage, history and the stream's replay; no lead on an effect, a flagged narrator beat or a held fallback; both rebases; a deadline and an interrupted process after the lead; `off` against #1163's recording and `lead` against `off`; the stream's split with a thought in the lead; the setting; #1112's invariant suite replayed under `lead`), `tests/progressive_support.py` (two parts of one primary), and P-12 (how many measured turns delivered a lead).
+
+### ADR-259 — The lead's render asks for a short, plain opener
+
+**Status:** Accepted. Amends ADR-258.
+**Context:** #1167, part of the Interactive latency epic (#1101; NFR-PERF-9). The paid multi-scenario P-12 on `main` @ 5170603c (ADR-256's scenarios; Interactive, `delivery: progressive`, `early_delivery: lead`; `claude-haiku-5-5`, 2026-12-08, reported on #1137) had a pooled first-delivery p50 of 3,790 ms excluding the stress case, a miss by 290 ms. 8 of the 20 measured turns delivered a lead, and their first line arrived at a median of about 2.9 s. On another 8 the first speaker's very first beat was flagged for gated extraction, so no lead was possible and the first delivery waited for the `extraction_backstop` (median about 5.7 s). Those first beats flagged possession, quantity or transfer (5), `uncovered_mention` (4) and time (1). 4 more turns stopped on a violation. The #1158 design study projects streaming the first render at 3.0 to 3.3 s for 10 to 13 days of work. The owner chose on 2026-12-08: "Prompt shaping first". It is cheaper, and a shorter first beat also helps streaming later. ADR-248's declaration steer (2026-12-06) asked the render to declare a proposition for what each beat claims and to put actions in `do` beats; it changed nothing and was reverted (`docs/perf.md`). This steer asks for no declaration. It asks for an order.
+**Decision:** applied by #1167 (NFR-PERF-9, FR-MULTI-11).
+- **The steer.** `structured.render.OPENER_INSTRUCTION`, one line after the character render's beat rules (`structured_generation.j2`; the generation input `opener_instruction`): "Begin with one short, plain `say` or `do` that answers what was just said or done. Leave first mentions of anyone not in the scene, of who has or hands over what, and of amounts and times to the beats after it; this is about order only, so drop nothing and add nothing." It reorders and never asks for content to be dropped or invented. It keeps the beat kinds and "at least one `say` or `do`", the declared-claim rule, the epistemic steer's "amounts, times … as exact as this prompt has them" (ADR-230) and the length target.
+- **Scope: only where a lead can be delivered early.** The steer goes in the first primary's render of a progressive turn whose `early_delivery` resolves to `lead` (ADR-258: set explicitly, or null under the Interactive preset with progressive delivery), including that render's guardrail regenerations. It is not in a later primary's render, speculative or not, because only the first primary's lead is delivered early (ADR-258). It is never in the narrator's render: its inputs never carry the field. It is not in a beat's regeneration (`regeneration.j2`) or in Lite. A regeneration that starts after a committed stage renders no first primary, so it carries none. Every other render sends what it sent before.
+- `MODEL_CALL_REVISION` is 14.
+
+**Alternatives considered:**
+- Every character render under every profile: E-06 would then measure the steer, but it would reorder renders where order buys nothing (no lead is delivered early there) and move every profile's baseline. The issue allowed either scope; the narrow one keeps non-Interactive prompts and E-06's baselines unchanged.
+- ADR-248's declaration steer again: measured on 2026-12-06 with no effect.
+- Clearing the flags in detection instead: ADR-248 to ADR-257 already removed the false flags they could. What still flags on a first beat is a real possession, amount, time or unseen name, which extraction should read.
+- Streaming the first render (#1158): projected at 3.0 to 3.3 s, and still the next lever if this falls short.
+
+**Consequences:**
+- Under the Interactive preset with progressive delivery (P-12's configuration), the first speaker's render prompt changes; nothing else in the turn does. The lead rule, detection, verification and repair are unchanged, so a first beat that still flags is handled as before. Evidence of the effect is P-12's: the pooled p50 excluding the stress case, and the leads delivered.
+- Every other configuration renders byte-identical prompts. The template's hash and `MODEL_CALL_REVISION` still change every fingerprint. **No eval suite carries the steer**: the harness's scratch stories set no `delivery` (`whole`, so `early_delivery` is `off`), under `--preset full` and `--preset interactive` alike. E-06 Full's rebaseline and the think-leak suite therefore cannot show a regression from it. They can show only noise against the previous run.
+- No schema of a response, no model parameter and no migration change. The generation input schema gains the optional `opener_instruction` (default empty).
+- Tests: `tests/integration/test_m12_1167_opener.py`. The template prints the steer after the beat rules only when asked, and the narrator's template never does. Under `lead`, set explicitly or as the Interactive preset's default, only the first of two primaries' renders carries it. Complement: under `off`, under `whole` delivery, and under the Interactive preset with `whole`, no render carries it.

@@ -28,7 +28,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263 |
-| FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263 |
+| FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
@@ -36,7 +36,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247, 258, 261 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261, 264 |
 | FR-API | §17 | 092, 138, 228, 241, 247 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -49,7 +49,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261, 264 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
@@ -322,9 +322,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 258 | Early delivery: the first speaker's clean lead commits before its render is extracted | Amended | 259, 261 |
 | 259 | The lead's render asks for a short, plain opener | Current | — |
 | 260 | A request's named helper and a hedged forecast are not claims to extract | Current | — |
-| 261 | Streaming the first render: the first speaker's beats are checked as they complete | Current | — |
+| 261 | Streaming the first render: the first speaker's beats are checked as they complete | Amended | 264 |
 | 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
 | 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
+| 264 | The streamed lead's details where ADR-261 is silent | Current | — |
 
 ---
 
@@ -3547,6 +3548,7 @@ The owner chose on 2026-12-08 to loosen B and C only. Not chosen: a seller's own
 ### ADR-261 — Streaming the first render: the first speaker's beats are checked as they complete
 
 **Status:** Accepted; implementation in #1171–#1177 (this ADR and the setting value: #1173). Amends ADR-236, ADR-242, ADR-243 and ADR-258.
+**Amended by:** ADR-264 — what #1174–#1176 decided where this ADR is silent: a wait ends the streamed lead for the render; a `step` waits; the turn also behaves as `lead` under co-author narration or a held or committed primary; the whole render's check reuses the streamed lead's verification; early extraction only for a first beat that is alone a `say` or `do`, given one spare unreserved call; and how a failing tail is validated, gated and repaired after a delivery. `stream` no longer plays exactly as `lead`.
 **Context:** #1158, part of the Interactive latency epic (#1101; NFR-PERF-9: a first-delivery p50 of at most 3.5 s on `claude-haiku-5-5`). P-12's history (`docs/perf.md`): the gala seasons went from 7.6 s (2026-12-05) to between 3.0 and 4.1 s as the gate and the detectors stopped flagging what no extraction needed (ADR-248 to ADR-251); since ADR-256 the verdict is pooled over five ordinary scenes. Early delivery of a clean lead (ADR-258) took the multi-scenario p50 from 4.7 s to 3.8 s; the opener steer (ADR-259) gave 3.4 s and 4.8 s on two runs (4.26 s pooled over 40 turns); ADR-257 and ADR-260 removed further false flags. On round 33 (a quiet host, 40 turns) the first line arrives at about 4.1 s. That path has gone as far as it can: in 55–75% of turns the opening beat carries a real checkable claim (a price, a handover, a possession), so it cannot lead, and the first line waits for the whole render (about 2.3 s p50) and then about 2 s of extraction. Haiku's latency is about 0.9 s per call plus 4.1 ms per output token, so a short first beat is complete well before a render of about 260–330 output tokens ends. The adapter does not stream (`"stream": False`). The render's reply is one JSON object with `beats` first, and constrained decoding emits it in schema order, so each beat can be parsed as soon as its object closes, with no prompt or schema change. A read-only study of `main` @ 5170603c projected streaming, with beat 1 checked on its own, at about 3.0–3.3 s. The owner chose "Stream the first render" on 2026-12-07 (plan first, before any code) and decided the design's open questions on 2026-12-08 (the #1158 comment of that day).
 **Decision:** recorded before any code; applied by #1171 (the adapter), #1172 (the parser), #1173 (the setting value), #1174 (the streamed lead), #1175 (the first beat's extraction), #1176 (failure handling) and #1177 (telemetry and measurement) (NFR-PERF-9, NFR-PERF-7, FR-MULTI-11, FR-EXT-16, FR-RESP-1, FR-VERIFY-13, FR-REPAIR-5, FR-TURN-8, FR-GUARD-9, FR-MODEL-11).
 - **The setting.** `early_delivery` gains a third value, `stream` (`off` | `lead` | `stream`; prospective), wired exactly as `lead` is: the story settings, a scenario's `story_settings_defaults`, C-15, I-18 and the OpenAPI document. An explicit `stream` without `delivery: progressive` is 422 `validation_error` (`reason: early_delivery_conflict`), whichever is written second. Null keeps ADR-258's default (`lead` under the Interactive preset with progressive delivery, `off` otherwise). Until #1174 lands, `stream` resolves to `lead` in one place (`progressive.early_delivery_of`) and behaves exactly as `lead`.
@@ -3575,7 +3577,7 @@ The owner chose on 2026-12-08 to loosen B and C only. Not chosen: a seller's own
 - Retrying the whole render after a delivery: the new render could drop or contradict the delivered lead, which is fixed (ADR-258); only the tail can be repaired.
 
 **Consequences:**
-- Under `off` and `lead` nothing changes. Until #1174, `stream` is `lead` exactly. Under `stream`, a turn that does not stream (a provider fallback, a model-assisted output policy, the narrator rendering first) equals the same turn under `lead`.
+- Under `off` and `lead` nothing changes. Until #1174, `stream` is `lead` exactly. *[amended by ADR-264: #1174 has landed; `stream` streams, and the further cases in which it behaves as `lead` are ADR-264's]* Under `stream`, a turn that does not stream (a provider fallback, a model-assisted output policy, the narrator rendering first) equals the same turn under `lead`.
 - Under `stream`, a turn may differ from the same renders under `lead`: a claim no longer finds a citation in a later thought (decision 2), a flagged first beat costs one more extraction call (decision 1), and a failing beat after a delivery is repaired or dropped where the render could have been regenerated whole (decision 3). #1174 replays #1112's invariant suite under `stream` against `lead` with these differences documented.
 - No prompt, template or schema changes: under `stream` the first render's prompt is `lead`'s, with ADR-259's opener steer. A streamed request is the whole call's body plus `stream` and `stream_options` (`streamed_body`), so the request body itself does not move `MODEL_CALL_REVISION`; moving the per-beat checks into the shared `beat_errors` (#1172) moves a guarded source, so the revision is 15, and every preset fingerprint moves with it.
 - The Interactive default stays `lead` until #1177's paid measurement meets the bound.
@@ -3641,3 +3643,33 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
   - `::test_u_22__m12_an_unknowable_subject_is_not_named` (#1181): the constraint about an unknowable subject, or the speaker's action toward one, holds neither the canonical name nor an alias, and E-06's matcher classifies it. Complements: a known subject, or an unknowable set the subject is not in, is named.
   - `::test_u_22__m12_a_joke_about_the_unknowable_stands`: a joking claim about an unknowable entity is denied `protected_content`, stands and is not repaired. Complement: said sincerely, it is repaired.
   - Each rule was mutation-checked.
+- Tests: `tests/integration/test_m12_1173_stream_setting.py` (the value round-trips, is 422 `early_delivery_conflict` without progressive delivery whichever is written second and in a scenario's defaults, resolves to `lead`, and plays a turn exactly as `lead`) *[amended by ADR-264: since #1174 the value resolves to itself (`progressive.STREAM`), and the play test checks that a turn whose streamed lead does not apply has `lead`'s stages and beats]*, `tests/integration/test_i_18.py` (the value drawn) and the tests of #1171, #1172 and #1174–#1177.
+
+### ADR-264 — The streamed lead's details where ADR-261 is silent
+
+**Status:** Accepted. Amends ADR-261.
+**Context:** #1174 (the streamed lead), #1175 (a flagged first beat's own extraction) and #1176 (the tail after a streamed delivery) implement ADR-261. Its Decision bullets leave a number of cases open. Each was decided conservatively, by behaving as `lead` where in doubt, and is recorded here so a later reader can find it. NFR-PERF-9, FR-MULTI-11, FR-REPAIR-5.
+**Decision:**
+- **What waits.** A beat that waits (an inner-state cue on a non-`say` beat, a name the cast does not resolve, a declared `step`) ends the streamed lead for the whole render. It is not re-evaluated when the beats array closes; the render's end then decides the lead exactly as under `lead`.
+- **When `stream` behaves as `lead`,** beyond ADR-261's list (a provider fallback, a model-assisted output policy, the narrator rendering first): co-author narration in the render, and a committed or held primary (ADR-243). A render schema that declares salience or illustration hints streams: those render-level fields follow `beats` and are read when the render ends, where the delivered beats take them (neither is stored on a beat's event), so a lead that is the whole render commits what `lead` would, and the turn's salience, modeling input and illustration points are `lead`'s (#1177). `multi.lead.mode` appears only under `stream`, and reads `lead` when the render did not stream.
+- **The streamed lead** commits at its first `say` or `do` and is never extended. Beats are handed on one item late, so a provider that falls back hands nothing over. The early checks' verifiers and introductions are reused by the whole render's check (`answers_from`), and the whole render's check takes the delivered lead's verification from its early check (its verdicts, claim ids, results, escalations and canon requests, for the input's beat and the lead's) and verifies only the rest, after the lead committed (`TurnCheck.adopted`): verifying the lead again would read State the lead itself committed (#1177; P-12's inn failed `ReadSetInconsistent`). Claims read only their speaker's earlier thoughts in the streamed first render's check alone.
+- **The first beat's extraction (#1175)** applies only when the lead run is the render's first beat alone and is a `say` or `do`. Otherwise the turn is decided as under `lead`.
+  - The slot is reserved when beat 1 is found flagged, and needs one spare unreserved call; otherwise stop `budget`.
+  - The extraction is awaited in the beat hook while the provider keeps generating.
+  - Its claims, and those of every delivered beat, replace phase A's for those beats in the whole check (`TurnCheck.extract_ahead`). No beat is extracted twice, and claim ids stay in beat order.
+  - A failed early call stops the streamed lead, and the whole check extracts the beat again.
+  - A stream stop code (`budget`, `malformed`) replaces the stop found at the render's end.
+- **The tail after a delivery (#1176).**
+  - **Invalid beats:** received tail beats are validated one by one, and the invalid ones are dropped and counted. Render-level fields (steps, reactions, introductions) are dropped. `stream_tail_dropped` is reported only when a beat was dropped.
+  - **The deadline:** if it replaced the render after a delivery, the turn ends `incomplete` (`deadline`, ADR-239).
+  - **Gate violations** are found per beat, then per sentence, by the deterministic policies. They enter the repair ladder as `uncertain` claims, whatever the beat's intent. If no single beat violates, every tail beat is flagged; with the repair module off, they are dropped. The gate's rejected-draft audit record is rebuilt when the regeneration is refused.
+  - **Rewrites and restarts:** a reaction that rewrites a delivered beat leaves it as delivered. A `Restart` before any delivery only stops streaming, with no stop code.
+  - **`tail.dropped`** counts the beats sent to the ladder, repaired or dropped.
+**Alternatives considered:**
+- Re-evaluating a waiting beat when the array closes: it would deliver later than `lead` gains anything from, at the cost of a second decision path.
+- Extracting a flagged first beat that shares its run with others: the run's later beats would wait on the call anyway.
+- Retrying a failed early extraction during the stream: a second reserved call, for a beat the whole check extracts anyway.
+**Consequences:**
+- In #1112's invariant replay under `stream`, 10 of 24 scenarios stream a lead (14 streamed leads in all). One scenario (`copied_lines_escalated`) differs from `lead`: the first beat's extra extraction call leaves an escalated copied line one unreserved call short of its regeneration, so it is dropped (`repair_dropped`, `copied_line`), where `lead` regenerates it. #1112's invariant still holds.
+- Whether `stream` becomes the Interactive default is decided by the paid P-12 (ADR-261: at most 3.5 s over 40 turns).
+- Tests: `tests/integration/test_m12_1174_stream.py`, `tests/integration/test_m12_1175_first_extraction.py`, `tests/integration/test_m12_1176_tail.py`, `tests/integration/test_m12_1177_telemetry.py`, `tests/integration/test_m12_1177_render_fields.py`, `tests/perf/test_p_12.py::test_p_12__scenarios_dry_run`, and the updated `tests/integration/test_m12_1173_stream_setting.py`.

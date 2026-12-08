@@ -63,8 +63,54 @@ narrator's group needing extraction leaves none. The lead commits and is deliver
 rest of the render is extracted; the rest is checked, repaired and settled with the lead a fixed
 overlay, and commits as a second stage of the same primary (``continues``). With no lead the
 primary is one stage, as before. ``Lead.report`` is ``turn_report.multi.lead`` (codes only).
-The setting's third value, ``stream`` (#1158, ADR-261: the first render streamed and checked
-beat by beat), resolves to ``lead`` in ``early_delivery_of`` until #1174 implements it.
+**The streamed lead** (#1174, ADR-261): under ``early_delivery = stream`` the first primary's
+render streams to the engine (``render.render_beats_stream``) and its lead is decided beat by
+beat as the render arrives. Each complete beat is validated as the whole render's validation
+would take it (``render.stream_beat``, ``hold_length``); a beat ``beat_stop`` or the skips stop,
+or one of ADR-261's waits (``stream_waits``: a non-``say`` beat with an inner-state cue, a beat
+declaring a step; a beat naming a person the cast does not resolve, read from phase A's
+mentions), ends the streamed lead. Once the run holds a ``say`` or ``do`` of the speaker, the
+run is gated by the deterministic output policies and checked as the lead is (phase A over the
+beats so far, ``TurnCheck.verify_to``, the settlement over the run alone), and commits as the
+first primary's first speaker stage while the render may still be streaming: one early part,
+the rest of the render its second stage (``continues``), as under ``lead``. A streamed lead is
+never extended: it commits at its first ``say`` or ``do``. When no beat streams a lead
+(``StreamState.stopped``), the render's end decides the lead exactly as under ``lead``. A claim
+of the streamed render reads only its speaker's earlier thoughts (``cites``, decision 2). The
+turn behaves as ``lead`` throughout (``StreamState.streamed`` false) when the narrator renders
+first, a model-assisted output policy is active, the endpoint does not stream, the turn starts
+after a committed or held primary, or the co-author player narrates. A schema that declares
+salience or illustration hints streams too (#1177): those render-level fields come after the
+beats, and the render's end gives them to the delivered beats (``stream_reconciled``). The
+whole render's check takes the delivered lead's verification as its early check made it
+(``StreamState.adopted``) and verifies only the rest.
+
+**The first beat's extraction** (#1175, decision 1): when the run is the render's first beat
+alone, a ``say`` or ``do`` the extraction reads, its ``extraction_backstop`` runs at once, on
+that beat alone, while the render streams (``TurnCheck.extract_ahead``), from one extraction
+slot reserved for it then. Its claims are then verified and settled as the lead's are, and the
+beat commits when clean; a contradicted one goes to repair at the render's end and is not
+delivered early. When the budget cannot fund the slot the turn behaves as ``lead``
+(``STOP_BUDGET``). Either way the beat's claims, as that call found them, are the whole
+render's check's (``StreamState.fixed``): it is never extracted twice, and its claim ids stay
+in beat order. A malformed beat (one ``render.stream_beat`` cannot take) ends the streamed lead
+(``STOP_MALFORMED``).
+
+**After a streamed delivery** (#1176, decision 3; ADR-242: nothing delivered is retracted) the
+delivered beats are fixed (their claims are the whole check's, as they were committed) and only
+the tail can change. A stream cut keeps the complete beats received and the turn continues
+(``STOP_STREAM_CUT``); a passed deadline ends it ``incomplete`` (ADR-239). A reply that fails
+validation has its tail validated beat by beat, the failing beats dropped
+(``STREAM_TAIL_DROPPED``, cause ``invalid_structure``). A draft the output gate rejects is not
+regenerated: its violating tail beats go through the repair ladder on their own
+(``TAIL_OUTPUT_POLICY``). A reaction that would rewrite a delivered beat leaves it as
+delivered. ``Lead.tail`` reports what the tail lost.
+
+**Telemetry** (#1177; codes and numbers only, invariant 3): under ``stream`` the lead report adds
+how the first render came (``Lead.stream``: ``used``, ``fallback`` or ``unsupported``; ``None``
+when it was not asked to stream, as when the narrator renders first), and, when it streamed,
+the time from the request's acceptance to its first token (``ttft_ms``) and to its first complete
+beat (``first_beat_ms``, observed once in ``epistrel_turn_first_beat_seconds``).
 
 ``observe_settles`` is a test hook: it collects each primary's beats at its settle, for the
 invariant that they equal its beats in the committed turn. Pure apart from it; logs nothing.
@@ -74,7 +120,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from epistrel.core.epistemic import audience as audience_rules
@@ -91,8 +137,10 @@ from epistrel.core.settings_schema import (
     StorySettings,
 )
 from epistrel.core.turns.assembly import SEPARATOR, Beat, deterministic_assembly
+from epistrel.core.verify import inner_state
 from epistrel.core.world_clock.timing import TurnTiming
 from epistrel.observability.metrics import PROGRESSIVE_LEADS
+from epistrel.orchestrator.structured.render import StreamMarks
 
 WHOLE = DEFAULT_DELIVERY
 PROGRESSIVE = PROGRESSIVE_DELIVERY
@@ -313,8 +361,8 @@ def effects_conflict(states: Sequence[str]) -> InvalidRequest:
 LEAD = EARLY_DELIVERY_LEAD
 OFF = EARLY_DELIVERY_OFF
 STREAM = EARLY_DELIVERY_STREAM
-"""#1173 (ADR-261): the streamed first render's setting value. Until #1174 it resolves to
-``LEAD`` in ``early_delivery_of``, so the pipeline never sees it."""
+"""#1173, #1174 (ADR-261): the streamed first render's setting value (see the module
+docstring)."""
 STOP_EXTRACTION = "extraction"
 """A beat of the run sits in a group the extraction reads, or one phase A did not reach (or the
 render was replaced because its extraction could not start)."""
@@ -335,7 +383,17 @@ STOP_OFF = "off"
 STOP_NOT_FIRST = "not_first"
 """The attempt starts after the first primary (a regeneration from a committed stage)."""
 STOP_NONE = "none"
-"""Nothing stopped the run: the lead is the whole render."""
+"""Nothing stopped the run: the lead is the whole render (#1174: or, under ``stream``, the
+lead committed at its first ``say`` or ``do`` while the render streamed)."""
+STOP_BUDGET = "budget"
+"""#1175 (ADR-261): the render's first beat needed its own extraction while the render
+streamed, and the budget could not fund the reserved call: the turn behaved as ``lead``."""
+STOP_MALFORMED = "malformed"
+"""#1176 (ADR-261): a streamed beat could not be taken on its own before any delivery: the
+turn behaved as ``lead``."""
+STOP_STREAM_CUT = "stream_cut"
+"""#1176 (ADR-261): the stream was cut after the streamed lead was delivered; the complete
+beats received stood and the turn continued."""
 LEAD_STOPS = (
     STOP_EXTRACTION,
     STOP_VIOLATION,
@@ -346,6 +404,9 @@ LEAD_STOPS = (
     STOP_OFF,
     STOP_NOT_FIRST,
     STOP_NONE,
+    STOP_BUDGET,
+    STOP_MALFORMED,
+    STOP_STREAM_CUT,
 )
 DELIVERED = "delivered"
 """``epistrel_progressive_lead_total``'s outcome for a delivered lead (else its stop code)."""
@@ -353,21 +414,24 @@ LEAD_TAIL_DROPPED = "lead_tail_dropped"
 """Degradation (#1164, ADR-258): a rebase at the commit of the first speaker's second stage kept
 its delivered lead as its whole part and dropped the rest of its render (cause ``rebase``)."""
 LEAD_KINDS = frozenset({"say", "do", "narration", "think"})
+STREAM_TAIL_DROPPED = "stream_tail_dropped"
+"""Degradation (#1176, ADR-261): after a streamed delivery, beats of the rest of the render
+were dropped (cause ``invalid_structure``: the whole reply failed validation and they failed
+it on their own)."""
+TAIL_INVALID_STRUCTURE = "invalid_structure"
+TAIL_STREAM_CUT = STOP_STREAM_CUT
+TAIL_OUTPUT_POLICY = "output_policy"
+"""#1176: ``Lead.tail``'s causes: the reply failed validation, the stream was cut, or the
+output gate rejected the draft (its violating tail beats went to the repair ladder)."""
 
 
 def early_delivery_of(story: StorySettings, profile_id: str | None) -> str:
     """The story's effective ``early_delivery``: ``off`` unless its delivery is progressive;
-    its own value when set; else ``lead`` under the Interactive preset and ``off`` otherwise.
-
-    ``stream`` (#1173, ADR-261) resolves to ``lead`` here, the one place the pipeline reads
-    the setting, so it behaves exactly as ``lead`` (the lead, the opener steer, the report and
-    the metric) until #1174 streams the first render."""
+    its own value when set (``off``, ``lead`` or ``stream``); else ``lead`` under the
+    Interactive preset and ``off`` otherwise."""
     if delivery_of(story) != PROGRESSIVE:
         return OFF
     found = getattr(story, "early_delivery", None)
-    if found == STREAM:
-        # #1174 replaces this: until the streamed lead lands, ``stream`` is ``lead``.
-        return LEAD
     if found is not None:
         return str(found)
     return LEAD if profile_id == INTERACTIVE_PRESET_ID else OFF
@@ -381,6 +445,20 @@ class Lead:
     speaker: str | None = None
     beats: tuple[Any, ...] = ()
     stop: str = STOP_NONE
+    mode: str | None = None
+    """#1174: under ``early_delivery = stream``, how the first render ran: ``stream`` (it
+    streamed, its lead decided beat by beat) or ``lead`` (it did not stream). ``None`` under
+    ``lead``, whose report has no ``mode``."""
+    tail: tuple[int, str] | None = None
+    """#1176: after a streamed delivery, how many beats of the rest of the render did not
+    stand as received, and why (``TAIL_*``); ``None`` when nothing happened to it."""
+    stream: str | None = None
+    """#1177: under ``stream``, how the first render came (``adapter.StreamOutcome``), or
+    ``None`` when it was not asked to stream."""
+    first_beat_ms: int | None = None
+    ttft_ms: int | None = None
+    """#1177: when the first render streamed (``used``), the time from the request's
+    acceptance to its first complete beat and to its first token; ``None`` otherwise."""
 
     @property
     def delivered(self) -> bool:
@@ -399,8 +477,22 @@ class Lead:
         return DELIVERED if self.delivered else self.stop
 
     def report(self) -> dict[str, Any]:
-        """``turn_report.multi.lead``: codes and counts only (invariant 3)."""
-        return {"delivered": self.delivered, "beats": len(self.beats), "stop": self.stop}
+        """``turn_report.multi.lead``: codes and counts only (invariant 3); ``mode``, and
+        #1177's ``stream``, ``first_beat_ms`` and ``ttft_ms`` (each possibly null), under
+        ``stream`` only (#1174)."""
+        found: dict[str, Any] = {
+            "delivered": self.delivered,
+            "beats": len(self.beats),
+            "stop": self.stop,
+        }
+        if self.mode is not None:
+            found["mode"] = self.mode
+            found["stream"] = self.stream
+            found["first_beat_ms"] = self.first_beat_ms
+            found["ttft_ms"] = self.ttft_ms
+        if self.tail is not None:
+            found["tail"] = {"dropped": self.tail[0], "cause": self.tail[1]}
+        return found
 
     def before(self, number: int, stop: str) -> Lead:
         """The lead cut before beat ``number``, which ``stop`` stopped."""
@@ -434,6 +526,81 @@ def beat_stop(beat: Any) -> str | None:
     return None
 
 
+def stream_waits(beat: Any) -> bool:
+    """#1174 (ADR-261): whether a streamed beat waits, so the streamed lead ends before it and
+    the render's end decides the lead, as under ``lead``: a beat other than ``say`` with an
+    inner-state cue (a later ``think`` of the render could make it a think leak), or one
+    declaring a step (the render's steps come after its beats). A beat naming a person the cast
+    does not resolve waits too, read from phase A's mentions (``TurnCheck.unknown_names``)."""
+    if beat.kind != "say" and inner_state.has_cue(beat.text):
+        return True
+    return bool(getattr(beat, "step", 0))
+
+
+@dataclass(slots=True)
+class StreamState:
+    """#1174: the first render under ``early_delivery = stream``, as one attempt of the turn
+    follows it beat by beat (see the module docstring). Holds no text of its own beyond the
+    beats themselves; nothing of it is logged (invariant 3)."""
+
+    streamed: bool = False
+    """The first render streamed (its outcome ``used``): the turn's lead mode is ``stream``."""
+    stopped: bool = False
+    """No lead streams any more: the render's end decides the lead, as under ``lead``."""
+    decls: list[Any] = field(default_factory=list)
+    """The render's beats received so far, validated (``render.BeatDecl``)."""
+    lead: Lead | None = None
+    """The lead committed while the render streamed (its beats as they settled)."""
+    raw: tuple[Any, ...] = ()
+    """That lead's beats as received, before their check (the render's end compares them)."""
+    introductions: Any = None
+    """The lead's check's minted places and objects, which the whole render's check shares."""
+    verifiers: list[Any] = field(default_factory=list)
+    """Each early check's verifier, whose entailment answers the whole render's check reuses."""
+    code: str | None = None
+    """#1175, #1176: a stream stop code (``STOP_BUDGET``, ``STOP_MALFORMED``) the lead reports
+    in place of the render's end's."""
+    fixed: dict[int, Any] = field(default_factory=dict)
+    """#1175, #1176: beat number to the claims an early check settled for it (a delivered
+    beat's, or the first beat's extracted ones): the whole render's check takes them as they
+    are, never extracting the beat again."""
+    fixed_beats: dict[int, Any] = field(default_factory=dict)
+    """Those beats as the early check read them (the whole render takes the claims only while
+    its beat is the same)."""
+    extracted: dict[int, str] = field(default_factory=dict)
+    """#1175: the extraction state of each beat ``extract_ahead`` read (``ran``)."""
+    received: list[Any] = field(default_factory=list)
+    """#1176: the current attempt's complete beats as received (raw)."""
+    first: Any = None
+    """#1176: the first attempt's render (``Rendered``) and its draft, once produced."""
+    tail: tuple[int, str] | None = None
+    """#1176: what happened to the rest of the render after the delivery (``Lead.tail``)."""
+    gated: bool = False
+    """#1176: the output gate rejected the first draft after the delivery; its violating tail
+    beats go to the repair ladder."""
+    outcome: str | None = None
+    """#1177: how the first render came (``adapter.StreamOutcome``): ``stream_mode``'s answer
+    when that kept it from streaming, else the streamed render's own; ``None`` when it was not
+    asked to stream."""
+    marks: StreamMarks = field(default_factory=StreamMarks)
+    """#1177: when the streamed render's first token and first beat came."""
+    adopted: Any = None
+    """#1177: the delivered lead's early verification (``pipeline.Adopted``), which the whole
+    render's check takes in place of verifying those beats again."""
+
+    @property
+    def mode(self) -> str:
+        """``multi.lead.mode``: ``stream`` when the first render streamed, else ``lead``."""
+        return STREAM if self.streamed else LEAD
+
+    def stop(self, code: str | None = None) -> None:
+        """No lead streams from here on; ``code`` (#1175, #1176) when it is one the lead
+        reports."""
+        self.stopped = True
+        if code is not None and self.code is None:
+            self.code = code
+
+
 def lead_prefix(
     beats: Sequence[Any], speaker: str | None, stops: Sequence[Callable[[Any], str | None]]
 ) -> Lead:
@@ -460,20 +627,28 @@ __all__ = [
     "LEAD_TAIL_DROPPED",
     "OFF",
     "PROGRESSIVE",
+    "STOP_BUDGET",
     "STOP_EFFECTS",
     "STOP_EXTRACTION",
     "STOP_HELD",
+    "STOP_MALFORMED",
     "STOP_NARRATOR",
     "STOP_NONE",
     "STOP_NOT_FIRST",
     "STOP_NO_VISIBLE",
     "STOP_OFF",
+    "STOP_STREAM_CUT",
     "STOP_VIOLATION",
     "STREAM",
+    "STREAM_TAIL_DROPPED",
+    "TAIL_INVALID_STRUCTURE",
+    "TAIL_OUTPUT_POLICY",
+    "TAIL_STREAM_CUT",
     "WHOLE",
     "Lead",
     "Part",
     "Stopped",
+    "StreamState",
     "advances_after",
     "advances_between",
     "assembled",
@@ -492,4 +667,5 @@ __all__ = [
     "reason_of",
     "refuses_simultaneous",
     "settled",
+    "stream_waits",
 ]

@@ -132,9 +132,12 @@ Log lines carry counts only (invariant 3).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Literal, Self
 
@@ -144,6 +147,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
+    ValidationError,
     ValidationInfo,
     create_model,
     field_validator,
@@ -151,6 +155,7 @@ from pydantic import (
 )
 
 from epistrel.core.enums import StateChangeKind, StateChangeSource
+from epistrel.core.errors import without_nul
 from epistrel.core.states.model import WORLD_CLOCK, clock_change_permitted
 from epistrel.core.tables.characters import TRUE_AGE_MAX, TRUE_AGE_MIN
 from epistrel.core.turns.beats import (
@@ -164,8 +169,9 @@ from epistrel.core.turns.beats import (
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.images.auto import IllustrateHints
 from epistrel.orchestrator.models.access import ModelAccessLayer
-from epistrel.orchestrator.models.adapter import Message, ModelParams
+from epistrel.orchestrator.models.adapter import Message, ModelParams, StreamOutcome
 from epistrel.orchestrator.models.errors import ModelUnavailable
+from epistrel.orchestrator.models.prompts import payload_fields
 from epistrel.orchestrator.models.registry import (
     GENERATION,
     SALIENCE_MAX_CHARACTERS,
@@ -173,7 +179,17 @@ from epistrel.orchestrator.models.registry import (
     GenerationInputs,
     SalienceSketch,
 )
-from epistrel.orchestrator.models.structured import Uncertain, correct_once, corrected, feedback
+from epistrel.orchestrator.models.structured import (
+    CORRECTED,
+    Restart,
+    Streamed,
+    Uncertain,
+    correct_once,
+    corrected,
+    feedback,
+    structured_stream,
+)
+from epistrel.orchestrator.structured.beat_stream import BeatStream
 
 log = logging.getLogger(__name__)
 
@@ -1854,6 +1870,146 @@ async def render_beats(
     return found, len(failures)
 
 
+def stream_beat(raw: Any, n: int, schema: type[RenderedBeats]) -> BeatDecl | None:
+    """#1174: one streamed beat of a character render (#1172's ``BeatStream``), the ``n``-th
+    (from 0), as the whole render's validation takes it: its NULs removed (``structured.parse``),
+    its cast names resolved (``_named``: the knowers, a latent's named holder, the actor), then
+    validated strictly as the schema's beat (``beat_type``) and by ``beat_errors``. ``None`` when
+    it cannot be taken on its own: it is not valid, or ``_named`` would correct or drop it (a
+    beat attributed to someone else, a world-clock change; a narrator's render never streams).
+    The caller then stops streaming its lead; the whole reply's validation decides, as
+    before."""
+    if schema.actor_id is None or not isinstance(raw, dict):
+        return None
+    beat = without_nul(raw)
+    keys = cast_keys(schema.cast_ids, schema.cast_names)
+    fixed, _ = _resolve_beat(beat, keys)
+    if isinstance(fixed.get("actor_character_id"), str):
+        fixed = {**fixed, "actor_character_id": resolve_cast(fixed["actor_character_id"], keys)}
+    if foreign_actor(fixed, schema.actor_id):
+        return None
+    effects = fixed.get("effects")
+    if isinstance(effects, list) and any(_raw_offence(e) for e in effects):
+        return None
+    try:
+        decl = schema.beat_type.model_validate_json(
+            json.dumps(fixed), strict=True, context={CORRECTED: frozenset()}
+        )
+    except ValidationError:
+        return None
+    if beat_errors(decl, n, schema):
+        return None
+    return decl
+
+
+type OnBeat = Callable[[Any, int], Awaitable[None]]
+"""#1174: told each streamed beat as it completes (the raw object and its index from 0)."""
+type OnRestart = Callable[[], Awaitable[None]]
+"""#1174: told the attempt whose beats it was told could not be used, before the retry."""
+
+
+@dataclass(slots=True)
+class StreamMarks:
+    """#1177 (ADR-261): when a streamed render's first text chunk came (``first_token``) and
+    its current attempt's first beat completed (``first_beat``), on ``time.monotonic()``;
+    ``None`` until then. Times only (invariant 3)."""
+
+    first_token: float | None = None
+    first_beat: float | None = None
+
+
+async def render_beats_stream(
+    models: ModelAccessLayer,
+    inputs: GenerationInputs,
+    schema: type[RenderedBeats],
+    *,
+    variant: str,
+    params: ModelParams,
+    budget: TurnBudget,
+    on_beat: OnBeat,
+    on_restart: OnRestart,
+    received: list[Any] | None = None,
+    marks: StreamMarks | None = None,
+) -> tuple[RenderedBeats, int, StreamOutcome]:
+    """#1174 (ADR-261): ``render_beats`` streamed: the same call, answer, retries and errors
+    (``structured_stream``'s last item is what ``structured_call`` returns for the same
+    answers), and how the last attempt came (``StreamOutcome``). Each beat of an attempt is
+    handed to ``on_beat`` as its object closes (#1172's ``BeatStream``), once the next item
+    shows the reply really streams: an endpoint that refuses ``stream`` sends its whole reply as
+    one chunk and then a ``fallback`` end, and its beats are handed to no one (the render is
+    then today's whole call, so the turn behaves as ``lead``). ``on_restart`` is told before a
+    structured retry, and the failed attempt's held beats are dropped. A reply the parser does
+    not stream (fenced, ``beats`` not first) hands over nothing early. ``received`` (#1176), when
+    given, holds every complete beat of the current attempt as received (raw), the held ones
+    too: what a stream cut, or ``on_restart`` raising, leaves the caller (reset after
+    ``on_restart`` returns). ``marks`` (#1177), when given, records when the first chunk came
+    and when the current attempt's first beat completed (a retry's beats start again). The
+    stream is closed when
+    the consumer stops (``aclosing``), so an error ``on_beat`` raises leaves one cancelled call
+    record. Logs no text (invariant 3)."""
+    failures: list[str] = []
+    _, payload, base = models.prepare(GENERATION.name, inputs, variant=variant)
+    parser = BeatStream()
+    told = 0
+    """How many beats of the attempt ``on_beat`` was told."""
+    pending: list[dict[str, Any]] = []
+    """The beats the last chunk completed, held until the next item."""
+    found: Streamed[RenderedBeats] | None = None
+
+    async def tell() -> None:
+        nonlocal told
+        ready = list(pending)
+        pending.clear()
+        for raw in ready:
+            await on_beat(raw, told)
+            told += 1
+
+    source = structured_stream(
+        models,
+        GENERATION.name,
+        schema,
+        base,
+        params=params,
+        budget=budget,
+        failures=failures,
+        fields=payload_fields(payload),
+    )
+    async with aclosing(source):
+        async for item in source:
+            if isinstance(item, Streamed):
+                found = item
+                if item.stream == "used":
+                    await tell()
+            elif isinstance(item, Restart):
+                await on_restart()
+                parser, told = BeatStream(), 0
+                pending.clear()
+                if received is not None:
+                    received.clear()
+                if marks is not None:
+                    marks.first_beat = None
+            else:
+                if marks is not None and marks.first_token is None:
+                    marks.first_token = time.monotonic()
+                await tell()
+                completed = parser.feed(item)
+                if completed and marks is not None and marks.first_beat is None:
+                    marks.first_beat = time.monotonic()
+                pending.extend(completed)
+                if received is not None:
+                    received.extend(completed)
+    result = None if found is None else found.result
+    if found is None or result is None or isinstance(result, Uncertain):
+        uncertain = result if isinstance(result, Uncertain) else Uncertain("schema_error", 0)
+        if uncertain.reason == "budget_exhausted" and not failures:
+            raise ModelUnavailable(GENERATION.name, RENDER_UNAFFORDED, attempts=uncertain.attempts)
+        raise _unavailable(INVALID_STRUCTURE, uncertain, failures)
+    log.debug(
+        "render: %d beats after %d structural retries (streamed)", len(result.beats), len(failures)
+    )
+    return result, len(failures), found.stream
+
+
 async def repair_ages(
     models: ModelAccessLayer,
     inputs: GenerationInputs,
@@ -1961,6 +2117,7 @@ __all__ = [
     "SalientBeatDecl",
     "SalientDecl",
     "StepDecl",
+    "StreamMarks",
     "TrackedState",
     "VisibilityDecl",
     "age_schema",
@@ -1981,9 +2138,11 @@ __all__ = [
     "match_ages",
     "name_words",
     "render_beats",
+    "render_beats_stream",
     "render_params",
     "render_schema",
     "repair_ages",
     "resolve_cast",
+    "stream_beat",
     "structural_codes",
 ]

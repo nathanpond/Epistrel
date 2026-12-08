@@ -115,6 +115,15 @@ def _cue_at(words: Sequence[str]) -> int | None:
     return None
 
 
+def has_cue(text: str) -> bool:
+    """Whether any sentence of ``text`` holds a cue of the lexicon (the check's first step,
+    without a subject or a record: #1174's streamed lead lets such a beat wait)."""
+    return any(
+        _cue_at([w for t_start, _, w in folded_words(text) if start <= t_start < end]) is not None
+        for start, end in (m.span() for m in _SENTENCE.finditer(text))
+    )
+
+
 def find(
     text: str,
     mentions: Sequence[Mention],

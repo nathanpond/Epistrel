@@ -55,8 +55,9 @@ a probe (``ModelCall.probe``, as ADR-180's ``response_format`` probe), the same 
 the whole call, and ``StreamMemo`` remembers the endpoint and model until the
 ``config_revision`` moves. A whole call's text comes as one chunk. A consumer that stops early
 closes the iterator (``contextlib.aclosing``): the HTTP stream is closed and the call is recorded
-once as ``cancelled``, with whatever usage the stream had reported, and is not refunded. No
-chunk reaches a log or a metric (invariant 3).
+once as ``cancelled``, with whatever usage the stream had reported, and is not refunded. An
+answered call counts once in ``epistrel_model_stream_total{outcome}`` by how it came (#1177; a
+failed or cancelled one does not). No chunk reaches a log or a metric (invariant 3).
 """
 
 from __future__ import annotations
@@ -131,6 +132,7 @@ from epistrel.orchestrator.models.metrics import (
     ModelCall,
     Outcome,
     call_started,
+    count_stream,
     outcome_of,
     purpose_label,
     record,
@@ -780,6 +782,7 @@ class ModelAccessLayer:
         )
         if version:
             await reported_version.observe(self._db, model or result.model, version)
+        count_stream(mode)  # #1177: epistrel_model_stream_total, once per answered call
         if mode != "used" and result.text:
             yield result.text  # a whole call's text, as one chunk
         yield StreamedCall(result, mode)

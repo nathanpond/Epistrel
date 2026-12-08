@@ -84,11 +84,12 @@
 
 **The streamed variant** (#1177, ADR-261). ``EPISTREL_TEST_P12_EARLY_DELIVERY`` (``EARLY_VAR``)
 picks the early delivery the paid seasons, their estimates and the dry run play: ``lead`` (the
-default: the Interactive preset's own, the story setting left unset) or ``stream`` (set on each
-story). Every season records, per measured turn, the turn report's ``multi.lead.stream`` (how the
-first render came: ``used``, ``fallback`` or ``unsupported``), ``first_beat_ms`` and ``ttft_ms``
-(from the request's acceptance, as ``time_to_first_delivery_ms``; null unless the render
-streamed), and summarizes them (``Season.stream_summary``); the scenarios run pools them beside
+variable's default) or ``stream``, set on each progressive story (since ADR-265 the Interactive
+preset's own default is ``stream``, so ``lead`` is set explicitly). Every season records, per
+measured turn, the turn report's ``multi.lead.stream`` (how the first render came: ``used``,
+``fallback`` or ``unsupported``), ``first_beat_ms`` and ``ttft_ms`` (from the request's
+acceptance, as ``time_to_first_delivery_ms``; null unless the render streamed), and summarizes
+them (``Season.stream_summary``); the scenarios run pools them beside
 the first delivery, over every measured turn and without the stress case
 (``stream_pooled``, ``stream_pooled_excluding_stress``), prints that line, and writes its report
 as ``p_12_haiku_scenarios_stream.{json,md}`` (the gala season ``p_12_haiku_stream``) so a
@@ -537,10 +538,10 @@ def serial_before(stub: StubAdapter, scenario: sl.Scenario, first: str) -> int:
 async def _deliver(
     client: Any, scenario: sl.Scenario, delivery: str, early: str = progressive.LEAD
 ) -> sl.Scenario:
-    """The story's ``delivery``; #1177: ``early_delivery: stream`` too when ``early`` says so
-    (``lead`` leaves it unset: the Interactive preset's own)."""
+    """The story's ``delivery``; #1177: and under progressive delivery its ``early_delivery``,
+    ``early`` set explicitly (ADR-265: the Interactive preset's own default is ``stream``)."""
     values: dict[str, Any] = {"delivery": delivery}
-    if early != progressive.LEAD:
+    if delivery == "progressive":
         values["early_delivery"] = early
     answer = await client.patch(
         f"/stories/{scenario.story_id}/settings", json=values, headers=WRITE

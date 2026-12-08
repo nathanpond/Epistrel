@@ -11,7 +11,8 @@ rule, detection and verification are unchanged.
   inputs never carry it).
 - ``test_m12_1167_opener_in_the_lead_render``: with two primaries under ``lead`` only the first
   primary's render carries it (the second's, whose lead is never delivered early, does not); the
-  Interactive preset's default (``early_delivery`` null) carries it too.
+  Interactive preset's default (``early_delivery`` null: ``stream`` since ADR-265, the same
+  prompt) carries it too.
 - ``test_m12_1167_no_opener_without_a_lead`` (complement): ``early_delivery: off``, ``whole``
   delivery, and the Interactive preset with ``whole`` delivery send no render with it.
 

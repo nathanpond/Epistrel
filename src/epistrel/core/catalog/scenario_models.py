@@ -820,10 +820,10 @@ class StorySettingsDefaults(ScenarioModel):
     )
     """Early delivery of the first speaker's clean leading beats (#1164, ADR-258): ``off``,
     ``lead`` or ``stream`` (#1158, ADR-261: the first render streams to the engine and each
-    beat is checked as it completes; until #1174 it behaves as ``lead``). ``null`` leaves the
-    story's default (the profile's: ``lead`` under the Interactive preset with progressive
-    delivery). No effect under Lite, so applied to every story. ``lead`` or ``stream`` without
-    ``delivery = progressive`` is refused."""
+    beat is checked as it completes). ``null`` leaves the story's default (the profile's:
+    ``stream`` under the Interactive preset with progressive delivery, ADR-265). No effect
+    under Lite, so applied to every story. ``lead`` or ``stream`` without ``delivery =
+    progressive`` is refused."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None

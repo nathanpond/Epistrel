@@ -325,7 +325,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 261 | Streaming the first render: the first speaker's beats are checked as they complete | Amended | 264, 265 |
 | 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
 | 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
-| 264 | The streamed lead's details where ADR-261 is silent | Current | — |
+| 264 | The streamed lead's details where ADR-261 is silent | Amended | 265 |
 | 265 | `stream` becomes the Interactive default | Current | — |
 
 ---
@@ -3649,6 +3649,7 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 ### ADR-264 — The streamed lead's details where ADR-261 is silent
 
 **Status:** Accepted. Amends ADR-261.
+**Amended by:** ADR-265 — the paid P-12 met 3.5 s, and `stream` is the Interactive default.
 **Context:** #1174 (the streamed lead), #1175 (a flagged first beat's own extraction) and #1176 (the tail after a streamed delivery) implement ADR-261. Its Decision bullets leave a number of cases open. Each was decided conservatively, by behaving as `lead` where in doubt, and is recorded here so a later reader can find it. NFR-PERF-9, FR-MULTI-11, FR-REPAIR-5.
 **Decision:**
 - **What waits.** A beat that waits (an inner-state cue on a non-`say` beat, a name the cast does not resolve, a declared `step`) ends the streamed lead for the whole render. It is not re-evaluated when the beats array closes; the render's end then decides the lead exactly as under `lead`.
@@ -3672,7 +3673,7 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 - Retrying a failed early extraction during the stream: a second reserved call, for a beat the whole check extracts anyway.
 **Consequences:**
 - In #1112's invariant replay under `stream`, 10 of 24 scenarios stream a lead (14 streamed leads in all). One scenario (`copied_lines_escalated`) differs from `lead`: the first beat's extra extraction call leaves an escalated copied line one unreserved call short of its regeneration, so it is dropped (`repair_dropped`, `copied_line`), where `lead` regenerates it. #1112's invariant still holds.
-- Whether `stream` becomes the Interactive default is decided by the paid P-12 (ADR-261: at most 3.5 s over 40 turns).
+- Whether `stream` becomes the Interactive default is decided by the paid P-12 (ADR-261: at most 3.5 s over 40 turns). *[amended by ADR-265: it met (2,574 ms pooled over 40 turns, 2026-12-08), and `stream` is the Interactive default]*
 - Tests: `tests/integration/test_m12_1174_stream.py`, `tests/integration/test_m12_1175_first_extraction.py`, `tests/integration/test_m12_1176_tail.py`, `tests/integration/test_m12_1177_telemetry.py`, `tests/integration/test_m12_1177_render_fields.py`, `tests/perf/test_p_12.py::test_p_12__scenarios_dry_run`, and the updated `tests/integration/test_m12_1173_stream_setting.py`.
 
 ### ADR-265 — `stream` becomes the Interactive default

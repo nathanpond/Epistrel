@@ -28,7 +28,8 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   as dropping ``LENGTH_FACTOR`` from ``polish_params``, changes its hash. #1064 added the
   prompt-assembly functions that join steering text (``directives.steering_line``,
   ``structured.pipeline._steering``) and the beat validator whose correction text a retry
-  sends (``structured.render.RenderedBeats._structure``). #1082 added the repair ladder's
+  sends (``structured.render.RenderedBeats._structure``; #1172 moved its per-beat rules,
+  unchanged, to ``structured.render.beat_errors``, guarded with it). #1082 added the repair ladder's
   constraint builder (``repair.ladder.RepairLadder._constraint``), whose f-strings are the
   constraint lines a ``regeneration`` call sends. #1064 (round 19) added the rest found by a
   sweep for functions under ``epistrel.orchestrator`` that build prompt text from literals:
@@ -41,7 +42,10 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   (``structured.stopping.stop_line``, ``due_lines``) and the outcome step's constraints
   (``structured.staged.lines``). #1145 added the steer fitting #1122 built: which queued steers
   reach the narrator (``directives.fit_steers``) and where a cut one ends
-  (``directives.cut_at_word``). Not covered: the "Author direction" steer f-string inline in
+  (``directives.cut_at_word``). #1171 added the streamed request's body
+  (``openai_compatible.streamed_body``: ``stream`` and ``stream_options`` over
+  ``request_body``'s), with no bump: nothing streamed before it. Not covered: the "Author
+  direction" steer f-string inline in
   ``commit.directed.prepare`` (a database-reading coroutine whose hash would move on every
   unrelated edit), beat text the engine writes rather than sends (``structured.staged``'s
   ``deterministic_texts``, ``structured.simultaneous.attempt_text``), and error messages.
@@ -151,6 +155,7 @@ SOURCES = (
     "epistrel.orchestrator.models.openai_compatible.sends_thinking",
     "epistrel.orchestrator.models.openai_compatible.sdk_args",
     "epistrel.orchestrator.models.openai_compatible.reasoning_extras",  # #1120
+    "epistrel.orchestrator.models.openai_compatible.streamed_body",  # #1171
     "epistrel.orchestrator.models.provider_schema.reasoning_endpoint",
     "epistrel.orchestrator.models.structured.with_headroom",
     "epistrel.orchestrator.compose.compose.polish_params",
@@ -160,6 +165,7 @@ SOURCES = (
     "epistrel.orchestrator.directives.steering_line",
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
+    "epistrel.orchestrator.structured.render.beat_errors",  # #1172
     "epistrel.orchestrator.repair.ladder.RepairLadder._constraint",
     "epistrel.orchestrator.structured.pipeline._fixed_steering",
     "epistrel.orchestrator.structured.pipeline._fitted_steers",

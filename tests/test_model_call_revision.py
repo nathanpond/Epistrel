@@ -132,6 +132,7 @@ ASSEMBLY = (
     "epistrel.orchestrator.directives.steering_line",
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
+    "epistrel.orchestrator.structured.render.beat_errors",
     "epistrel.orchestrator.structured.pipeline._fixed_steering",
     "epistrel.orchestrator.commit.directed.decision",
     "epistrel.orchestrator.structured.prompt.working_line",

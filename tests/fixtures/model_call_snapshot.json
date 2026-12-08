@@ -212,6 +212,7 @@
   "const:epistrel.orchestrator.lite.schemas.VIEW_OVERRIDES": "33436fef3cdef6f682f6cc65b435f678fb6688fe3fecdd98bcf91572f575e9ac",
   "const:epistrel.orchestrator.models.access.NOT_ATTEMPTED": "96b7fab0245a1d2198f907ccee893d83d8be86655b17c9d17a8b49abe7d81a03",
   "const:epistrel.orchestrator.models.access.NO_ROUTES": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "const:epistrel.orchestrator.models.access.REPLAY_CHUNK_CHARS": "a68b412c4282555f15546cf6e1fc42893b7e07f271557ceb021821098dd66c1b",
   "const:epistrel.orchestrator.models.capability.CHARS_PER_TOKEN": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
   "const:epistrel.orchestrator.models.capability.CODE_WORD": "598041b2c1e7dc1e9d131f1c0cb2de4e0974d038280c6af291283e0a56a8665a",
   "const:epistrel.orchestrator.models.capability.CONTEXT_MARGIN_TOKENS": "eb3be230bbd2844b1f5d8f2e4fab9ffba8ab22cfeeb69c4c1361993ba4f377b9",
@@ -235,6 +236,7 @@
   "const:epistrel.orchestrator.models.facts.TEMPLATE_SUFFIX": "196306fbc0b6cb0a68c3505abc2aca1285de76224461190e64ab087f1e43e924",
   "const:epistrel.orchestrator.models.openai_compatible.ANTHROPIC_VERSION": "389a770965e85672dafebf3eeea162b8c68b485e4092ca5d5ed5f8ee2ca3bdcd",
   "const:epistrel.orchestrator.models.openai_compatible.EXTRA_BODY_KEYS": "462bc1ab09ecfb78f44bbb242978e56ae12db1d68ecbe1a1c2a742415ccf4bb4",
+  "const:epistrel.orchestrator.models.openai_compatible.STREAM_OPTIONS": "32a3a72925fa09a1e0f4d3f525264edb5e3c19b6c99cc09518ea7d5409b90aad",
   "const:epistrel.orchestrator.models.openai_compatible.THINKING_DISABLED": "d12700b52885ce0aa254aa4a6878ffde0ed64de8349a4afbabb3bb2f7e865906",
   "const:epistrel.orchestrator.models.prompts.BLOCKS": "386b504e42ab043cbed0bb87294ff56535287e2c26c014cea584f2e61b3fe846",
   "const:epistrel.orchestrator.models.prompts.HISTORY_MACRO": "42d2b70866ba77b84620696f6c6cb2814379e3e65f3027c8ec4692eaf7dad0be",
@@ -636,6 +638,7 @@
   "source:epistrel.orchestrator.models.openai_compatible.request_body": "ca265e41d8e47b291f064733bcb7ff88d8bb5d9fe778993b27ca9ba3f19b5224",
   "source:epistrel.orchestrator.models.openai_compatible.sdk_args": "bd6b181450cfee250a46c1af8335429affde2ef2deadf78d1be6b95796f5fb2e",
   "source:epistrel.orchestrator.models.openai_compatible.sends_thinking": "dca0c6d3397838f290e0ed9698d0b3e62168147bae0ffe4e64818c04ca3f82aa",
+  "source:epistrel.orchestrator.models.openai_compatible.streamed_body": "c4bcbbd54643f1482b8292efd09e4b6cb71ad760f75390c3e78de7121064c120",
   "source:epistrel.orchestrator.models.provider_schema._strip": "5d0a9e360891a81828b4e74ea289a34570b2132f83f63837135ba83765486e1e",
   "source:epistrel.orchestrator.models.provider_schema.is_anthropic": "d3c5f1384cf6eee88d26e284e300a98ada5e2ed00c2fa6b4155f418ffb391dec",
   "source:epistrel.orchestrator.models.provider_schema.json_schema_mode": "539edf89c20e1fc0fd9c70e2ace00aa8372122f6ce763199ebbcd578b676d4c7",
@@ -648,8 +651,9 @@
   "source:epistrel.orchestrator.structured.pipeline._steering": "fff8ed1ffae9e44eda5be9def65cd81c0058543bd5aa87868eee57712902c201",
   "source:epistrel.orchestrator.structured.prompt.working_line": "2d733360cfb126bdb32d02959f978a4760bfd91f2c15aa383022f04600f5316a",
   "source:epistrel.orchestrator.structured.render.AgeMatch.correction": "d4f27b74aef2fef2c6b19c56d6d689b074b61a2d1b1b55184e31af5da5f9fc9a",
-  "source:epistrel.orchestrator.structured.render.RenderedBeats._structure": "3775b55865022119b085a2629cadaaa4685eec97652b866861693c998620c21f",
+  "source:epistrel.orchestrator.structured.render.RenderedBeats._structure": "481843e9700b2afc53e2d58e0bd690aaab1fb7b6a7f9899b442321eeed7fe2a5",
   "source:epistrel.orchestrator.structured.render._steps_structure": "e769fd7a1dc36e38a5e082d6ccb11be25bcb40604b69c97161a5d72cb467447d",
+  "source:epistrel.orchestrator.structured.render.beat_errors": "77c1d459c91a8dc987b8b636879dfe21a3e321e26a6882e48d64c7748ecaf0ac",
   "source:epistrel.orchestrator.structured.render.cast_remedy": "b92bb53574d421f0e35bf266b63155c9297bd5b2f3ecf915b2b0466cb51ae709",
   "source:epistrel.orchestrator.structured.render.length_line": "eea81580aace69d9426e3fa7722230650cdceb1b6d22cf292e25d5ad2c86e241",
   "source:epistrel.orchestrator.structured.render.render_params": "6e673767c52e1c8812109c366c71463760c8487056ef4a744929cdf7f2369b64",
@@ -657,5 +661,5 @@
   "source:epistrel.orchestrator.structured.stopping.due_lines": "15f6bbcdc1ec4aa3e8525f6d38e8c3f9589fb10493cc7399ce33080b33db3fb8",
   "source:epistrel.orchestrator.structured.stopping.stop_line": "b4230ef648ba3dc75eef3b654e8809bb3b4b65f529f78a4fc4d389076569daad"
  },
- "revision": 14
+ "revision": 15
 }

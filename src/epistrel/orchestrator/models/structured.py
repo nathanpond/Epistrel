@@ -51,6 +51,12 @@ Transport failures are not retried here: a timeout, connection error, 5xx, 429, 
 garbage body raises ``ModelUnavailable`` (with ``details.attempts``), and so does the turn
 deadline passing between attempts (``TurnDeadlineExceeded``, 504 ``turn_deadline_exceeded``,
 reason ``deadline``; #1104). The turn then fails as a whole.
+
+**Streaming** (#1171, #1158): ``structured_stream`` runs the same attempts as
+``structured_messages`` (one ``_Loop`` settles both, so the same answers give the same result),
+yielding each attempt's raw text as chunks while it arrives, a ``Restart`` before a retry, and
+last a ``Streamed`` with the result. Every attempt goes through ``ModelAccessLayer.send_stream``,
+in either mode: a parse-validate-retry reply streams too, and settles whole all the same.
 """
 
 from __future__ import annotations
@@ -58,7 +64,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -68,6 +75,7 @@ from pydantic_core import PydanticCustomError
 from epistrel.core.errors import nul_location, without_nul
 from epistrel.core.policies.evaluate import evaluate
 from epistrel.core.policies.model import Policy, Target
+from epistrel.core.settings_schema import StructuredSettings
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.adapter import (
     MAX_COMPLETION_TOKENS,
@@ -75,6 +83,8 @@ from epistrel.orchestrator.models.adapter import (
     Message,
     ModelParams,
     ModelResult,
+    StreamedCall,
+    StreamOutcome,
 )
 from epistrel.orchestrator.models.call_trace import STRUCTURED_MODEL, STRUCTURED_SCHEMA
 from epistrel.orchestrator.models.errors import (
@@ -386,100 +396,298 @@ async def structured_messages[T: BaseModel](
     ``structured_call`` runs after its deterministic step, and what a consumer purpose's call
     runs (FR-MODEL-15, #825: its messages come from its own templates, not the registry's, and
     it has no deterministic step). ``fields`` are the declared input paths the stub records."""
-    settings = await mal.structured_settings()
-    base_url, model, revision = await mal.endpoint(purpose)
-    key = (base_url, model)
-    digest = schema_digest(schema)
-    json_mode = (
-        mal.response_format.supported(key, revision)
-        and mal.response_format.schema_supported(key, digest, revision)
-        and json_schema_mode(base_url, schema)
+    loop = await _Loop.open(
+        mal,
+        purpose,
+        schema,
+        base,
+        params=params,
+        budget=budget,
+        failures=failures,
+        keep_low_confidence=keep_low_confidence,
     )
-    messages = list(base) if json_mode else with_schema(base, schema)
-    call_params = params
-    retries_left = settings.structured_retry_budget
-    attempts = 0
-    seen: frozenset[str] = frozenset()  # #996: the correction codes sent so far
+    with _structured_scope(fields, schema):
+        while True:
+            stop = loop.begin()
+            if stop is not None:
+                return stop
+            try:
+                result = await mal.send(purpose, *loop.request(), **loop.options())
+            except ResponseFormatRejected as exc:
+                loop.rejected(exc)
+                continue
+            except ModelUnavailable as exc:
+                raise exc.with_attempts(loop.attempts) from None
+            outcome = loop.settle(result)
+            if not isinstance(outcome, _Failure):
+                return outcome
+
+
+@contextmanager
+def _structured_scope(fields: tuple[str, ...] | None, schema: type[BaseModel]) -> Iterator[None]:
+    """The context a structured call's model calls are made in: the declared input paths the
+    stub records, and the schema an eval trace names even when the prompt carries it (#737)."""
     token = REQUEST_FIELDS.set(fields)
-    # #737: an eval trace names the schema even when the prompt carries it.
     schema_token = STRUCTURED_SCHEMA.set(schema.__name__)
     model_token = STRUCTURED_MODEL.set(schema)
     try:
-        while True:
-            if budget.expired():
-                raise TurnDeadlineExceeded.of(purpose, budget, attempts=attempts)
-            # A retry comes from the unreserved remainder: it never spends a slot reserved
-            # for another check or the generation (#69).
-            if not budget.affordable(purpose, first=attempts == 0):
-                return Uncertain("budget_exhausted", attempts)
-            attempts += 1
-            try:
-                result = await mal.send(
-                    purpose,
-                    messages,
-                    with_headroom(call_params),  # #735: on every attempt
-                    schema if json_mode else None,
-                    budget=budget,
-                    attempt=attempts,
-                    usable=_usable_by(schema, seen),
-                    format_probe=json_mode,
-                )
-            except ResponseFormatRejected as exc:
-                if not json_mode:
-                    raise exc.with_attempts(attempts) from None
-                if isinstance(exc, SchemaTooLarge):
-                    # #1009: this schema only; the endpoint keeps json_schema for the rest.
-                    mal.response_format.reject_schema(key, digest, revision)
-                else:
-                    mal.response_format.reject(key, revision)
-                json_mode = False
-                messages = with_schema(base, schema)
-                # #759: the probe decided nothing. Its slot goes back, and the fallback claims it
-                # as the call's first attempt. It stays in ``model_calls``, marked ``probe``
-                # (ADR-180, #764).
-                budget.refund(purpose)
-                attempts -= 1
-                continue
-            except ModelUnavailable as exc:
-                raise exc.with_attempts(attempts) from None
-            if result.refused or result.finish_reason == "length":
-                if failures is not None:
-                    # #1092: say which, so a report tells a cut-off answer from a bad one.
-                    failures.append("refused" if result.refused else "finish_reason: length")
-                return Uncertain("parse_error", attempts)
-            outcome = parse(result.text, schema, seen)
-            if isinstance(outcome, _Failure) and failures is not None:
-                failures.append(outcome.reported())
-            prose = isinstance(outcome, _Failure) and outcome.reason == "parse_error"
-            if json_mode and not prose:
-                mal.response_format.honoured(key)  # JSON, valid or not: json_schema was obeyed
-            if not isinstance(outcome, _Failure):
-                if not keep_low_confidence and _low_confidence(outcome, settings.uncertain_below):
-                    return Uncertain("low_confidence", attempts)
-                return outcome
-            if json_mode and prose and mal.response_format.strike(key, revision):
-                # PROSE_STRIKES non-JSON 200s in a row (across calls): the endpoint ignores
-                # json_schema. A single one is a glitch, and the retry stays constrained (#482).
-                json_mode = False
-                messages = with_schema(base, schema)
-            if retries_left == 0:
-                return Uncertain(outcome.reason, attempts)
-            retries_left -= 1
-            seen |= outcome.codes
-            messages = [
-                *messages,
-                Message(role="assistant", content=result.text),
-                Message(role="user", content=CORRECTION.format(problem=outcome.problem)),
-            ]
-            call_params = (
-                params  # #685: the call's own temperature, so the retry is not a near-copy
-                if outcome.reason == "schema_error"
-                else (params or ModelParams()).merged(ModelParams(temperature=0.0))
-            )
+        yield
     finally:
         STRUCTURED_MODEL.reset(model_token)
         STRUCTURED_SCHEMA.reset(schema_token)
         REQUEST_FIELDS.reset(token)
+
+
+@dataclass(eq=False)
+class _Loop[T: BaseModel]:
+    """The attempts of one structured call (steps 2 to 4 of the module docstring), shared by
+    ``structured_messages`` and ``structured_stream`` so both settle the same text the same
+    way: ``begin`` before each attempt, ``request`` and ``options`` for its ``send``,
+    ``rejected`` for a ``response_format`` 400, and ``settle`` for its answer."""
+
+    mal: ModelAccessLayer
+    purpose: str
+    schema: type[T]
+    base: Sequence[Message]
+    params: ModelParams | None
+    budget: TurnBudget
+    failures: list[str] | None
+    keep_low_confidence: bool
+    settings: StructuredSettings
+    key: tuple[str, str]
+    revision: int
+    digest: str
+    json_mode: bool
+    messages: list[Message]
+    call_params: ModelParams | None
+    retries_left: int
+    attempts: int = 0
+    seen: frozenset[str] = frozenset()
+    """#996: the correction codes sent so far."""
+
+    @classmethod
+    async def open(
+        cls,
+        mal: ModelAccessLayer,
+        purpose: str,
+        schema: type[T],
+        base: Sequence[Message],
+        *,
+        params: ModelParams | None,
+        budget: TurnBudget,
+        failures: list[str] | None,
+        keep_low_confidence: bool,
+    ) -> _Loop[T]:
+        settings = await mal.structured_settings()
+        base_url, model, revision = await mal.endpoint(purpose)
+        key = (base_url, model)
+        digest = schema_digest(schema)
+        json_mode = (
+            mal.response_format.supported(key, revision)
+            and mal.response_format.schema_supported(key, digest, revision)
+            and json_schema_mode(base_url, schema)
+        )
+        return cls(
+            mal=mal,
+            purpose=purpose,
+            schema=schema,
+            base=base,
+            params=params,
+            budget=budget,
+            failures=failures,
+            keep_low_confidence=keep_low_confidence,
+            settings=settings,
+            key=key,
+            revision=revision,
+            digest=digest,
+            json_mode=json_mode,
+            messages=list(base) if json_mode else with_schema(base, schema),
+            call_params=params,
+            retries_left=settings.structured_retry_budget,
+        )
+
+    def begin(self) -> Uncertain | None:
+        """Before an attempt: ``TurnDeadlineExceeded`` once the deadline passed, an
+        ``Uncertain("budget_exhausted")`` when the budget cannot afford it, else ``None`` (and
+        the attempt is counted)."""
+        if self.budget.expired():
+            raise TurnDeadlineExceeded.of(self.purpose, self.budget, attempts=self.attempts)
+        # A retry comes from the unreserved remainder: it never spends a slot reserved for
+        # another check or the generation (#69).
+        if not self.budget.affordable(self.purpose, first=self.attempts == 0):
+            return Uncertain("budget_exhausted", self.attempts)
+        self.attempts += 1
+        return None
+
+    def request(self) -> tuple[list[Message], ModelParams | None, type[T] | None]:
+        """The attempt's messages, params (#735: headroom on every attempt) and the response
+        schema it sends (``None`` in parse-validate-retry mode)."""
+        return (
+            self.messages,
+            with_headroom(self.call_params),
+            self.schema if self.json_mode else None,
+        )
+
+    def options(self) -> dict[str, Any]:
+        """The attempt's ``send`` keywords."""
+        return {
+            "budget": self.budget,
+            "attempt": self.attempts,
+            "usable": _usable_by(self.schema, self.seen),
+            "format_probe": self.json_mode,
+        }
+
+    def rejected(self, exc: ResponseFormatRejected) -> None:
+        """The endpoint refused ``response_format``: the call goes on in parse-validate-retry
+        mode (raised again when it was in that mode already)."""
+        if not self.json_mode:
+            raise exc.with_attempts(self.attempts) from None
+        if isinstance(exc, SchemaTooLarge):
+            # #1009: this schema only; the endpoint keeps json_schema for the rest.
+            self.mal.response_format.reject_schema(self.key, self.digest, self.revision)
+        else:
+            self.mal.response_format.reject(self.key, self.revision)
+        self.json_mode = False
+        self.messages = with_schema(self.base, self.schema)
+        # #759: the probe decided nothing. Its slot goes back, and the fallback claims it as
+        # the call's first attempt. It stays in ``model_calls``, marked ``probe`` (ADR-180, #764).
+        self.budget.refund(self.purpose)
+        self.attempts -= 1
+
+    def settle(self, result: ModelResult) -> T | Uncertain | _Failure:
+        """An attempt's answer: the validated result, an ``Uncertain``, or the ``_Failure`` the
+        next attempt corrects (its messages and params are set for it)."""
+        failures = self.failures
+        if result.refused or result.finish_reason == "length":
+            if failures is not None:
+                # #1092: say which, so a report tells a cut-off answer from a bad one.
+                failures.append("refused" if result.refused else "finish_reason: length")
+            return Uncertain("parse_error", self.attempts)
+        outcome = parse(result.text, self.schema, self.seen)
+        if isinstance(outcome, _Failure) and failures is not None:
+            failures.append(outcome.reported())
+        prose = isinstance(outcome, _Failure) and outcome.reason == "parse_error"
+        if self.json_mode and not prose:
+            self.mal.response_format.honoured(self.key)  # JSON, valid or not: obeyed
+        if not isinstance(outcome, _Failure):
+            if not self.keep_low_confidence and _low_confidence(
+                outcome, self.settings.uncertain_below
+            ):
+                return Uncertain("low_confidence", self.attempts)
+            return outcome
+        if self.json_mode and prose and self.mal.response_format.strike(self.key, self.revision):
+            # PROSE_STRIKES non-JSON 200s in a row (across calls): the endpoint ignores
+            # json_schema. A single one is a glitch, and the retry stays constrained (#482).
+            self.json_mode = False
+            self.messages = with_schema(self.base, self.schema)
+        if self.retries_left == 0:
+            return Uncertain(outcome.reason, self.attempts)
+        self.retries_left -= 1
+        self.seen |= outcome.codes
+        self.messages = [
+            *self.messages,
+            Message(role="assistant", content=result.text),
+            Message(role="user", content=CORRECTION.format(problem=outcome.problem)),
+        ]
+        self.call_params = (
+            self.params  # #685: the call's own temperature, so the retry is not a near-copy
+            if outcome.reason == "schema_error"
+            else (self.params or ModelParams()).merged(ModelParams(temperature=0.0))
+        )
+        return outcome
+
+
+@dataclass(frozen=True, slots=True)
+class Restart:
+    """``structured_stream``: the attempt whose chunks came before this could not be used
+    (#1171), and the call will try again (nothing is sent until the consumer asks for the next
+    item). The chunks so far are void; the next attempt's come after this. Carries no model
+    text: ``reason`` only, and the attempt that failed."""
+
+    attempt: int
+    reason: Literal["parse_error", "schema_error"]
+
+
+@dataclass(frozen=True, slots=True)
+class Streamed[T: BaseModel]:
+    """The end of ``structured_stream`` (#1171): what ``structured_messages`` would have returned
+    for the same answers, how the last attempt came (``StreamOutcome``) and how many attempts
+    were made."""
+
+    result: T | Uncertain
+    stream: StreamOutcome
+    attempts: int
+
+
+async def structured_stream[T: BaseModel](
+    mal: ModelAccessLayer,
+    purpose: str,
+    schema: type[T],
+    base: Sequence[Message],
+    *,
+    params: ModelParams | None = None,
+    budget: TurnBudget,
+    failures: list[str] | None = None,
+    keep_low_confidence: bool = False,
+    fields: tuple[str, ...] | None = None,
+) -> AsyncGenerator[str | Restart | Streamed[T]]:
+    """``structured_messages`` as a stream (#1171, #1158): each attempt's raw text as chunks,
+    a ``Restart`` before a retry, and last a ``Streamed`` whose result is exactly what
+    ``structured_messages`` returns for the same answers (one ``_Loop`` settles both).
+
+    Every attempt, in ``json_schema`` or parse-validate-retry mode, goes through
+    ``ModelAccessLayer.send_stream``: it streams when the adapter and the endpoint can
+    (``used``), else it is sent whole and its text comes as one chunk (``fallback``: the
+    endpoint refused ``stream``; ``unsupported``: the adapter cannot stream). A
+    parse-validate-retry reply streams too (api.anthropic.com's render has no strict wire form,
+    and the 2026-12-08 probe streamed it unfenced with ``beats`` first); one that comes fenced,
+    or with another key first, still settles whole as ``structured_messages`` would, and #1172's
+    parser delivers nothing early from it. Errors are ``structured_messages``'; the
+    ``response_format`` probe falls back the same way, before any chunk. Close it with
+    ``contextlib.aclosing`` to stop early: the attempt in progress is recorded as cancelled,
+    and a ``Restart`` is yielded before the retry is debited, so stopping there costs nothing."""
+    loop = await _Loop.open(
+        mal,
+        purpose,
+        schema,
+        base,
+        params=params,
+        budget=budget,
+        failures=failures,
+        keep_low_confidence=keep_low_confidence,
+    )
+    stream: StreamOutcome = await mal.stream_mode(purpose)
+    while True:
+        stop = loop.begin()
+        if stop is not None:
+            yield Streamed(stop, stream, loop.attempts)
+            return
+        # Every attempt streams, in either mode (#1171): a parse-validate-retry reply may come
+        # fenced or with another key first, and #1172's parser then delivers nothing early.
+        source = mal.send_stream(purpose, *loop.request(), **loop.options())
+        end: StreamedCall | None = None
+        try:
+            async with aclosing(source):
+                while end is None:
+                    # The scope is set for one step at a time: never across a yield.
+                    with _structured_scope(fields, schema):
+                        item = await anext(source)
+                    if isinstance(item, StreamedCall):
+                        end = item
+                    else:
+                        yield item
+        except ResponseFormatRejected as exc:
+            loop.rejected(exc)  # raises again in parse-validate-retry mode, which sent none
+            continue
+        except ModelUnavailable as exc:
+            raise exc.with_attempts(loop.attempts) from None
+        result, stream = end.result, end.stream
+        outcome = loop.settle(result)
+        if isinstance(outcome, _Failure):
+            yield Restart(loop.attempts, outcome.reason)
+            continue
+        yield Streamed(outcome, stream, loop.attempts)
+        return
 
 
 def resolve_uncertain[T](result: T | Uncertain, conservative: T) -> T:
@@ -515,6 +723,8 @@ __all__ = [
     "DeterministicFirst",
     "MissingDeterministicStep",
     "ResponseFormatMemo",
+    "Restart",
+    "Streamed",
     "Uncertain",
     "UncertainReason",
     "correct_once",
@@ -526,6 +736,7 @@ __all__ = [
     "schema_digest",
     "structured_call",
     "structured_messages",
+    "structured_stream",
     "uncertain_verdict",
     "unfence",
     "usable",

@@ -490,6 +490,7 @@ from epistrel.orchestrator.structured.render import (
     INVALID_STRUCTURE,
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
+    OPENER_INSTRUCTION,
     RENDER_INVALID_STRUCTURE,
     RENDER_UNAFFORDED,
     SALIENCE_INSTRUCTION,
@@ -6700,7 +6701,13 @@ async def play(
             (NFR-PRIV-4, #170)."""
             steer = (prompts.TIME_STEERING,) if paused_mid_turn[0] and not first else ()
             sections = replace(
-                base, constraints=(*constraints, *due_for(read_k.character.id), *steer)
+                base,
+                constraints=(*constraints, *due_for(read_k.character.id), *steer),
+                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early
+                # (the turn's first primary under ``early_delivery = lead``, ADR-258).
+                opener_instruction=OPENER_INSTRUCTION
+                if first and early == progressive.LEAD
+                else "",
             )
             extra: dict[str, Any] = {
                 "budget": budget_tokens,

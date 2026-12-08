@@ -353,6 +353,10 @@ class GenerationInputs(InputSchema):
     """#1108: the render's salience instruction (``structured.render.SALIENCE_INSTRUCTION``, after
     a beat render's beat rules), present only when the story's ``commitment.salience`` is
     ``declared``; the render's schema then has the ``salient`` and ``characters`` fields."""
+    opener_instruction: Annotated[str, C.CONSTRAINT] = Field(default="", max_length=1_000)
+    """#1167 (ADR-259): the opener steer (``structured.render.OPENER_INSTRUCTION``, after a
+    character render's beat rules), present only in the first primary's render of a progressive
+    turn whose ``early_delivery`` resolves to ``lead``; empty in every other prompt."""
     player_input: PlayerInput
     player_authority: Annotated[Literal["", "own_character", "co_author"], C.CONSTRAINT] = ""
     """A Lite prompt's ``## Player authority`` (FR-RESP-11; #180): the story's setting, rendered

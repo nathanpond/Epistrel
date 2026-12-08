@@ -235,6 +235,7 @@ EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k bench
 | 2026-12-07 | `08443fbd` (ADR-251) | 3,051 / 4,797 | 3,511 | 12,798 / 16,385 | 466,600 / 14,864 | 0.054 | meets |
 | 2026-12-07 | `795fa4e1` (ADR-251, confirm 1) | 4,089 / 6,515 | 5,211 | 12,500 / 27,704 | 565,190 / 19,467 | 0.066 | miss |
 | 2026-12-07 | `795fa4e1` (ADR-251, confirm 2) | 3,195 / 5,042 | 5,961 | 17,143 / 21,930 | 670,537 / 21,976 | 0.078 | meets |
+| 2026-12-07 | `milestone/m12-round29` (#1160 lapse; 3 seasons, 30 turns pooled) | 6,011 / 8,974 | — | — | — | 0.212 | miss |
 
 What the first delivery waits on (#1137; the two 2026-12-06 runs, 20 turns; each turn's calls are timed from the request in `build/perf/p_12_haiku.json`, `season.turn_traces`):
 
@@ -254,6 +255,15 @@ What the first delivery waits on (#1137; the two 2026-12-06 runs, 20 turns; each
 - Haiku's latency fitted over the 90 calls of the first run: about 0.9 s per call plus 4.1 ms per output token (about 250 tokens/s). The adapter does not stream, so time to first token is not measured directly.
 
 **Several scenarios (ADR-256).** Since 2026-12-07 NFR-PERF-9 is judged over several ordinary scenes, not the gala alone (`test_p_12__haiku_scenarios`; the scenes are `tests/perf/p12_scenarios.py`'s `SCENARIOS`): an inn (1 primary), a market stall (1), a night camp (2), a smithy (2), a ship (3), and the gala as the stress case (3), each 1 warm-up then 4 measured turns with a different player line per turn. The verdict is the first delivery's p50 pooled over the 20 measured turns without the stress case. The runs above are gala seasons (`test_p_12__haiku`), kept for comparison.
+
+Results so far (NFR-PERF-9 is judged on the pooled p50 excluding the stress case):
+
+| Date | Commit | inn | market | camp | forge | ship | gala (stress) | Pooled, excl. stress, p50 / p90 (ms) | Leads | USD | NFR-PERF-9 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-07 | round 29 + the scenario harness | 2,826 | 5,291 | 4,906 | 4,128 | 4,036 | 4,710 | 4,707 / 5,905 | — | 0.093 | miss |
+| 2026-12-08 | `5170603c` (#1164 early delivery) | 2,584 | 3,090 | 3,790 | 2,566 | 3,885 | 4,857 | 3,790 / 6,347 | 8 / 20 | 0.089 | miss |
+
+- On the `5170603c` run the turns that delivered a lead had their first line at a median of about 2.9 s; in the 8 turns whose speaker's first beat was flagged for extraction (possession, quantity or transfer 5, uncovered_mention 4, time 1) it was about 5.7 s; in 4 the first beat failed verification and needed repair.
 
 How to run it (paid, by hand only; never in CI):
 

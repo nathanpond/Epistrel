@@ -123,6 +123,17 @@ CASES: dict[str, tuple[Callable[[], type[RenderedBeats]], list[Any]]] = {
         narrator,
         [NARRATION],
     ),
+    # Several rules broken by one beat: the first in order is reported.
+    "intent_and_cites": (character, [{**DO, "intent": "sincere", "cites": ["e-3"]}]),
+    "kind_and_empty": (character, [{"kind": "narration", "text": " ", "location": "the hall"}]),
+    "scope_and_effect": (
+        character,
+        [{**SAY, "visibility": {"scope": "public"}, "effects": [CLOCK], "aside": True}],
+    ),
+    "foreign_and_step": (
+        character,
+        [{"kind": "think", "text": "Hm.", "actor_character_id": OTHER, "step": 1}, SAY],
+    ),
 }
 """Each case: the schema and the reply's ``beats``."""
 

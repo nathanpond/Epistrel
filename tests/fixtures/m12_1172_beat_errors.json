@@ -80,6 +80,15 @@
   "reason": "schema_error",
   "valid": false
  },
+ "foreign_and_step": {
+  "codes": [
+   "foreign_actor"
+  ],
+  "problem": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "public": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "reason": "schema_error",
+  "valid": false
+ },
  "hidden_on_say": {
   "codes": [
    "value_error"
@@ -116,12 +125,30 @@
   "reason": "schema_error",
   "valid": false
  },
+ "intent_and_cites": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.intent: only a say declares an intent",
+  "public": "the object: Value error, beats.0.intent: only a say declares an intent",
+  "reason": "schema_error",
+  "valid": false
+ },
  "intent_on_do": {
   "codes": [
    "value_error"
   ],
   "problem": "the object: Value error, beats.0.intent: only a say declares an intent",
   "public": "the object: Value error, beats.0.intent: only a say declares an intent",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "kind_and_empty": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.kind: not a kind this render may return",
+  "public": "the object: Value error, beats.0.kind: not a kind this render may return",
   "reason": "schema_error",
   "valid": false
  },
@@ -194,6 +221,15 @@
   ],
   "problem": "the object: Value error, beats.0.location: not a qualifier a say declares",
   "public": "the object: Value error, beats.0.location: not a qualifier a say declares",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "scope_and_effect": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.visibility: only a latent declares a scope",
+  "public": "the object: Value error, beats.0.visibility: only a latent declares a scope",
   "reason": "schema_error",
   "valid": false
  },

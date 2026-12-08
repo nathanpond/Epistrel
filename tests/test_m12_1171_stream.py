@@ -12,7 +12,8 @@ without a database.
   refund). The call's timeout and the turn's deadline cut a slow stream between chunks.
 - A held play keeps a streamed answer and replays it as chunks with no model call.
 - ``structured_stream`` settles the same answers as ``structured_messages`` (identical results,
-  retries announced by ``Restart``, parse-validate-retry never streamed).
+  retries announced by ``Restart``; a parse-validate-retry reply streams too, and a
+  fenced one settles whole as before; ``unsupported`` only for an adapter that cannot stream).
 - ``OpenAICompatibleAdapter.complete_stream`` over a mock SSE endpoint: ``stream: true`` and
   ``stream_options.include_usage`` on the wire, the deltas in order, the usage chunk's counts,
   the eval trace's assembled reply, a 400 naming ``stream`` not taken for a ``max_tokens`` one,
@@ -65,6 +66,7 @@ from epistrel.orchestrator.models.openai_compatible import (
 )
 from epistrel.orchestrator.models.registry import GuardrailVerdict
 from epistrel.orchestrator.models.structured import (
+    SCHEMA_INSTRUCTION,
     Restart,
     Streamed,
     Uncertain,
@@ -527,29 +529,78 @@ async def test_m12_1171_a_retry_is_announced() -> None:
     assert budget.used == 1
 
 
-async def test_m12_1171_parse_validate_retry_is_not_streamed() -> None:
-    """NFR-PERF-9: with the endpoint in parse-validate-retry mode the call is sent whole
-    (``unsupported``), its text one chunk; a ``response_format`` 400 on the streamed attempt
-    falls back to that mode as ``structured_messages`` does (one debit, the probe refunded)."""
+def _pvr(mal: ModelAccessLayer) -> None:
+    """Put the stub endpoint in parse-validate-retry mode for ``guardrail_check``."""
+    mal.response_format.reject((mal.adapter.name, mal.adapter.name), 0)
+
+
+async def test_m12_1171_parse_validate_retry_streams() -> None:
+    """NFR-PERF-9, FR-MODEL-7: a parse-validate-retry call streams too (the render on
+    api.anthropic.com is one): no ``response_format``, the schema in the prompt, the reply in
+    chunks, ``used``, and the result ``structured_messages`` gives for the same text."""
     mal = models()
-    base_url, model, revision = await mal.endpoint("guardrail_check")
-    mal.response_format.reject((base_url, model), revision)
+    _pvr(mal)
+    mal.stub.script_stream("guardrail_check", [VALID[:9], VALID[9:20], VALID[20:]])
     mal.stub.script("guardrail_check", [VALID])
     items, end = await drain_structured(_stream(mal, TurnBudget()))
-    assert items == [VALID]
-    assert end.stream == "unsupported"
-    assert not mal.stub.calls[0].streamed
-    assert mal.stub.calls[0].response_schema is None
+    expected = await _structured(mal, TurnBudget())
+    assert items == [VALID[:9], VALID[9:20], VALID[20:]]
+    assert end.result == expected == GuardrailVerdict(violation=True, confidence=0.9)
+    assert (end.stream, end.attempts) == ("used", 1)
+    streamed, whole = mal.stub.calls
+    assert streamed.streamed
+    assert streamed.response_schema is None
+    assert streamed.messages == whole.messages
+    assert any(SCHEMA_INSTRUCTION in m.content for m in streamed.messages)
 
+
+async def test_m12_1171_a_fenced_reply_settles_whole() -> None:
+    """FR-MODEL-7, NFR-PERF-9: a fenced parse-validate-retry reply streams as it comes (the
+    fence in the chunks) and settles exactly as ``structured_messages`` settles it."""
+    fenced = f"```json\n{VALID}\n```"
+    mal = models()
+    _pvr(mal)
+    mal.stub.script_stream("guardrail_check", [fenced[:5], fenced[5:30], fenced[30:]])
+    mal.stub.script("guardrail_check", [fenced])
+    items, end = await drain_structured(_stream(mal, TurnBudget()))
+    expected = await _structured(mal, TurnBudget())
+    assert "".join(i for i in items if isinstance(i, str)) == fenced
+    assert not any(isinstance(i, Restart) for i in items)
+    assert end.result == expected == GuardrailVerdict(violation=True, confidence=0.9)
+    assert (end.stream, end.attempts) == ("used", 1)
+
+
+async def test_m12_1171_parse_validate_retry_on_an_adapter_that_cannot_stream() -> None:
+    """FR-MODEL-11 (complement): parse-validate-retry on an adapter with no
+    ``complete_stream`` is sent whole and reported ``unsupported``, its text one chunk; that
+    code means the adapter and nothing else."""
+    adapter = _WholeOnly()
+    mal = ModelAccessLayer(auth_settings(DUMMY_DSN, model_adapter="stub"), adapter=adapter)
+    mal.response_format.reject((adapter.name, adapter.name), 0)
+    adapter.stub.script("guardrail_check", [VALID])
+    items, end = await drain_structured(_stream(mal, TurnBudget()))
+    assert items == [VALID]
+    assert end.result == GuardrailVerdict(violation=True, confidence=0.9)
+    assert end.stream == "unsupported"
+    assert adapter.stub.calls[0].response_schema is None
+
+
+async def test_m12_1171_a_response_format_400_falls_back_and_streams() -> None:
+    """FR-MODEL-7: a ``response_format`` 400 on the first streamed attempt falls back to
+    parse-validate-retry as ``structured_messages`` does (one debit, the probe refunded), and
+    the fallback streams too."""
     mal = models()
     mal.stub.fault("guardrail_check", "response_format_400")
     mal.stub.script("guardrail_check", [VALID])
     budget = TurnBudget()
     with recording() as log:
-        items, end = await drain_structured(_stream(mal, budget))
+        _, end = await drain_structured(_stream(mal, budget))
     assert end.result == GuardrailVerdict(violation=True, confidence=0.9)
-    assert (end.stream, end.attempts) == ("unsupported", 1)
-    assert [c.streamed for c in mal.stub.calls] == [True, False]
+    assert (end.stream, end.attempts) == ("used", 1)
+    assert [(c.streamed, c.response_schema) for c in mal.stub.calls] == [
+        (True, "GuardrailVerdict"),
+        (True, None),
+    ]
     assert [(c.outcome, c.probe) for c in log.calls] == [("http_error", True), ("ok", False)]
     assert budget.used == 1
 

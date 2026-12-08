@@ -55,8 +55,8 @@ reason ``deadline``; #1104). The turn then fails as a whole.
 **Streaming** (#1171, #1158): ``structured_stream`` runs the same attempts as
 ``structured_messages`` (one ``_Loop`` settles both, so the same answers give the same result),
 yielding each attempt's raw text as chunks while it arrives, a ``Restart`` before a retry, and
-last a ``Streamed`` with the result. Only an attempt in ``json_schema`` mode is streamed
-(``ModelAccessLayer.send_stream``); parse-validate-retry answers come whole, as one chunk.
+last a ``Streamed`` with the result. Every attempt goes through ``ModelAccessLayer.send_stream``,
+in either mode: a parse-validate-retry reply streams too, and settles whole all the same.
 """
 
 from __future__ import annotations
@@ -635,11 +635,14 @@ async def structured_stream[T: BaseModel](
     a ``Restart`` before a retry, and last a ``Streamed`` whose result is exactly what
     ``structured_messages`` returns for the same answers (one ``_Loop`` settles both).
 
-    An attempt in ``json_schema`` mode goes through ``ModelAccessLayer.send_stream``: it
-    streams when the adapter and the endpoint can (``used``), else it is sent whole and its
-    text comes as one chunk (``unsupported``, ``fallback``). An attempt in parse-validate-retry
-    mode (#1172: the reply may be fenced) is never streamed: it goes through ``send`` and its
-    text comes as one chunk (``unsupported``). Errors are ``structured_messages``'; the
+    Every attempt, in ``json_schema`` or parse-validate-retry mode, goes through
+    ``ModelAccessLayer.send_stream``: it streams when the adapter and the endpoint can
+    (``used``), else it is sent whole and its text comes as one chunk (``fallback``: the
+    endpoint refused ``stream``; ``unsupported``: the adapter cannot stream). A
+    parse-validate-retry reply streams too (api.anthropic.com's render has no strict wire form,
+    and the 2026-12-08 probe streamed it unfenced with ``beats`` first); one that comes fenced,
+    or with another key first, still settles whole as ``structured_messages`` would, and #1172's
+    parser delivers nothing early from it. Errors are ``structured_messages``'; the
     ``response_format`` probe falls back the same way, before any chunk. Close it with
     ``contextlib.aclosing`` to stop early: the attempt in progress is recorded as cancelled,
     and a ``Restart`` is yielded before the retry is debited, so stopping there costs nothing."""
@@ -653,44 +656,32 @@ async def structured_stream[T: BaseModel](
         failures=failures,
         keep_low_confidence=keep_low_confidence,
     )
-    stream: StreamOutcome = await mal.stream_mode(purpose) if loop.json_mode else "unsupported"
+    stream: StreamOutcome = await mal.stream_mode(purpose)
     while True:
         stop = loop.begin()
         if stop is not None:
             yield Streamed(stop, stream, loop.attempts)
             return
-        if loop.json_mode:
-            source = mal.send_stream(purpose, *loop.request(), **loop.options())
-            end: StreamedCall | None = None
-            try:
-                async with aclosing(source):
-                    while end is None:
-                        # The scope is set for one step at a time: never across a yield.
-                        with _structured_scope(fields, schema):
-                            item = await anext(source)
-                        if isinstance(item, StreamedCall):
-                            end = item
-                        else:
-                            yield item
-            except ResponseFormatRejected as exc:
-                loop.rejected(exc)
-                stream = "unsupported"
-                continue
-            except ModelUnavailable as exc:
-                raise exc.with_attempts(loop.attempts) from None
-            result, stream = end.result, end.stream
-        else:
-            try:
-                with _structured_scope(fields, schema):
-                    result = await mal.send(purpose, *loop.request(), **loop.options())
-            except ResponseFormatRejected as exc:
-                loop.rejected(exc)  # raises: parse-validate-retry mode sent none
-                continue
-            except ModelUnavailable as exc:
-                raise exc.with_attempts(loop.attempts) from None
-            stream = "unsupported"
-            if result.text:
-                yield result.text
+        # Every attempt streams, in either mode (#1171): a parse-validate-retry reply may come
+        # fenced or with another key first, and #1172's parser then delivers nothing early.
+        source = mal.send_stream(purpose, *loop.request(), **loop.options())
+        end: StreamedCall | None = None
+        try:
+            async with aclosing(source):
+                while end is None:
+                    # The scope is set for one step at a time: never across a yield.
+                    with _structured_scope(fields, schema):
+                        item = await anext(source)
+                    if isinstance(item, StreamedCall):
+                        end = item
+                    else:
+                        yield item
+        except ResponseFormatRejected as exc:
+            loop.rejected(exc)  # raises again in parse-validate-retry mode, which sent none
+            continue
+        except ModelUnavailable as exc:
+            raise exc.with_attempts(loop.attempts) from None
+        result, stream = end.result, end.stream
         outcome = loop.settle(result)
         if isinstance(outcome, _Failure):
             yield Restart(loop.attempts, outcome.reason)

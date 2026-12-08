@@ -161,8 +161,9 @@ type StreamItem = str | StreamUsage | ModelResult
 type StreamOutcome = Literal["used", "fallback", "unsupported"]
 """How a streamed call came (#1171): ``used`` (it streamed, or a held answer was replayed as
 chunks), ``fallback`` (the endpoint refused ``stream`` with a 400 naming it, now or earlier at
-this ``config_revision``, so the call was sent whole) or ``unsupported`` (the adapter cannot
-stream, or the structured mode is parse-validate-retry: sent whole)."""
+this ``config_revision``, so the call was sent whole) or ``unsupported`` (the adapter is not a
+``StreamingAdapter``, so the call was sent whole). A structured call's mode has no bearing:
+parse-validate-retry calls stream too."""
 
 
 @dataclass(frozen=True, slots=True)

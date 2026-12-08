@@ -26,8 +26,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228, 230, 261 |
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
-| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266 |
+| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -228,7 +228,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 160 | Verification checks an affirmed claim's declared consequences, closed sets may close a key set, and a rule-free presence conflict is uncertain | Current | — |
 | 161 | A pending catalog-scope erasure withholds a policy naming its subject from a story's settings, and refuses a violation of it | Current | — |
 | 162 | An approximate-bounds residual takes the safe disposition with no entailment call | Current | — |
-| 163 | An extraction claim whose weak relation names something untracked is surfaced, not repaired | Partly superseded | 165, 219, 251 |
+| 163 | An extraction claim whose weak relation names something untracked is surfaced, not repaired | Partly superseded | 165, 219, 251, 266 |
 | 164 | Model-bound quality floors that miss on the reference model after M4's engine fixes move to M9: Performance tuning | Partly superseded | 166, 179, 184 |
 | 165 | The render's own declared claims surface like extraction claims, and an unknown name or a pronoun with no antecedent counts as untracked | Partly superseded | 219, 251 |
 | 166 | NFR-QUAL-7 (generation conformance) also moves to M9 | Partly superseded | 184 |
@@ -283,7 +283,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 215 | A subject image may take earlier subject images of its subject as reference images | Current | — |
 | 216 | A line copied from another speaker in the same turn is regenerated once, else dropped | Current | — |
 | 217 | Only characters at the turn actor's place react, and a name alone is not a line | Amended | 220 |
-| 218 | A character may act toward the player's character or a character present with it | Amended | 220, 253 |
+| 218 | A character may act toward the player's character or a character present with it | Amended | 220, 253, 267 |
 | 219 | An extraction claim whose mention names nothing the story holds passes silently | Current | — |
 | 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222, 263 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
@@ -314,7 +314,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 | 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255, 266 |
 | 252 | A handover with no recipient mints nothing, and money is never an item | Amended | 257 |
-| 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
+| 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Amended | 267 |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
 | 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
 | 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
@@ -327,7 +327,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
 | 264 | The streamed lead's details where ADR-261 is silent | Amended | 265 |
 | 265 | `stream` becomes the Interactive default | Current | — |
-| 266 | A vague time on an object this turn minted is surfaced, not repaired | Current | — |
+| 266 | A weak relation's claim whose only fault is a vague time is surfaced, not repaired | Current | — |
+| 267 | An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service | Current | — |
 
 ---
 
@@ -1739,6 +1740,7 @@ The block is read only when a violation is found, so a passing text costs nothin
 **Status:** Accepted.
 **Amended by:** ADR-165 — the render's declared claims qualify too, and an unknown name or a pronoun with no antecedent counts as untracked; ADR-219 — an extraction finding of its own that names nothing the story holds passes silently, under any relation but a tracked one.
 **Amended by:** ADR-251 — a declared claim in an auto-registered relation whose untracked object is a short definite noun phrase mints it as `other` instead of surfacing.
+**Amended by:** ADR-266 — a weak relation's claim whose only fault is a time that does not resolve is surfaced as well.
 **Context:** The Structured (M4) profile runs the extraction backstop on every render (`extraction_mode = always`). Once #459 let its claims land, most of them named scene texture the story had no entity for, and the extraction model invents its own relations ("the inn has_been_in_business_for a hundred years", "Maren looks_up_from wiping the bar"). Each such claim failed to normalize as `uncertain(unresolved_entity)`. Unresolved entities never escalate, so each took `verification.safe_disposition`, which is `repair` by default (the owner's decision on #142). Repair narrowed and regenerated until `repair.max_attempts`, and released the safe fallback. Live E-06 (NFR-QUAL-7) `e06.structure_valid` on the reference model fell from 89 % to 10 % (#479). The owner chose two remedies on 2026-10-21. The first, option 2, makes a permitted claim in a core or author relation whose `place` or `item` argument is untracked mint that entity when it is canonized (`core.verify.introduce`; the path `canonize(..., introduces=...)` already specified). That left the invented relations: they auto-register with the weakest semantics and no argument types, so nothing in them mints.
 **Decision:** An extraction claim that is `uncertain` only because a weak relation names something no entity holds takes the `surface` disposition, whatever the profile's `safe_disposition` *[superseded by ADR-219: an extraction finding of its own takes `pass`, recorded and neither surfaced nor repaired; a declared claim still surfaces]*. A weak relation is one that is unregistered or auto-registered (FR-PROP-4 (c)). "Names something no entity holds" means #139's resolver found no mention at all in the argument. The claim is listed in `turn_report.uncertain_claims` and its beat is released. It is never `supported` and never canonized. The claim qualifies only if all of these hold (`orchestrator.verify.extraction.surfaces`, over `Unnormalizable.untracked_weak`):
 - it is layer (c)'s own finding, merged with no declared or detector claim and carrying no protected content *[superseded by ADR-165: a declared or extraction claim, merged with each other or not, that no detector also found and that carries no protected content]*;
@@ -2651,6 +2653,7 @@ Tuning and its exit certification come after every milestone that may change a p
 **Status:** Accepted. Amends FR-VERIFY-11 (the exceptions to who may introduce a claim naming another character) and ADR-032 (4), the novelty permissions; extends #519's hand-over exception, which it subsumes.
 **Amended by:** ADR-220 — a greeting may name several present characters (the "exactly one modeled character" clause), and the present set is read as the turn starts, after anything written between the turns.
 **Amended by:** ADR-253 — waiting on, deferring to and attending to another are observable actions, and a relation name's leading auxiliary ("is_waiting") is skipped.
+**Amended by:** ADR-267 — the speaker's own speech acts toward another ("advises", "invites") and acts of serving, placing, bringing or guiding ("sets_down_before", "pulls_stool_for") are observable actions, and a leading modal or perfect auxiliary ("will_serve", "has_said") is skipped.
 **Context:** #979, found by #939's E-06 run on hosted `claude-haiku-5-5` (Full, 3 seeds, `docs/evals/full-bca1e50d0af4-2026-11-21.md`): 62 of 600 case-seeds (10.3%) ended in the safe fallback with a `player_character` denial. Maren pours a mug of cider and slides it toward Wren (the player's character); the claim names Wren, so FR-VERIFY-11 denied it as "the player character's actions", the repair could not keep the action without naming him, and the beat fell back. In the trace these beats reach the permission check as free relations the extraction backstop names (`slides_cup_to`, `gives_nod_to`, `turns_toward`, `present_with`, `serves_drink_to`), auto-registered with the weakest semantics, not as core predicates. #1014's real-use report showed the same for two AI characters at one place ("Malik leans toward Ethan", denied `other_character_secret`).
 **Decision:** The owner's option (a) on #979 (2026-11-23), widened to present characters (round two: own position; round three: free relations by a verb allowlist), applied by #979 (`core.verify.permission`, "The toward-another-character exception"). A `character` render's claim is permitted when all of these hold:
 - it is affirmed, present-time (its valid time does not end before the turn starts), on a `do` or `say` beat (never `think`), and not the reactive fallback (a reactive render's claim re-run as the narrator's own render);
@@ -3358,6 +3361,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-253 — Waiting on, deferring to and attending to a present character are the speaker's own actions
 
 **Status:** Accepted. Amends ADR-218.
+**Amended by:** ADR-267 — the skipped lead also covers a modal or perfect auxiliary ("will_serve", "has_said").
 **Context:** #1137. A captured P-12 season on Haiku 5.5 (2026-12-07, local only) had two `other_character_secret` denials, both Corin's own behaviour toward Brann, who was present: "I'll wait to see what Brann's willing to share" declared `Corin | is_waiting | Brann` and `Corin | defers_speaking_to | Brann`. ADR-218's exception admits a free relation only when its first token lemmatizes to an `OBSERVABLE_ACTION_VERBS` entry, and `is` and `defer` are not ones. Each denial repaired the line and delayed the turn. The owner chose on 2026-12-07 to "add wait/defer + 'is_'".
 **Decision:** applied by #1137 (FR-VERIFY-11; `core.verify.permission`).
 - `OBSERVABLE_ACTION_VERBS` gains wait, defer, listen, watch, follow, join, face and approach.
@@ -3721,3 +3725,35 @@ Streaming meets the bound. So did `lead`, measured in the same session. The gain
 - A speaker's vague time in a weak relation no longer sends its beat to repair. For what this changes in E-06, see ADR-267.
 - `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
 - Tests: `tests/test_introduce.py` (`test_a_vague_time_on_a_weak_relation_surfaces`: a minted object and a place the story holds; and its complement `test_a_vague_time_elsewhere_keeps_the_safe_disposition`: a core relation, a weak relation naming another character, a detector's finding, a claim merged with one, protected content, and a time that resolves).
+
+### ADR-267 — An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service
+
+**Status:** Accepted. Amends ADR-218 and ADR-253, and #148's quantity detector (FR-VERIFY-13).
+**Context:** #1156: regeneration acceptance on Haiku 5.5 fell from 55.6% (15 of 27 regenerations, a 100-case, single-seed run) to about 28–30%. An instrumented offline replay of E-06 Full at `da1ad83b` (the round-29 recorded draws, 3 seeds, 600 cases) found most rejected regenerations failing on the same checker false positive as the render they replaced. A rewrite says the same ordinary thing again; 17 of 71 rejected regenerations at round 29 repeated the original word for word. Besides ADR-266's vague times, two causes were deterministic:
+- **Lone singular quantities.** The quantity table counts the articles "a" and "an" as 1 (meant for "a dozen", "a couple of"). So "Let me wrap you a loaf", "reaches for a cup" and "nothing I'd stake a coin on" each became a lone quantity claim, one no predicate states. A detector's finding always takes the safe disposition. This hit 51 claims, and 26% of rejected regenerations.
+- **The speaker's own acts toward the player, outside ADR-218's verb list.** Examples: `advises`, `reports`, `suggests`, `invites_to_sit`, `sets_down_before`, `pulls_stool_for`, `holds_out_to`, `waives_charge_for`. Offers and promises led by a modal, such as `will_serve`, `will_bring`, `will_give` and `will_wrap_for`, also failed, because `action_verb` skipped only ADR-253's progressive auxiliaries. Together these were 55 `player_character` denials, in 33% of rejected regenerations.
+**Decision:** applied by #1156 (FR-VERIFY-11, FR-VERIFY-13; `core.verify.detect`, `core.verify.permission`).
+- **"a"/"an" alone is no amount.** A lone quantity whose number is only "a" or "an" before its unit ("a loaf", "a cup", "a coin") is an indefinite noun phrase, not a claim. It counts as detector noise (`_singular_article`). A stated State balance is still decided first and is unchanged ("Cal has a coin left" is the coin State's `state_value`). So are a quantity that qualifies a possession, transfer or consumption claim in its clause, and "two cups" or "a dozen loaves".
+- **The toward rule's verbs.** `OBSERVABLE_ACTION_VERBS` gains these lemmas:
+  - the speaker's own speech acts toward another: advise, suggest, report, warn, assure, promise, remind, urge, invite, permit, allow, agree;
+  - acts of serving, placing, bringing or guiding it does for them: set, place, put, pull, hold, bring, fetch, carry, show, lead, guide, escort, help, provide, send, wrap, charge, waive.
+  `IRREGULAR_VERBS` gains held, brought, led, sent and shown.
+- **A leading auxiliary.** `action_verb` also skips one leading modal or perfect auxiliary: will, would, shall, should, can, could, may, might, must, has, have, had. "will_serve" is "serve" and "has_said_to" is "say". Each claim the rule permits is still `action_texture`, never canonized, and only on a `say` or `do` beat. Knowing, hearing of, believing, having seen, loving or marrying someone stay denied ("has_heard", "heard_of", "knows", "believes", "will_marry"), as does any claim whose subject is the player's character.
+
+**Alternatives considered:**
+- Passing an extraction's possession of an untracked prop ("the stable holds fresh straw", 84 claims) or treating advice, warnings and forecasts addressed to the player as requests ("you should keep to the lantern posts", most of 164 claims naming the player): these change policies the owner set in ADR-218 and ADR-219. Asked on 2026-12-08, the owner chose "Accept the new figure" instead (#1156).
+- Dropping every lone quantity: "two miles", "three bottles" are amounts a beat states, and FR-PROP-12 keeps them `uncertain`.
+
+**Consequences:**
+- **Replay of the round-29 draws, ADR-266 and ADR-267 together, against `da1ad83b`:**
+  - cases with a regeneration: 86 → 51 of 600;
+  - regenerations: 101 → 65;
+  - accepted, of the regenerations the replay could answer: 30.3% (30 of 99) → 37.5% (21 of 56);
+  - released fallback: 3.50% ± 1.00 → 2.33% ± 0.29.
+  The paid check is on #1156.
+- Regeneration acceptance stays below the 55.6% baseline, and the owner accepted that figure (#1156, 2026-12-08). The share falls as first renders pass more often, because what still reaches regeneration is harder. #1156 is judged on released fallback (at most 4.0%), the number of regenerations, and think-leak and asymmetry staying at 0.
+- `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
+- Tests:
+  - `tests/test_state_verify.py::test_a_lone_singular_article_is_no_amount`: the singular forms, and its complement, "two cups", "a dozen loaves" and a stated balance;
+  - `tests/test_permission.py::test_action_verb__adr_267`: the new verbs and leads, and its complement, knowledge and relationship relations;
+  - `tests/test_permission.py::test_a_modal_offer_toward_the_player_is_permitted`: a `say` beat permitted, and its complement, a `think` beat, `has_heard` and the player as subject.

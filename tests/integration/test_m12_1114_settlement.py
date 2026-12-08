@@ -32,6 +32,10 @@ never polished).
   the slot is still held: under ``reject`` a second turn is 423 ``story_busy``; under ``queue``
   it waits in the queue and starts after the settlement committed (its first stage's revision is
   the settlement's plus one).
+- ``test_m12_1114_same_key_retry_while_live`` (#1147): a same-key retry sent while the turn is
+  still live (its settlement held) waits on it instead of starting a turn; once the settlement
+  finishes, both answer the same turn and message, nothing renders twice, and the story has one
+  turn operation.
 - ``test_m12_1114_settlement_interrupted`` (#1152): the turn's process dies during its
   settlement (its request cancelled while the adjudication is held), after its completion. A
   same-key retry resumes it: the turn is closed ``completed`` with a ``settlement`` entry
@@ -468,6 +472,42 @@ async def test_m12_1114_queued_behind_settlement(
             entry = next(e for e in settled.stage_log if e["stage"] == "settlement")
             later = await _turn_op(engine, story, two.json()["turn"])
             assert later.stage_log[0]["revision"] == entry["revision"] + 1
+
+
+async def test_m12_1114_same_key_retry_while_live(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _setup(client, engine, "progressive")
+        _script(stub)
+        latch = stub.hold("belief_adjudication")
+        key = {KEY: f"{story}-live"}
+        first = asyncio.create_task(
+            respond(client, story, body(ids["Wren"], "What happened?"), key)
+        )
+        await asyncio.wait_for(latch.entered.wait(), 60)
+        renders = [c for c in _calls(stub) if c[0] == "generation"]
+        again = asyncio.create_task(
+            respond(client, story, body(ids["Wren"], "What happened?"), key)
+        )
+        await asyncio.sleep(0.5)
+        assert not again.done()  # the retry waits on the live call, it does not start a turn
+        latch.release()
+        one = await asyncio.wait_for(first, 60)
+        two = await asyncio.wait_for(again, 60)
+        assert one.status_code == 200, one.text
+        assert two.status_code == 200, two.text
+        assert two.json()["turn"] == one.json()["turn"]
+        assert two.json()["message"] == one.json()["message"]
+        assert [c for c in _calls(stub) if c[0] == "generation"] == renders
+        ops = await rows(
+            engine,
+            "SELECT count(*) AS n FROM operations WHERE story_id = :s AND kind = 'turn'",
+            s=story,
+        )
+        assert ops[0].n == 1
 
 
 # -- a settlement that did not finish -----------------------------------------------------------

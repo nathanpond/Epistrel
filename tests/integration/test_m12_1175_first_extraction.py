@@ -41,7 +41,7 @@ from tests.detection_support import claims_answer
 from tests.integration import test_m12_1163_two_phase as two_phase
 from tests.integration import test_m12_1164_lead as lead_suite
 from tests.integration import test_m12_1174_stream as stream_suite
-from tests.progressive_support import Probe
+from tests.progressive_support import Probe, lead_codes
 from tests.respond_support import body, respond, respond_client
 from tests.structured_turn_support import age_fact, beat, render, turn_report
 
@@ -162,7 +162,13 @@ async def test_m12_1175_extracted_early(
     assert seen["streamed"] is True
     assert seen["extractions"] == [(False, (0,)), (True, (2,))]
     assert seen["at_lead"] is False
-    assert streamed["lead"] == {"delivered": True, "beats": 1, "stop": "none", "mode": "stream"}
+    assert lead_codes(streamed["lead"]) == {
+        "delivered": True,
+        "beats": 1,
+        "stop": "none",
+        "mode": "stream",
+        "stream": "used",
+    }
     assert streamed["stages"] == [None, True]
     assert streamed["report"]["budget"]["used_by_kind"]["extraction"] == 2
     # Each flagged beat read once, its claims numbered in beat order.
@@ -194,11 +200,12 @@ async def test_m12_1175_contradicted(
     seen = played["seen"]
     assert seen["extractions"][0] == (False, (0,))  # extracted early, on its own
     assert seen["at_lead"] in (True, None)  # nothing committed while the render streamed
-    assert played["lead"] == {
+    assert lead_codes(played["lead"]) == {
         "delivered": False,
         "beats": 0,
         "stop": "violation",
         "mode": "stream",
+        "stream": "used",
     }
     assert played["stages"] == [None]
     assert COUSIN not in played["texts"]
@@ -224,7 +231,13 @@ async def test_m12_1175_budget(
     )
     assert played["seen"]["streamed"] is True
     assert played["seen"]["extractions"] == [(True, (0, 2))]
-    assert played["lead"] == {"delivered": False, "beats": 0, "stop": "budget", "mode": "stream"}
+    assert lead_codes(played["lead"]) == {
+        "delivered": False,
+        "beats": 0,
+        "stop": "budget",
+        "mode": "stream",
+        "stream": "used",
+    }
     assert played["stages"] == [None]
 
 

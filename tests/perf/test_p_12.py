@@ -81,6 +81,31 @@
   the whole run's model calls and estimated tokens and dollars (as ``test_p_12__haiku_estimate``
   counts them). Asserted: every scenario plays every turn with no ``sl.TurnProblem``, its call
   log passes ``_check_traces``, and the whole run's estimate is under ``MAX_USD``.
+
+**The streamed variant** (#1177, ADR-261). ``EPISTREL_TEST_P12_EARLY_DELIVERY`` (``EARLY_VAR``)
+picks the early delivery the paid seasons, their estimates and the dry run play: ``lead`` (the
+default: the Interactive preset's own, the story setting left unset) or ``stream`` (set on each
+story). Every season records, per measured turn, the turn report's ``multi.lead.stream`` (how the
+first render came: ``used``, ``fallback`` or ``unsupported``), ``first_beat_ms`` and ``ttft_ms``
+(from the request's acceptance, as ``time_to_first_delivery_ms``; null unless the render
+streamed), and summarizes them (``Season.stream_summary``); the scenarios run pools them beside
+the first delivery, over every measured turn and without the stress case
+(``stream_pooled``, ``stream_pooled_excluding_stress``), prints that line, and writes its report
+as ``p_12_haiku_scenarios_stream.{json,md}`` (the gala season ``p_12_haiku_stream``) so a
+``stream`` run never overwrites a ``lead`` one. The spend cap is the same.
+
+- ``test_p_12__scenarios_dry_run`` (free; PR CI runs it): the paid scenarios run's harness on
+  the stub at 0 s under ``stream``: the same seasons, document and page as the paid run
+  (``_scenarios_document``, ``_scenarios_page``), recorded as
+  ``p_12_scenarios_dry_run_stream[_undeclared].{json,md}``. First as the Interactive preset
+  plays ``DRY_RUN_SCENARIOS`` (two ordinary scenes and the stress case): its renders declare
+  salience (ADR-233), whose render-level ``characters`` come after the beats, so no first render
+  is asked to stream (#1174) and every turn reports ``mode`` ``lead``, ``stream`` null and no
+  times. Then ``STREAMING_SCENARIOS`` with salience not declared (``UNDECLARED``, a story
+  override): every measured turn streamed (``mode`` ``stream``, ``stream`` ``used``) with its
+  first token no later than its first beat and its first beat no later than its first delivery;
+  the pooled stream figures exclude the stress case, and the page carries them. The complement:
+  the same harness under ``lead`` records no stream figures.
 """
 
 from __future__ import annotations
@@ -128,13 +153,22 @@ from tests.perf.scale_support import (
     server_info,
 )
 from tests.respond_support import body, respond, respond_client
-from tests.story_support import WRITE
+from tests.story_support import WRITE, override
 from tests.structured_turn_support import beat, turn_report
 
 TURNS_VAR = "EPISTREL_TEST_LATENCY_TURNS"
 STUB_VAR = "EPISTREL_TEST_LATENCY_STUB_S"
 SEASON_VAR = "EPISTREL_TEST_P12_TURNS"
 MAX_USD_VAR = "EPISTREL_TEST_P12_MAX_USD"
+EARLY_VAR = "EPISTREL_TEST_P12_EARLY_DELIVERY"
+"""#1177: the paid seasons' early delivery, ``lead`` (default) or ``stream``."""
+EARLY_VALUES = (progressive.LEAD, progressive.STREAM)
+DRY_RUN_SCENARIOS = ("inn", "camp", "gala")
+"""#1177: the dry run's scenarios: two ordinary scenes and the stress case."""
+STREAMING_SCENARIOS = ("camp", "gala")
+"""#1177: the dry run's streamed pass (an ordinary scene and the stress case). Not the inn:
+with its render streamed, its turn fails ``ReadSetInconsistent`` (the whole render's check
+verifies the committed lead's possession claim again; ``test_m12_1177_inn_streamed``)."""
 STUB_LATENCY_S = 1.0
 """PR CI's stub latency (round 23: ≥ 1.0 s so the model wait dominates); P-12's own is 1.5."""
 P12_STUB_LATENCY_S = 1.5
@@ -389,6 +423,16 @@ class Season:
     """#1164: per measured progressive turn, ``delivered`` when it delivered the first speaker's
     lead early, else the report's stop code (``multi.lead.stop``; ``off`` with no lead
     report)."""
+    streams: list[str | None] = field(default_factory=list)
+    first_beats_ms: list[int | None] = field(default_factory=list)
+    ttfts_ms: list[int | None] = field(default_factory=list)
+    """#1177: per measured turn under ``early_delivery: stream``, the report's
+    ``multi.lead.stream``, ``first_beat_ms`` and ``ttft_ms`` (empty under ``lead``)."""
+
+    def stream_summary(self) -> dict[str, Any] | None:
+        """#1177: the stream outcomes and the first beat's and first token's percentiles
+        (``None`` with no turn under ``stream``)."""
+        return _stream_figures([self])
 
     def summary(self) -> dict[str, Any]:
         gaps = [g for turn in self.gaps_ms for g in turn]
@@ -413,7 +457,14 @@ class Season:
                 "turns": len(self.leads),
                 "stops": {c: self.leads.count(c) for c in sorted(set(self.leads))},
             },
-            "samples": {"first_ms": self.first_ms, "total_ms": self.total_ms},
+            "stream": self.stream_summary(),
+            "samples": {
+                "first_ms": self.first_ms,
+                "total_ms": self.total_ms,
+                "first_beat_ms": self.first_beats_ms,
+                "ttft_ms": self.ttfts_ms,
+                "stream": self.streams,
+            },
             "turn_traces": [t.document() for t in self.traces],
         }
 
@@ -430,6 +481,40 @@ def _percentiles(values: list[float]) -> dict[str, float] | None:
 
 def _env_float(name: str, default: float) -> float:
     return float(os.environ.get(name, str(default)))
+
+
+def _early() -> str:
+    """#1177: ``EARLY_VAR``'s early delivery (``lead`` by default)."""
+    found = os.environ.get(EARLY_VAR, progressive.LEAD).strip() or progressive.LEAD
+    if found not in EARLY_VALUES:
+        raise ValueError(f"{EARLY_VAR}: {found!r}; known {list(EARLY_VALUES)}")
+    return found
+
+
+def _suffix(early: str) -> str:
+    """#1177: a ``stream`` run's report names end in ``_stream`` (a ``lead`` run's as before)."""
+    return "" if early == progressive.LEAD else f"_{early}"
+
+
+def _stream_figures(seasons: Iterable[Season]) -> dict[str, Any] | None:
+    """#1177: over every measured turn of ``seasons`` under ``stream``: the turns, the stream
+    outcomes, and the first beat's and first token's percentiles (over the turns that streamed);
+    ``None`` with none."""
+    chosen = list(seasons)
+    streams = [s for season in chosen for s in season.streams]
+    if not streams:
+        return None
+
+    def figures(values: list[int | None]) -> dict[str, float] | None:
+        found = _percentiles([float(v) for v in values if v is not None])
+        return None if found is None else {"turns": sum(v is not None for v in values), **found}
+
+    return {
+        "turns": len(streams),
+        "outcomes": {str(o or "none"): streams.count(o) for o in sorted(set(streams), key=str)},
+        "first_beat_ms": figures([v for season in chosen for v in season.first_beats_ms]),
+        "ttft_ms": figures([v for season in chosen for v in season.ttfts_ms]),
+    }
 
 
 def _lines(stub: StubAdapter) -> None:
@@ -455,22 +540,36 @@ def serial_before(stub: StubAdapter, scenario: sl.Scenario, first: str) -> int:
     )
 
 
-async def _deliver(client: Any, scenario: sl.Scenario, delivery: str) -> sl.Scenario:
+async def _deliver(
+    client: Any, scenario: sl.Scenario, delivery: str, early: str = progressive.LEAD
+) -> sl.Scenario:
+    """The story's ``delivery``; #1177: ``early_delivery: stream`` too when ``early`` says so
+    (``lead`` leaves it unset: the Interactive preset's own)."""
+    values: dict[str, Any] = {"delivery": delivery}
+    if early != progressive.LEAD:
+        values["early_delivery"] = early
     answer = await client.patch(
-        f"/stories/{scenario.story_id}/settings", json={"delivery": delivery}, headers=WRITE
+        f"/stories/{scenario.story_id}/settings", json=values, headers=WRITE
     )
     assert answer.status_code == 200, answer.text
     return scenario
 
 
-async def _scenario(client: Any, engine: AsyncEngine, primaries: int, delivery: str) -> sl.Scenario:
-    return await _deliver(client, await sl.build(client, engine, primaries, PROFILE), delivery)
+async def _scenario(
+    client: Any,
+    engine: AsyncEngine,
+    primaries: int,
+    delivery: str,
+    early: str = progressive.LEAD,
+) -> sl.Scenario:
+    scenario = await sl.build(client, engine, primaries, PROFILE)
+    return await _deliver(client, scenario, delivery, early)
 
 
 async def _spec_scenario(
-    client: Any, engine: AsyncEngine, spec: p12.Spec, delivery: str
+    client: Any, engine: AsyncEngine, spec: p12.Spec, delivery: str, early: str = progressive.LEAD
 ) -> sl.Scenario:
-    return await _deliver(client, await p12.build(client, engine, spec, PROFILE), delivery)
+    return await _deliver(client, await p12.build(client, engine, spec, PROFILE), delivery, early)
 
 
 async def _season(
@@ -571,6 +670,10 @@ async def _season(
                     if lead["delivered"]
                     else str(lead["stop"])
                 )
+                if lead is not None and "mode" in lead:  # #1177: under ``stream``
+                    found.streams.append(lead.get("stream"))
+                    found.first_beats_ms.append(lead.get("first_beat_ms"))
+                    found.ttfts_ms.append(lead.get("ttft_ms"))
             if calls is not None:
                 assert calls.delivered_ms is not None, "no first delivery observed"
                 trace = TurnTrace(
@@ -823,9 +926,10 @@ async def test_p_12__haiku_estimate(
 ) -> None:
     """See the module docstring."""
     turns = int(os.environ.get(SEASON_VAR, str(SEASON_TURNS)))
+    early = _early()
     async with respond_client(estimate_settings, engine) as (client, epistrel):
         stub = epistrel.models.stub
-        scenario = await _scenario(client, engine, 3, "progressive")
+        scenario = await _scenario(client, engine, 3, "progressive", early)
         calls = 0
         chars = 0
         per_tally: list[int] = []
@@ -843,7 +947,12 @@ async def test_p_12__haiku_estimate(
             )
         # #1137: the call log is the layer's only while installed (complement).
         assert "send" not in vars(epistrel.models)
-    estimate = {"turns": turns + 1, **_estimated(calls, chars), "basis": BASIS}
+    estimate = {
+        "turns": turns + 1,
+        "early_delivery": early,
+        **_estimated(calls, chars),
+        "basis": BASIS,
+    }
     print(f"[p-12 haiku estimate] {json.dumps(estimate)}", flush=True)
     assert len(season.first_ms) == turns
     _check_traces(season, scenario, per_tally)
@@ -918,6 +1027,7 @@ async def test_p_12__haiku(
     target = live_target()
     turns = int(os.environ.get(SEASON_VAR, str(SEASON_TURNS)))
     cap = _env_float(MAX_USD_VAR, MAX_USD)
+    early = _early()
     before = _tokens()
 
     def spent() -> float:
@@ -926,7 +1036,7 @@ async def test_p_12__haiku(
 
     async with respond_client(live_settings, engine) as (client, epistrel):
         await _use_live(engine, epistrel.models, target)
-        scenario = await _scenario(client, engine, 3, "progressive")
+        scenario = await _scenario(client, engine, 3, "progressive", early)
         log = CallLog()
         with log.install(epistrel.models):
             season = await _season(
@@ -953,6 +1063,7 @@ async def test_p_12__haiku(
             "base_url": target.base_url,
             "profile": PROFILE,
             "delivery": "progressive",
+            "early_delivery": early,
             "primaries": 3,
             "measured_turns": turns,
             "embeddings": "stub",
@@ -962,9 +1073,10 @@ async def test_p_12__haiku(
         "usd": round(spent(), 4),
         "bound": {"p50_ms": BOUND_MS, "verdict": verdict},
     }
-    found = json.loads(record("p_12_haiku", document).read_text())
+    name = f"p_12_haiku{_suffix(early)}"
+    found = json.loads(record(name, document).read_text())
     gap = summary["gap_ms"]
-    (RESULT_DIR / "p_12_haiku.md").write_text(
+    (RESULT_DIR / f"{name}.md").write_text(
         f"# P-12 on {target.model}: {found['measured_at']}\n\n"
         "| Turns | First delivery p50 / p90 (ms) | Gap mean (ms) | Total p50 / p90 (ms) "
         "| Input tokens | Output tokens | USD | NFR-PERF-9 |\n|---|---|---|---|---|---|---|---|\n"
@@ -974,6 +1086,7 @@ async def test_p_12__haiku(
         f"| {tokens['output']:.0f} | {document['usd']} | {verdict} |\n\n"
         f"Leads delivered early (#1164): {summary['leads']['delivered']} of "
         f"{summary['leads']['turns']} turns; stops {summary['leads']['stops']}.\n\n"
+        f"Early delivery `{early}`. {_stream_line(summary['stream'])}\n\n"
         "## Calls before the first delivery (#1137)\n\n"
         "Times are ms from the request; `…`: still running at the first delivery. "
         "Labels are `stage:purpose(speaker)`.\n\n" + breakdown(season.traces)
@@ -990,13 +1103,14 @@ async def test_p_12__haiku_scenarios_estimate(
 ) -> None:
     """See the module docstring."""
     specs = p12.selected()
+    early = _early()
     found: dict[str, dict[str, Any]] = {}
     async with respond_client(estimate_settings, engine) as (client, epistrel):
         stub = epistrel.models.stub
         log = CallLog()
         with log.install(epistrel.models):
             for spec in specs:
-                scenario = await _spec_scenario(client, engine, spec, "progressive")
+                scenario = await _spec_scenario(client, engine, spec, "progressive", early)
                 seen = {"calls": 0, "chars": 0}
                 per_tally: list[int] = []
 
@@ -1038,6 +1152,7 @@ async def test_p_12__haiku_scenarios_estimate(
     estimate = {
         "scenarios": len(found),
         "turns": sum(e["turns"] for e in found.values()),
+        "early_delivery": early,
         **_estimated(calls, chars),
         "basis": BASIS,
     }
@@ -1054,7 +1169,8 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
     lines = [
         f"# P-12 scenarios on {setup['model']}: {found['measured_at']}",
         "",
-        f"Profile `{setup['profile']}`, `delivery: progressive`, 1 warm-up turn then the "
+        f"Profile `{setup['profile']}`, `delivery: progressive`, `early_delivery: "
+        f"{setup['early_delivery']}`, 1 warm-up turn then the "
         "measured turns per scenario; embeddings on the stub. Percentiles are nearest-rank. "
         f"NFR-PERF-9 (p50 ≤ {BOUND_MS} ms) is judged on the pooled p50 excluding the stress case.",
         "",
@@ -1087,6 +1203,7 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
         f"Tokens {tokens['input']:.0f} in, {tokens['output']:.0f} out; USD {found['usd']}. "
         f"NFR-PERF-9: {found['bound']['verdict']}."
         + (f" Not played (spend cap): {', '.join(skipped)}." if skipped else ""),
+        *_stream_table(found),
         "",
         "## Calls before the first delivery (#1137)",
         "",
@@ -1096,6 +1213,131 @@ def _scenarios_page(found: dict[str, Any], seasons: dict[str, Season]) -> str:
     for key, season in seasons.items():
         lines += ["", f"### {key}", "", breakdown(season.traces)]
     return "\n".join(lines)
+
+
+def _stream_line(figures: dict[str, Any] | None) -> str:
+    """#1177: one line of stream figures (``_stream_figures``), or that there are none."""
+    if figures is None:
+        return "No turn streamed its first render (`early_delivery` is not `stream`)."
+    beat, token = figures["first_beat_ms"], figures["ttft_ms"]
+    return (
+        f"First beat p50 / p90 {beat and beat['p50']} / {beat and beat['p90']} ms, first token "
+        f"p50 {token and token['p50']} ms, over {figures['turns']} turns; stream outcomes "
+        f"{figures['outcomes']}."
+    )
+
+
+def _stream_table(found: dict[str, Any]) -> list[str]:
+    """#1177: the scenarios page's stream figures, per scenario and pooled (none under
+    ``lead``)."""
+    if found.get("stream_pooled") is None:
+        return ["", _stream_line(None)]
+    lines = [
+        "",
+        "### The streamed first render (#1177)",
+        "",
+        "Times from the request's acceptance, as the first delivery's.",
+        "",
+        "| Scenario | Turns | Stream outcomes | First token p50 (ms) | First beat p50 / p90 (ms) "
+        "| First delivery p50 (ms) |",
+        "|---|---|---|---|---|---|",
+    ]
+
+    def row(label: str, figures: dict[str, Any] | None, first: Any) -> str:
+        if figures is None:
+            return f"| {label} | 0 | — | — | — | {first} |"
+        beat, token = figures["first_beat_ms"], figures["ttft_ms"]
+        return (
+            f"| {label} | {figures['turns']} | {figures['outcomes']} | {token and token['p50']} "
+            f"| {beat and beat['p50']} / {beat and beat['p90']} | {first} |"
+        )
+
+    for each in found["scenarios"]:
+        first = each["season"]["first_delivery_ms"]
+        label = f"{each['key']} (stress)" if each["stress"] else each["key"]
+        lines.append(row(label, each["season"]["stream"], first and first["p50"]))
+    for name, label in (("", "all"), ("_excluding_stress", "excluding stress")):
+        pooled = found[f"pooled{name}"]
+        lines.append(
+            row(f"**pooled, {label}**", found[f"stream_pooled{name}"], pooled and pooled["p50"])
+        )
+    return lines
+
+
+def _scenarios_document(
+    *,
+    benchmark: str,
+    host: dict[str, Any],
+    model: str,
+    base_url: str,
+    early: str,
+    specs: Sequence[p12.Spec],
+    seasons: dict[str, Season],
+    rows: list[dict[str, Any]],
+    tokens: dict[str, float],
+    usd: float,
+    skipped: list[str],
+) -> dict[str, Any]:
+    """The scenarios run's report (the paid run's, and #1177's dry run's): per scenario, and
+    the first delivery (and under ``stream`` the first beat and first token) pooled over every
+    measured turn and without the stress case, NFR-PERF-9's figure."""
+    stress = {s.key for s in specs if s.stress}
+    ordinary = [v for k, v in seasons.items() if k not in stress]
+    pooled = _pooled(ordinary)
+    verdict = None if pooled is None else ("meets" if pooled["p50"] <= BOUND_MS else "miss")
+    return {
+        "benchmark": benchmark,
+        "host": host,
+        "setup": {
+            "model": model,
+            "base_url": base_url,
+            "profile": PROFILE,
+            "delivery": "progressive",
+            "early_delivery": early,
+            "warmup_turns": 1,
+            "embeddings": "stub",
+            "scenarios": [s.key for s in specs],
+            "stress": sorted(stress),
+        },
+        "scenarios": rows,
+        "pooled": _pooled(seasons.values()),
+        "pooled_excluding_stress": pooled,
+        "stream_pooled": _stream_figures(seasons.values()),
+        "stream_pooled_excluding_stress": _stream_figures(ordinary),
+        "tokens": tokens,
+        "usd": usd,
+        "skipped": skipped,
+        "bound": {"p50_ms": BOUND_MS, "judged_on": "pooled_excluding_stress", "verdict": verdict},
+    }
+
+
+def _scenario_row(spec: p12.Spec, season: Season, used: dict[str, float]) -> dict[str, Any]:
+    return {
+        "key": spec.key,
+        "name": spec.name,
+        "stress": spec.stress,
+        "primaries": spec.primaries,
+        "place": spec.place,
+        "cast": {"player": spec.player.name, "others": [m.name for m in spec.cast]},
+        "measured_turns": spec.turns,
+        "tokens": used,
+        "usd": round(_usd(used["input"], used["output"]), 4),
+        "season": season.summary(),
+    }
+
+
+def _print_scenarios(found: dict[str, Any]) -> None:
+    """The run's verdict line: the pooled first delivery and, under ``stream``, the first beat
+    and first token (#1177), each excluding the stress case."""
+    pooled = found["pooled_excluding_stress"]
+    print(
+        f"[p-12 scenarios] early_delivery {found['setup']['early_delivery']}: excluding stress, "
+        f"first delivery p50 / p90 {pooled and pooled['p50']} / {pooled and pooled['p90']} ms "
+        f"over {pooled and pooled['turns']} turns; "
+        f"{_stream_line(found['stream_pooled_excluding_stress'])} "
+        f"NFR-PERF-9 {found['bound']['verdict']}; USD {found['usd']}",
+        flush=True,
+    )
 
 
 @pytest.mark.live_model
@@ -1108,6 +1350,7 @@ async def test_p_12__haiku_scenarios(
     target = live_target()
     specs = p12.selected()
     cap = _env_float(MAX_USD_VAR, MAX_USD)
+    early = _early()
     before = _tokens()
 
     def spent() -> float:
@@ -1126,7 +1369,7 @@ async def test_p_12__haiku_scenarios(
                     skipped.append(spec.key)
                     continue
                 start = _tokens()
-                scenario = await _spec_scenario(client, engine, spec, "progressive")
+                scenario = await _spec_scenario(client, engine, spec, "progressive", early)
                 season = await _season(
                     client,
                     engine,
@@ -1142,46 +1385,145 @@ async def test_p_12__haiku_scenarios(
                 end = _tokens()
                 used = {k: end[k] - start[k] for k in end}
                 seasons[spec.key] = season
-                rows.append(
-                    {
-                        "key": spec.key,
-                        "name": spec.name,
-                        "stress": spec.stress,
-                        "primaries": spec.primaries,
-                        "place": spec.place,
-                        "cast": {"player": spec.player.name, "others": [m.name for m in spec.cast]},
-                        "measured_turns": spec.turns,
-                        "tokens": used,
-                        "usd": round(_usd(used["input"], used["output"]), 4),
-                        "season": season.summary(),
-                    }
-                )
+                rows.append(_scenario_row(spec, season, used))
     after = _tokens()
-    tokens = {k: after[k] - before[k] for k in after}
-    stress = {s.key for s in specs if s.stress}
-    ordinary = _pooled(v for k, v in seasons.items() if k not in stress)
-    verdict = None if ordinary is None else ("meets" if ordinary["p50"] <= BOUND_MS else "miss")
-    document = {
-        "benchmark": "P-12 time to first delivery over several scenarios, paid (#1137)",
-        "host": host_info(await server_info(engine)),
-        "setup": {
-            "model": target.model,
-            "base_url": target.base_url,
-            "profile": PROFILE,
-            "delivery": "progressive",
-            "warmup_turns": 1,
-            "embeddings": "stub",
-            "scenarios": [s.key for s in specs],
-            "stress": sorted(stress),
-        },
-        "scenarios": rows,
-        "pooled": _pooled(seasons.values()),
-        "pooled_excluding_stress": ordinary,
-        "tokens": tokens,
-        "usd": round(spent(), 4),
-        "skipped": skipped,
-        "bound": {"p50_ms": BOUND_MS, "judged_on": "pooled_excluding_stress", "verdict": verdict},
-    }
-    found = json.loads(record("p_12_haiku_scenarios", document).read_text())
-    (RESULT_DIR / "p_12_haiku_scenarios.md").write_text(_scenarios_page(found, seasons))
+    document = _scenarios_document(
+        benchmark="P-12 time to first delivery over several scenarios, paid (#1137)",
+        host=host_info(await server_info(engine)),
+        model=target.model,
+        base_url=target.base_url,
+        early=early,
+        specs=specs,
+        seasons=seasons,
+        rows=rows,
+        tokens={k: after[k] - before[k] for k in after},
+        usd=round(spent(), 4),
+        skipped=skipped,
+    )
+    name = f"p_12_haiku_scenarios{_suffix(early)}"
+    found = json.loads(record(name, document).read_text())
+    (RESULT_DIR / f"{name}.md").write_text(_scenarios_page(found, seasons))
+    _print_scenarios(found)
     assert any(s.first_ms for s in seasons.values()), {k: s.problems for k, s in seasons.items()}
+
+
+# -- #1177: the scenarios run's dry run on the stub ------------------------------------------------
+
+
+async def _dry_run(
+    settings: Settings,
+    engine: AsyncEngine,
+    early: str,
+    *,
+    keys: Sequence[str] = DRY_RUN_SCENARIOS,
+    overrides: dict[str, Any] | None = None,
+    label: str = "",
+) -> tuple[dict[str, Any], dict[str, Season]]:
+    """The scenarios ``keys`` through the paid run's harness on the stub at 0 s under
+    ``early`` (each story given ``overrides`` of its preset's dials, when any): its document (as
+    recorded, ``p_12_scenarios_dry_run[_<early>][_<label>]``) and its seasons."""
+    specs = tuple(s for s in p12.SCENARIOS if s.key in keys)
+    seasons: dict[str, Season] = {}
+    rows: list[dict[str, Any]] = []
+    async with respond_client(settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        log = CallLog()
+        with log.install(epistrel.models):
+            for spec in specs:
+                scenario = await _spec_scenario(client, engine, spec, "progressive", early)
+                if overrides:
+                    await override(client, scenario.story_id, overrides)
+                season = await _season(
+                    client,
+                    engine,
+                    scenario,
+                    "progressive",
+                    spec.turns,
+                    stub=stub,
+                    script=p12.script(spec),
+                    calls=log,
+                    says=spec.lines,
+                )
+                seasons[spec.key] = season
+                rows.append(_scenario_row(spec, season, {"input": 0.0, "output": 0.0}))
+    document = _scenarios_document(
+        benchmark="P-12 scenarios, dry run on the stub (#1177)",
+        host=host_info(await server_info(engine)),
+        model="stub",
+        base_url="stub",
+        early=early,
+        specs=specs,
+        seasons=seasons,
+        rows=rows,
+        tokens={"input": 0.0, "output": 0.0},
+        usd=0.0,
+        skipped=[],
+    )
+    name = f"p_12_scenarios_dry_run{_suffix(early)}{f'_{label}' if label else ''}"
+    found = json.loads(record(name, document).read_text())
+    (RESULT_DIR / f"{name}.md").write_text(_scenarios_page(found, seasons))
+    _print_scenarios(found)
+    return found, seasons
+
+
+UNDECLARED = {"commitment": {"salience": "rules_and_model"}}
+"""#1177's dry run: the Interactive preset with salience not declared by the render, a story
+override (its renders then have no render-level ``characters`` after the beats)."""
+
+
+@pytest.mark.part("M12", "NFR-PERF-9")
+async def test_p_12__scenarios_dry_run(
+    estimate_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """See the module docstring."""
+    # As the Interactive preset plays it: its renders declare salience (ADR-233), whose
+    # render-level ``characters`` come after the beats, so the first render is not asked to
+    # stream (#1174) and every turn is ``lead``'s: no stream outcome, no times.
+    found, seasons = await _dry_run(estimate_settings, engine, progressive.STREAM)
+    assert found["setup"]["early_delivery"] == progressive.STREAM
+    for key, season in seasons.items():
+        assert season.first_ms, (key, season.problems)
+        assert season.streams == [None] * len(season.first_ms), (key, season.streams)
+        for trace in season.traces:
+            lead = trace.report["multi"]["lead"]
+            assert (lead["mode"], lead["stream"]) == (progressive.LEAD, None), lead
+            assert (lead["first_beat_ms"], lead["ttft_ms"]) == (None, None), lead
+    pooled = found["stream_pooled_excluding_stress"]
+    assert pooled["outcomes"] == {"none": pooled["turns"]}, pooled
+    assert (pooled["first_beat_ms"], pooled["ttft_ms"]) == (None, None), pooled
+
+    # With salience not declared, every first render streams.
+    found, seasons = await _dry_run(
+        estimate_settings,
+        engine,
+        progressive.STREAM,
+        keys=STREAMING_SCENARIOS,
+        overrides=UNDECLARED,
+        label="undeclared",
+    )
+    for key, season in seasons.items():
+        assert season.first_ms, (key, season.problems)
+        assert set(season.streams) == {"used"}, (key, season.streams)
+        assert len(season.streams) == len(season.first_ms), key
+        for trace in season.traces:
+            lead = trace.report["multi"]["lead"]
+            assert (lead["mode"], lead["stream"]) == (progressive.STREAM, "used"), lead
+            assert 0 <= lead["ttft_ms"] <= lead["first_beat_ms"] <= trace.first_ms, lead
+        figures = season.stream_summary()
+        assert figures is not None
+        assert figures["first_beat_ms"]["turns"] == len(season.first_ms), figures
+    ordinary = [k for k in STREAMING_SCENARIOS if k != p12.GALA.key]
+    pooled = found["stream_pooled_excluding_stress"]
+    assert pooled["turns"] == sum(len(seasons[k].first_ms) for k in ordinary), pooled
+    assert found["stream_pooled"]["turns"] == pooled["turns"] + len(seasons["gala"].first_ms)
+    assert pooled["outcomes"] == {"used": pooled["turns"]}
+    page = (RESULT_DIR / "p_12_scenarios_dry_run_stream_undeclared.md").read_text()
+    assert "The streamed first render (#1177)" in page
+    assert "**pooled, excluding stress**" in page
+
+    # The complement: under ``lead`` the harness records no stream figures.
+    found, seasons = await _dry_run(estimate_settings, engine, progressive.LEAD)
+    assert all(not s.streams for s in seasons.values())
+    assert found["stream_pooled"] is None
+    assert found["stream_pooled_excluding_stress"] is None
+    assert all(r["season"]["stream"] is None for r in found["scenarios"])

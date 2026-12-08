@@ -135,6 +135,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -1907,6 +1908,16 @@ type OnRestart = Callable[[], Awaitable[None]]
 """#1174: told the attempt whose beats it was told could not be used, before the retry."""
 
 
+@dataclass(slots=True)
+class StreamMarks:
+    """#1177 (ADR-261): when a streamed render's first text chunk came (``first_token``) and
+    its current attempt's first beat completed (``first_beat``), on ``time.monotonic()``;
+    ``None`` until then. Times only (invariant 3)."""
+
+    first_token: float | None = None
+    first_beat: float | None = None
+
+
 async def render_beats_stream(
     models: ModelAccessLayer,
     inputs: GenerationInputs,
@@ -1918,6 +1929,7 @@ async def render_beats_stream(
     on_beat: OnBeat,
     on_restart: OnRestart,
     received: list[Any] | None = None,
+    marks: StreamMarks | None = None,
 ) -> tuple[RenderedBeats, int, StreamOutcome]:
     """#1174 (ADR-261): ``render_beats`` streamed: the same call, answer, retries and errors
     (``structured_stream``'s last item is what ``structured_call`` returns for the same
@@ -1930,7 +1942,9 @@ async def render_beats_stream(
     not stream (fenced, ``beats`` not first) hands over nothing early. ``received`` (#1176), when
     given, holds every complete beat of the current attempt as received (raw), the held ones
     too: what a stream cut, or ``on_restart`` raising, leaves the caller (reset after
-    ``on_restart`` returns). The stream is closed when
+    ``on_restart`` returns). ``marks`` (#1177), when given, records when the first chunk came
+    and when the current attempt's first beat completed (a retry's beats start again). The
+    stream is closed when
     the consumer stops (``aclosing``), so an error ``on_beat`` raises leaves one cancelled call
     record. Logs no text (invariant 3)."""
     failures: list[str] = []
@@ -1972,9 +1986,15 @@ async def render_beats_stream(
                 pending.clear()
                 if received is not None:
                     received.clear()
+                if marks is not None:
+                    marks.first_beat = None
             else:
+                if marks is not None and marks.first_token is None:
+                    marks.first_token = time.monotonic()
                 await tell()
                 completed = parser.feed(item)
+                if completed and marks is not None and marks.first_beat is None:
+                    marks.first_beat = time.monotonic()
                 pending.extend(completed)
                 if received is not None:
                     received.extend(completed)
@@ -2097,6 +2117,7 @@ __all__ = [
     "SalientBeatDecl",
     "SalientDecl",
     "StepDecl",
+    "StreamMarks",
     "TrackedState",
     "VisibilityDecl",
     "age_schema",

@@ -38,6 +38,7 @@ from epistrel.orchestrator.structured.render import OPENER_INSTRUCTION
 from epistrel.testing.profiles import interactive
 from tests.auth_support import auth_settings
 from tests.integration import test_m12_1164_lead as lead_suite
+from tests.progressive_support import lead_codes
 from tests.respond_support import body, respond, respond_client
 from tests.story_support import READ, WRITE
 from tests.structured_turn_support import beat, render, structured_story, turn_report
@@ -156,5 +157,11 @@ async def test_m12_1173_stream_same_stages(
     assert lead["lead"] == {"delivered": True, "beats": 1, "stop": "extraction"}
     assert streamed["stages"] == lead["stages"]
     assert streamed["beats"] == lead["beats"]
-    assert streamed["lead"] == {"delivered": True, "beats": 1, "stop": "none", "mode": "stream"}
+    assert lead_codes(streamed["lead"]) == {
+        "delivered": True,
+        "beats": 1,
+        "stop": "none",
+        "mode": "stream",
+        "stream": "used",
+    }
     assert lead_openers == stream_openers == [True]

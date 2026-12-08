@@ -35,6 +35,9 @@ variant reports them as its ``context_ms`` and ``compose_ms`` columns, #182):
 labels: each structured turn's time to first delivery, from the ``respond`` request's acceptance
 (a queued turn's wait included) to a progressive turn's first speaker stage commit, or to a
 ``whole`` turn's finished response; 250 ms to 60 s buckets with 3.5 s an edge.
+``epistrel_turn_first_beat_seconds`` (#1177, ADR-261), no labels, the same buckets: under
+``early_delivery: stream``, each turn whose first render streamed, from the request's acceptance
+to its first complete beat (the turn report's ``multi.lead.first_beat_ms``).
 
 One more is a structured turn's external-data work (``EXTERNAL_STAGES``, #205):
 ``external_read``, one live provider read, observed once per read (a pinned value's reuse
@@ -150,6 +153,20 @@ TURN_FIRST_DELIVERY = Histogram(
 )
 
 
+TURN_FIRST_BEAT = Histogram(
+    "epistrel_turn_first_beat_seconds",
+    "Under early_delivery stream (ADR-261), a turn's time from the respond request's "
+    "acceptance to the first complete beat of its streamed first render.",
+    buckets=FIRST_DELIVERY_BUCKETS,
+)
+
+
+def observe_first_beat(seconds: float) -> None:
+    """#1177 (ADR-261): record one streamed turn's time to its first complete beat (clamped
+    at 0)."""
+    TURN_FIRST_BEAT.observe(max(0.0, seconds))
+
+
 def observe_first_delivery(seconds: float) -> None:
     """#1115 (NFR-PERF-9): record one turn's time to first delivery (clamped at 0)."""
     TURN_FIRST_DELIVERY.observe(max(0.0, seconds))
@@ -177,10 +194,12 @@ __all__ = [
     "STAGES",
     "STAGE_BUCKETS",
     "STRUCTURED_STAGES",
+    "TURN_FIRST_BEAT",
     "TURN_FIRST_DELIVERY",
     "TURN_STAGE",
     "Stage",
     "observe",
+    "observe_first_beat",
     "observe_first_delivery",
     "timed",
 ]

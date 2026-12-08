@@ -103,6 +103,12 @@ regenerated: its violating tail beats go through the repair ladder on their own
 (``TAIL_OUTPUT_POLICY``). A reaction that would rewrite a delivered beat leaves it as
 delivered. ``Lead.tail`` reports what the tail lost.
 
+**Telemetry** (#1177; codes and numbers only, invariant 3): under ``stream`` the lead report adds
+how the first render came (``Lead.stream``: ``used``, ``fallback`` or ``unsupported``; ``None``
+when it was not asked to stream, as when the narrator renders first), and, when it streamed,
+the time from the request's acceptance to its first token (``ttft_ms``) and to its first complete
+beat (``first_beat_ms``, observed once in ``epistrel_turn_first_beat_seconds``).
+
 ``observe_settles`` is a test hook: it collects each primary's beats at its settle, for the
 invariant that they equal its beats in the committed turn. Pure apart from it; logs nothing.
 """
@@ -131,6 +137,7 @@ from epistrel.core.turns.assembly import SEPARATOR, Beat, deterministic_assembly
 from epistrel.core.verify import inner_state
 from epistrel.core.world_clock.timing import TurnTiming
 from epistrel.observability.metrics import PROGRESSIVE_LEADS
+from epistrel.orchestrator.structured.render import StreamMarks
 
 WHOLE = DEFAULT_DELIVERY
 PROGRESSIVE = PROGRESSIVE_DELIVERY
@@ -442,6 +449,13 @@ class Lead:
     tail: tuple[int, str] | None = None
     """#1176: after a streamed delivery, how many beats of the rest of the render did not
     stand as received, and why (``TAIL_*``); ``None`` when nothing happened to it."""
+    stream: str | None = None
+    """#1177: under ``stream``, how the first render came (``adapter.StreamOutcome``), or
+    ``None`` when it was not asked to stream."""
+    first_beat_ms: int | None = None
+    ttft_ms: int | None = None
+    """#1177: when the first render streamed (``used``), the time from the request's
+    acceptance to its first complete beat and to its first token; ``None`` otherwise."""
 
     @property
     def delivered(self) -> bool:
@@ -460,7 +474,8 @@ class Lead:
         return DELIVERED if self.delivered else self.stop
 
     def report(self) -> dict[str, Any]:
-        """``turn_report.multi.lead``: codes and counts only (invariant 3); ``mode`` under
+        """``turn_report.multi.lead``: codes and counts only (invariant 3); ``mode``, and
+        #1177's ``stream``, ``first_beat_ms`` and ``ttft_ms`` (each possibly null), under
         ``stream`` only (#1174)."""
         found: dict[str, Any] = {
             "delivered": self.delivered,
@@ -469,6 +484,9 @@ class Lead:
         }
         if self.mode is not None:
             found["mode"] = self.mode
+            found["stream"] = self.stream
+            found["first_beat_ms"] = self.first_beat_ms
+            found["ttft_ms"] = self.ttft_ms
         if self.tail is not None:
             found["tail"] = {"dropped": self.tail[0], "cause": self.tail[1]}
         return found
@@ -557,6 +575,12 @@ class StreamState:
     gated: bool = False
     """#1176: the output gate rejected the first draft after the delivery; its violating tail
     beats go to the repair ladder."""
+    outcome: str | None = None
+    """#1177: how the first render came (``adapter.StreamOutcome``): ``stream_mode``'s answer
+    when that kept it from streaming, else the streamed render's own; ``None`` when it was not
+    asked to stream."""
+    marks: StreamMarks = field(default_factory=StreamMarks)
+    """#1177: when the streamed render's first token and first beat came."""
 
     @property
     def mode(self) -> str:

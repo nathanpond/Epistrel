@@ -21,6 +21,10 @@ The registry holds:
   stage;
 - ``epistrel_turn_first_delivery_seconds`` (``observability.stages``, #1115, NFR-PERF-9): each
   structured turn's time to first delivery, no labels;
+- ``epistrel_turn_first_beat_seconds`` (``observability.stages``, #1177, ADR-261): under
+  ``early_delivery: stream``, each turn whose first render streamed, its time to the first
+  complete beat, no labels; and ``epistrel_model_stream_total{outcome}`` (``models.metrics``):
+  the calls asked to stream, by how each came (``used``, ``fallback``, ``unsupported``);
 - ``epistrel_quarantines_total{reason}`` (``author`` or ``repeated_implication``) and
   ``epistrel_sanitizes_total``: #145's mutation primitives (``core.mutation``);
 - ``epistrel_thunks_total{event}`` (``introduced``, ``resolved``, ``expired``),

@@ -70,7 +70,7 @@ from tests.auth_support import auth_settings
 from tests.idempotency_support import KEY
 from tests.integration import test_m12_1112_invariant as invariant
 from tests.integration import test_m12_1164_lead as lead_suite
-from tests.progressive_support import Probe, forced_progressive
+from tests.progressive_support import Probe, forced_progressive, lead_codes
 from tests.respond_support import body, respond, respond_client
 from tests.scenario import test_s_selfjustify as selfjustify
 from tests.structured_turn_support import age_fact, beat, claim, render, turn_report
@@ -225,7 +225,13 @@ async def test_m12_1174_before_last_chunk(
     delivered = sample(LEAD_TOTAL, outcome="delivered")
     streamed = await _timed(stub_settings, engine, monkeypatch, STREAM)
     assert streamed["seen"] == {"ended": True, "streamed": True, "at_lead": False}
-    assert streamed["lead"] == {"delivered": True, "beats": 1, "stop": "none", "mode": "stream"}
+    assert lead_codes(streamed["lead"]) == {
+        "delivered": True,
+        "beats": 1,
+        "stop": "none",
+        "mode": "stream",
+        "stream": "used",
+    }
     assert streamed["stages"] == [(True, None, 2), (True, True, 3)]
     assert streamed["first_delivery"] is not None
     # The complement: under ``lead`` the render is one call, and the lead waits for its end.
@@ -324,11 +330,12 @@ async def test_m12_1174_waits(
         if case == "plain_say":
             assert waited == []
             assert seen["at_lead"] is False  # committed while the render streamed
-            assert report["multi"]["lead"] == {
+            assert lead_codes(report["multi"]["lead"]) == {
                 "delivered": True,
                 "beats": 1,
                 "stop": "none",
                 "mode": "stream",
+                "stream": "used",
             }
         else:
             assert waited == [case]
@@ -424,11 +431,15 @@ async def test_m12_1174_assisted_policy_is_lead(
         assert any(c.purpose == "guardrail_check" for c in stub.calls)
         assert [(k, n) for _, k, n in await _stages(engine, story)] == [(None, 2), (True, 3)]
         report = await turn_report(engine, story)
+        # #1177: not asked to stream, so no stream outcome and no times.
         assert report["multi"]["lead"] == {
             "delivered": True,
             "beats": 1,
             "stop": "extraction",
             "mode": "lead",
+            "stream": None,
+            "first_beat_ms": None,
+            "ttft_ms": None,
         }
 
 
@@ -451,11 +462,15 @@ async def test_m12_1174_refused_stream_is_lead(
         assert answer.status_code == 200, answer.text
         assert [(k, n) for _, k, n in await _stages(engine, story)] == [(None, 2), (True, 3)]
         report = await turn_report(engine, story)
+        # #1177: the endpoint refused the stream: ``fallback``, and no times.
         assert report["multi"]["lead"] == {
             "delivered": True,
             "beats": 1,
             "stop": "extraction",
             "mode": "lead",
+            "stream": "fallback",
+            "first_beat_ms": None,
+            "ttft_ms": None,
         }
 
 
@@ -556,11 +571,12 @@ async def test_m12_1174_tail_repaired(
         assert "I'm sixty-four." in texts
         assert [s.get("continues") for s in lead_suite._speakers(op)] == [None, True]
         report = await turn_report(engine, story)
-        assert report["multi"]["lead"] == {
+        assert lead_codes(report["multi"]["lead"]) == {
             "delivered": True,
             "beats": 1,
             "stop": "none",
             "mode": "stream",
+            "stream": "used",
         }
 
 

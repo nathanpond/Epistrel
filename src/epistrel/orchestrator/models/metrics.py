@@ -8,6 +8,9 @@ Every model call attempt the Model Access Layer makes is recorded once, by
   ``epistrel_model_tokens_total{purpose,kind}`` (``kind`` is ``input`` or ``output``, 0 when
   the endpoint reports no usage), ``epistrel_model_cost_total{purpose,model}`` (USD, only when
   the endpoint reports ``usage.cost``), and ``epistrel_model_latency_seconds{purpose}``.
+  ``epistrel_model_stream_total{outcome}`` (#1177, ADR-261) counts the calls asked to stream
+  (``ModelAccessLayer.send_stream``) by how each came: ``used``, ``fallback`` or
+  ``unsupported`` (``count_stream``).
 - **A ``model_call`` span** (#74), a child of the current span, with purpose, model, attempt and
   outcome, and ``epistrel.reasoning_tokens`` when the provider reported a count (#1120).
 - **The call log of the operation in progress** (``recording()``): a list of ``ModelCall``
@@ -67,6 +70,15 @@ MODEL_LATENCY = Histogram(
     "Wall-clock time of each model call attempt, by purpose.",
     ("purpose",),
     buckets=LATENCY_BUCKETS,
+)
+STREAM_OUTCOMES = ("used", "fallback", "unsupported")
+"""``adapter.StreamOutcome``'s values (spelled here: this module imports no adapter)."""
+MODEL_STREAMS = Counter(
+    "epistrel_model_stream",
+    "Model calls asked to stream (#1177, ADR-261), by how each came: used (it streamed, or a "
+    "held answer was replayed as chunks), fallback (the endpoint refuses stream, so it was sent "
+    "whole) or unsupported (the adapter cannot stream).",
+    ("outcome",),
 )
 
 _UNAVAILABLE_OUTCOMES: dict[str, Outcome] = {
@@ -238,6 +250,12 @@ def record(call: ModelCall, *, reasoning_tokens: int | None = None) -> None:
         log.calls.append(call)
 
 
+def count_stream(outcome: str) -> None:
+    """#1177 (ADR-261): ``epistrel_model_stream_total{outcome}``: one call asked to stream,
+    by how it came (a code, invariant 3)."""
+    MODEL_STREAMS.labels(outcome=outcome).inc()
+
+
 def sample(name: str, **labels: str) -> float:
     """The current value of one metric sample in the default registry (0 when unseen)."""
     return REGISTRY.get_sample_value(name, labels) or 0.0
@@ -249,13 +267,16 @@ __all__ = [
     "MODEL_CALLS",
     "MODEL_COST",
     "MODEL_LATENCY",
+    "MODEL_STREAMS",
     "MODEL_TOKENS",
     "OUTCOMES",
+    "STREAM_OUTCOMES",
     "CallLog",
     "ModelCall",
     "Outcome",
     "call_started",
     "calls_so_far",
+    "count_stream",
     "merge",
     "model_label",
     "model_seconds_since",

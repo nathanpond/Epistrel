@@ -423,7 +423,12 @@ from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.orchestrator.models.config import Route, routes_of
 from epistrel.orchestrator.models.errors import ModelError, ModelUnavailable
 from epistrel.orchestrator.models.facts import runtime_facts
-from epistrel.orchestrator.models.metrics import CallLog, model_seconds_since, recording
+from epistrel.orchestrator.models.metrics import (
+    CallLog,
+    count_stream,
+    model_seconds_since,
+    recording,
+)
 from epistrel.orchestrator.models.metrics import calls_so_far as model_calls_so_far
 from epistrel.orchestrator.models.registry import (
     RESOLUTION_STEERING_MAX,
@@ -5722,6 +5727,9 @@ async def play(
     """#1164: ``epistrel_progressive_lead_total`` counted for the turn (once, its first
     attempt's decision: a regeneration decides again but is not counted again)."""
 
+    first_beat_observed: list[bool] = []
+    """#1177: ``epistrel_turn_first_beat_seconds`` observed for the turn (once)."""
+
     def count_lead(outcome: str) -> None:
         if not lead_counted:
             lead_counted.append(True)
@@ -6951,7 +6959,34 @@ async def play(
                 return False
             if schema_.declares_salience or schema_.illustrates:
                 return False
-            return await models.stream_mode("generation") == "used"
+            found = await models.stream_mode("generation")
+            if found != "used":
+                # #1177: the render is sent whole, as one the endpoint or adapter cannot stream.
+                stream_lead.outcome = found
+                count_stream(found)
+            return found == "used"
+
+        def stream_timing() -> dict[str, Any]:
+            """#1177 (ADR-261): ``multi.lead``'s ``stream``, ``first_beat_ms`` and ``ttft_ms``
+            for this attempt's first render (the times only when it streamed), from the
+            request's acceptance; the first beat is observed once per turn
+            (``epistrel_turn_first_beat_seconds``)."""
+            marks = stream_lead.marks
+            streamed = stream_lead.outcome == "used"
+            first_beat = (
+                timing.acceptance_ms_at(marks.first_beat)
+                if streamed and marks.first_beat is not None
+                else None
+            )
+            ttft = (
+                timing.acceptance_ms_at(marks.first_token)
+                if streamed and marks.first_token is not None
+                else None
+            )
+            if first_beat is not None and not first_beat_observed:
+                first_beat_observed.append(True)
+                stages.observe_first_beat(first_beat / 1000)
+            return {"stream": stream_lead.outcome, "first_beat_ms": first_beat, "ttft_ms": ttft}
 
         async def stream_lead_restart() -> None:
             """#1174: a structured retry of the streamed render. Before a delivery, no lead
@@ -7333,12 +7368,14 @@ async def play(
                             on_beat=beat_hook,
                             on_restart=stream_lead_restart,
                             received=stream_lead.received,
+                            marks=stream_lead.marks,
                         )
                     except (_TailInvalid, ModelUnavailable) as exc:
                         if stream_lead.lead is None:
                             raise  # #1176: before any delivery, today's path
                         char_render, n = stream_tail(char_schema, exc)
                         outcome_ = "used"
+                    stream_lead.outcome = outcome_  # #1177: multi.lead.stream
                     # #1174: an endpoint that refused ``stream`` answered whole: as ``lead``.
                     stream_lead.streamed = outcome_ == "used"
                 else:
@@ -8409,6 +8446,8 @@ async def play(
             )
             if early == progressive.STREAM and found_lead.mode is None:
                 found_lead = replace(found_lead, mode=stream_lead.mode)
+            if early == progressive.STREAM:
+                found_lead = replace(found_lead, **stream_timing())
             report_multi.lead = found_lead.report()
         assert merged is not None  # noqa: S101 - every turn renders a primary
         checked = merged

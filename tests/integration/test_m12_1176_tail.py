@@ -49,7 +49,7 @@ from tests.auth_support import auth_settings
 from tests.integration import test_m12_1164_lead as lead_suite
 from tests.integration import test_m12_1174_stream as stream_suite
 from tests.integration.test_m12_1115_delivery import _stream
-from tests.progressive_support import Probe
+from tests.progressive_support import Probe, lead_codes
 from tests.respond_support import body, respond, respond_client
 from tests.structured_turn_support import beat, render, turn_report
 
@@ -190,11 +190,12 @@ async def test_m12_1176_cut_after_delivery(
         assert GREETING not in texts
         assert _generations(stub) == 1
         report = await turn_report(engine, story)
-        assert report["multi"]["lead"] == {
+        assert lead_codes(report["multi"]["lead"]) == {
             "delivered": True,
             "beats": 1,
             "stop": "stream_cut",
             "mode": "stream",
+            "stream": "used",
             "tail": {"dropped": 0, "cause": "stream_cut"},
         }
         await _part_one_kept(client, engine, story, held)
@@ -362,11 +363,12 @@ async def test_m12_1176_gate_after_delivery(
     assert REPAIRED in streamed["texts"]
     assert NOD in streamed["texts"]
     assert streamed["stages"] == [None, True]
-    assert streamed["lead"] == {
+    assert lead_codes(streamed["lead"]) == {
         "delivered": True,
         "beats": 1,
         "stop": "none",
         "mode": "stream",
+        "stream": "used",
         "tail": {"dropped": 1, "cause": "output_policy"},
     }
     # The complement: under ``lead`` the rejected draft is regenerated whole.

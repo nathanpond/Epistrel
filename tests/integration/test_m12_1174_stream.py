@@ -38,9 +38,11 @@ lead's stage had committed when the render's last chunk was sent.
   committed stage does (ADR-236); the delivered lead stands (#1176 keeps the complete beats
   received and continues the turn instead).
 - ``test_m12_1174_invariant``: #1112's invariant suite replayed under ``stream``. Every scenario
-  passes its own assertions, as under ``lead``; its scenarios extract every beat, so no lead
-  streams there and no difference from ``lead`` is documented (``StreamState.stopped``). Every
-  other test here checks the invariant on its own turns (``_probed``).
+  passes its own assertions, as under ``lead``. Their first renders do stream (up to four per
+  scenario), but none streams a lead: each first beat is flagged for the extraction, waits or
+  is stopped, so the render's end decides the lead as under ``lead`` (``StreamState.stopped``)
+  and no scenario's result differs from ``lead``'s. Every other test here checks the invariant
+  on its own turns (``_probed``).
 
 The documented differences from ``lead`` (ADR-261's consequences, as #1174 applies them): a
 delivered streamed lead ends at its first ``say`` or ``do`` (``multi.lead.stop`` ``none``,
@@ -620,20 +622,9 @@ async def test_m12_1174_invariant(
         "caplog": caplog,
     }
     wanted = inspect.signature(scenario).parameters
-    attempts: list[progressive.StreamState] = []
-    made = progressive.StreamState
-
-    def watched() -> progressive.StreamState:
-        attempts.append(made())
-        return attempts[-1]
-
-    monkeypatch.setattr(progressive, "StreamState", watched)
     with forced_progressive(monkeypatch, early=progressive.STREAM) as probe:
         await scenario(**{k: v for k, v in given.items() if k in wanted})
     compared = await probe.check(engine)
-    renders = sum(a.streamed for a in attempts)
-    leads = sum(a.lead is not None for a in attempts)
-    print(f"#1174 invariant {name}: streamed renders {renders}, streamed leads {leads}")
     if name in invariant.NEVER_PROGRESSIVE:
         assert compared == 0, name
     else:

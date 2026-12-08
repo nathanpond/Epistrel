@@ -31,8 +31,9 @@ committed while the extraction or a repair runs.
   in the lead reaches the omniscient stream only), ``continues``, the long poll's parts and an
   ending naming the speaker once.
 - ``test_m12_1164_settings``: the setting round-trips; ``lead`` without progressive delivery is
-  422 ``early_delivery_conflict`` whichever is written second; the Interactive preset defaults
-  to ``lead`` and an explicit ``off`` keeps one stage.
+  422 ``early_delivery_conflict`` whichever is written second; under the Interactive preset an
+  explicit ``lead`` leads (``multi.lead`` with no ``mode``), null streams (ADR-265: ``mode``
+  ``stream``) and an explicit ``off`` keeps one stage.
 - ``test_m12_1164_invariant``: #1112's invariant suite replayed under ``lead`` (its scenarios
   extract every beat, so no lead is delivered there: the lead's checks change nothing when they
   stop it). Every other test here checks the invariant on its own turns, each lead and the rest
@@ -724,8 +725,9 @@ async def test_m12_1164_settings(
         read = await client.get(f"/stories/{story}/settings", headers=READ)
         assert read.json()["settings"]["early_delivery"] is None
 
-        # The Interactive preset with progressive delivery leads by default; ``off`` does not.
-        for value, stages in ((None, 2), ("off", 1)):
+        # The Interactive preset with progressive delivery: an explicit ``lead`` leads, null
+        # streams (ADR-265), ``off`` neither.
+        for value, stages in (("lead", 2), (None, 2), ("off", 1)):
             story, ids = await structured_story(client, "Wren", "Maren", "Linda")
             assigned = await client.put(
                 f"/stories/{story}/engine-profile",
@@ -744,7 +746,9 @@ async def test_m12_1164_settings(
             op = await _turn_op(engine, story)
             assert len(_speakers(op)) == stages, value
             lead = (await turn_report(engine, story)).get("multi", {}).get("lead")
-            assert (lead is not None) == (value is None), value
+            assert (lead is not None) == (value != "off"), value
+            if lead is not None:
+                assert lead.get("mode") == (None if value == "lead" else "stream"), lead
 
 
 # -- #1112's invariant, replayed under lead -----------------------------------------------------

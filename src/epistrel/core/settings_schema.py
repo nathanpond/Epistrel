@@ -291,7 +291,8 @@ primary commits as one stage once its whole render settled (the behaviour before
 and are delivered before the rest of the render is extracted, and the rest commits as a second
 speaker stage of the same primary; ``stream`` (#1158, ADR-261): the first primary's render
 streams to the engine, and each beat is checked as it completes and may commit before the
-render ends. Until #1174 lands, ``stream`` behaves exactly as ``lead``
+render ends (#1174). Null resolves to ``stream`` under the Interactive preset with
+progressive delivery (ADR-265) and to ``off`` otherwise
 (``orchestrator.structured.progressive.early_delivery_of``)."""
 EARLY_DELIVERY_OFF: EarlyDelivery = "off"
 EARLY_DELIVERY_LEAD: EarlyDelivery = "lead"

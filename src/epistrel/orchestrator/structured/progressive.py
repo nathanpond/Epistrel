@@ -51,7 +51,7 @@ ADR-239) on a story with a ``synchronous`` write-capable provider's State, whose
 a turn of their own (``effects_conflict``).
 
 **Early delivery** (#1164, ADR-258; NFR-PERF-9): under the story setting ``early_delivery =
-lead`` (``early_delivery_of``: the Interactive preset's default with progressive delivery) the
+lead`` (``early_delivery_of``; the Interactive preset's default is ``stream``, ADR-265) the
 first primary's render may commit in two speaker stages. Its **lead** (``lead_prefix``) is the
 longest run of its beats from the first in which every beat is a ``say``, ``do``, ``narration``
 or ``think`` (no ``latent``, no narrated reaction, no co-author narration), carries no effects,
@@ -427,14 +427,14 @@ output gate rejected the draft (its violating tail beats went to the repair ladd
 
 def early_delivery_of(story: StorySettings, profile_id: str | None) -> str:
     """The story's effective ``early_delivery``: ``off`` unless its delivery is progressive;
-    its own value when set (``off``, ``lead`` or ``stream``); else ``lead`` under the
-    Interactive preset and ``off`` otherwise."""
+    its own value when set (``off``, ``lead`` or ``stream``); else ``stream`` under the
+    Interactive preset (ADR-265; ``lead`` before it) and ``off`` otherwise."""
     if delivery_of(story) != PROGRESSIVE:
         return OFF
     found = getattr(story, "early_delivery", None)
     if found is not None:
         return str(found)
-    return LEAD if profile_id == INTERACTIVE_PRESET_ID else OFF
+    return STREAM if profile_id == INTERACTIVE_PRESET_ID else OFF
 
 
 @dataclass(frozen=True, slots=True)

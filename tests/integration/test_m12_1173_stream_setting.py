@@ -10,7 +10,9 @@ without progressive delivery). Until #1174 it resolved to ``lead``; now it is it
   a scenario's ``story_settings_defaults`` accepts it with progressive delivery and refuses it
   without (the same reason).
 - ``test_m12_1173_stream_resolves``: ``early_delivery_of`` answers ``stream`` for ``stream``
-  under progressive delivery and ``off`` under ``whole``, whatever the profile.
+  under progressive delivery and ``off`` under ``whole``, whatever the profile. Null resolves to
+  ``stream`` under the Interactive preset with progressive delivery (ADR-265) and to ``off``
+  under any other profile or ``whole``; an explicit ``lead`` stays ``lead``.
 - ``test_m12_1173_stream_same_stages``: the same scripted turn played under ``lead`` and under
   ``stream`` commits the same speaker stages (the lead, then the rest with ``continues``), the
   same beats and the same lead metric outcome, and the first render carries the opener steer
@@ -108,6 +110,14 @@ def test_m12_1173_stream_resolves() -> None:
     whole = StorySettings.model_validate({"delivery": "whole"})
     whole_streamed = whole.model_copy(update={"early_delivery": "stream"})
     assert progressive.early_delivery_of(whole_streamed, interactive()) == progressive.OFF
+    # ADR-265: null is ``stream`` under the Interactive preset; an explicit ``lead`` is ``lead``.
+    unset = StorySettings.model_validate({"delivery": "progressive"})
+    assert progressive.early_delivery_of(unset, interactive()) == progressive.STREAM
+    for profile in (None, "full"):
+        assert progressive.early_delivery_of(unset, profile) == progressive.OFF, profile
+    assert progressive.early_delivery_of(whole, interactive()) == progressive.OFF
+    led = StorySettings.model_validate({"delivery": "progressive", "early_delivery": "lead"})
+    assert progressive.early_delivery_of(led, interactive()) == progressive.LEAD
     with pytest.raises(ValidationError):
         StorySettings.model_validate({"delivery": "whole", "early_delivery": "stream"})
 

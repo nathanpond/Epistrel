@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.core.canon.facts import Mention
+from epistrel.core.membership import Position as NarrativePosition
 from epistrel.core.propositions import store
 from epistrel.core.propositions.model import (
     Granularity,
@@ -44,6 +45,7 @@ from epistrel.core.resolution.entities import (
 from epistrel.core.resolution.time import TimeBasis
 from epistrel.core.states import StateDefinition
 from epistrel.core.states import verify as sv
+from epistrel.core.verify import speech_acts
 from epistrel.core.verify.detect import (
     UNCOVERED_MENTION,
     DeclaredClaim,
@@ -76,19 +78,28 @@ from epistrel.core.verify.protected import (
     name_forms,
     term,
 )
-from epistrel.core.verify.rules import VerdictKind, VerdictReason
+from epistrel.core.verify.rules import Verdict, VerdictKind, VerdictReason
 from epistrel.core.visibility import Visibility
+from epistrel.evals.suites.e06_conformance import constraint_class
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.registry import ExtractionResult
 from epistrel.orchestrator.models.stub import StubAdapter
+from epistrel.orchestrator.repair.ladder import UNKNOWABLE_SUBJECT, RepairLadder
 from epistrel.orchestrator.verify import extraction
 from epistrel.orchestrator.verify.extraction import (
+    CheckedClaim,
     ClaimDetector,
     DetectionConfig,
     detection_report,
     verify_detected,
 )
-from epistrel.orchestrator.verify.verifier import RecordsSource, Verifier, VerifyConfig
+from epistrel.orchestrator.verify.verifier import (
+    RecordsSource,
+    SpeechAct,
+    Verifier,
+    VerifyConfig,
+    VerifyResult,
+)
 from tests import canon_support
 from tests import detection_support as ds
 from tests import partition_support as parts
@@ -1577,3 +1588,96 @@ def test_u_22__m12_an_unknowable_argument_denies() -> None:
     assert isinstance(found, Denied)
     assert found.reason is Reason.OTHER_CHARACTER_SECRET
     assert decided(about_key, replace(hidden, resolves="t-1")) == Permitted(Basis.RESOLUTION)
+
+
+# -- #1181 (ADR-263): a repair constraint never names what its speaker cannot know -------------
+
+_SPARE_NAMES = {_KEY: "the spare key", _LINDA: "Linda", _BOBBY: "Bobby"}
+_SPARE_ALIASES = ("the spare key", "spare key", "George's key")
+
+
+def _denied_claim(
+    subject: str, obj: str, reason: Reason, unknowable: frozenset[str], *, intent: str = "sincere"
+) -> CheckedClaim:
+    proposition = Proposition(
+        subject_id=subject, predicate_id=CORE_BY_NAME["located_at"].id, object_id=obj,
+        valid_time=Interval.of(0, None),
+    )  # fmt: skip
+    decision = speech_acts.classify(
+        speech_acts.Inputs(intent=intent, canon=VerdictKind.NOVEL, belief=VerdictKind.NOVEL)
+    )
+    speech = SpeechAct(
+        speaker=_LINDA, position=NarrativePosition(turn=2), declared=intent,
+        belief=Verdict(VerdictKind.NOVEL), decision=decision,
+    )  # fmt: skip
+    return CheckedClaim(
+        claim=DetectedClaim(
+            span=(2, 0, 10), layer="declared", category="declared", channel="say",
+            speaker=_LINDA, proposition=proposition,
+        ),
+        result=VerifyResult(
+            claim=proposition, verdict=Verdict(VerdictKind.NOVEL), kind=VerdictKind.NOVEL,
+            asserter=Asserter("character", _LINDA), permission=Denied(reason), speech=speech,
+            unknowable=unknowable,
+        ),
+    )  # fmt: skip
+
+
+async def _constraint_text(checked: CheckedClaim) -> str:
+    ladder = object.__new__(RepairLadder)
+    ladder.cast_names = {_LINDA: "Linda", _BOBBY: "Bobby"}
+    made = await ladder._constraint(checked, cast(Any, None), _SPARE_NAMES, "Linda")
+    assert made.kind == "do_not_assert"
+    return made.text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+async def test_u_22__m12_an_unknowable_subject_is_not_named() -> None:
+    """#1181 (ADR-263): an ``unpermitted`` constraint whose subject is an entity the speaker
+    cannot know (``VerifyResult.unknowable``) names neither its canonical name nor any alias:
+    it says ``UNKNOWABLE_SUBJECT``, and E-06's matcher still reads it as an unpermitted
+    protected-content constraint. So does one whose speaker's own action is toward such an
+    entity (#1060's renaming). Complement: the same denial with nothing unknowable names its
+    subject as before ("the spare key"), and so does an unknowable set the claim's subject is
+    not in."""
+    hidden = frozenset({_KEY})
+    text = await _constraint_text(_denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden))
+    assert text == (
+        f"Do not introduce facts about {UNKNOWABLE_SUBJECT}: it is not this speaker's to tell "
+        "(protected content)."
+    )
+    for alias in _SPARE_ALIASES:
+        assert alias.casefold() not in text.casefold(), alias
+    assert constraint_class("do_not_assert", text) == "do_not_assert:unpermitted(protected_content)"
+    toward = await _constraint_text(
+        _denied_claim(_LINDA, _KEY, Reason.OTHER_CHARACTER_SECRET, hidden)
+    )
+    assert toward.startswith(f"Do not introduce facts about {UNKNOWABLE_SUBJECT}:"), toward
+    assert "spare key" not in toward
+
+    known = await _constraint_text(
+        _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, frozenset())
+    )
+    assert known.startswith("Do not introduce facts about the spare key:"), known
+    other = await _constraint_text(
+        _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, frozenset({_RING}))
+    )
+    assert other.startswith("Do not introduce facts about the spare key:"), other
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_a_joke_about_the_unknowable_stands() -> None:
+    """#1178 (ADR-263; the owner's decision of 2026-12-08, "Let jokes stand"): a joking claim
+    about an entity its speaker cannot know is denied as protected content but stands (#166):
+    it is not repaired. Complement: the same claim said sincerely is repaired."""
+    hidden = frozenset({_KEY})
+    joke = _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden, intent="joking").result
+    assert joke is not None
+    assert joke.denied is not None
+    assert joke.denied.reason is Reason.PROTECTED_CONTENT
+    assert joke.stands
+    assert not joke.needs_repair
+    sincere = _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden).result
+    assert sincere is not None
+    assert not sincere.stands
+    assert sincere.needs_repair

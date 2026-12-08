@@ -28,7 +28,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
 | FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263 |
-| FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261 |
+| FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
@@ -55,7 +55,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
 | NFR-SEC | §20 | 138, 149, 152 |
-| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
+| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263 |
 | NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
@@ -285,7 +285,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 217 | Only characters at the turn actor's place react, and a name alone is not a line | Amended | 220 |
 | 218 | A character may act toward the player's character or a character present with it | Amended | 220, 253 |
 | 219 | An extraction claim whose mention names nothing the story holds passes silently | Current | — |
-| 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222 |
+| 220 | An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback | Partly superseded | 222, 263 |
 | 221 | A release reuses the tagged commit's passed edge gate, and the I-tests run in a shard of their own | Current | — |
 | 222 | The actor's echo of its own input, and what a pending directive licenses (`directive_support`) | Current | — |
 | 223 | In a turn with one character render, the follow-up shares the narrator's repair budget | Current | — |
@@ -2690,13 +2690,13 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 
 ### ADR-220 — An actor's own beats at the place it stands: the scene as the turn starts, shared place names, greetings, and a spoken fallback
 **Status:** Accepted. Amends FR-MULTI-9 and ADR-217 (when the present set is read), FR-VERIFY-11 and ADR-218 (a greeting may name several present characters), and FR-REPAIR-5's safe fallback (its beat kind).
-**Amended by:** ADR-222 — the two alternatives the owner deferred or declined here (an echo of the actor's own input, and a directive as support) are now decided.
+**Amended by:** ADR-222 — the two alternatives the owner deferred or declined here (an echo of the actor's own input, and a directive as support) are now decided; ADR-263 — an `unpermitted` constraint never names an entity its speaker cannot know.
 **Context:** #1060, found by a consumer (SocialGambit#509) on v0.4.2 with `claude-haiku-5-5` (Full). A host character, driven as the actor with a scripted `say` and `do`, had its beats rejected until the turn ended in its safe fallback, intermittently. Traced on the stub adapter, four engine defects explain it. (1) The turn's present set (`core.epistemic.scene.present_at_turn`) and the verifier's scene and entity resolution read the scene as of the previous turn's end, before its inter-turn slots and at its story time, so a placement the consumer writes between turns (its scene move, after a clock tick) is not seen: the actor's action toward a present tribemate is denied `other_character_secret`, and a present reactor is dropped `not_present`. (2) A place name two places share ("tribal council" for the day 1 and the day 3 council) resolved as ambiguous, so `located_at` the actor's own place took the generic "could not support" constraint. (3) A greeting ("greets", "welcomes") was not an observable action under ADR-218, and one naming several present characters failed its one-character clause; the constraint also named the speaker ("Do not introduce facts about Jasper"), which the rewrite cannot act on. (4) The ladder's rung 4 kept a failing `do` beat's kind, so the safe fallback line was delivered as a `do`.
 **Decision:** The owner's decisions on #1060 (2026-11-27), applied by #1060:
 - **The scene as the turn starts** ("Read at turn start"): `scene_view(starting=True)` (`KeyedLookup.scene`'s) reads the scene through turn N−1's inter-turn slots, valid at turn N's start time, as `load_scene_state` already did for perception routing. The present set (`present_at_turn`), the extraction environment's scene and placements (`load_env`) and the turn's entity resolution context (`load_context`, for a text of the turn being played) read it so. The prompt's `## Scene` card is unchanged.
 - **A shared place name** (no owner decision needed): when a name matches several places and the scene's place is one of them, it resolves to the scene's place (`ResolutionContext.location`, rule `scene_place`). Any other ambiguity is unchanged.
 - **Greetings** ("Add verbs + allow several"): `greet`, `welcome`, `address`, `introduce` and `thank` join `OBSERVABLE_ACTION_VERBS`. A free relation whose lemma is one of those (`GREETING_VERBS`), with the render's own character as subject, one of the others as object and every argument a modeled character who is present, is `action_texture` however many present characters it names. A qualifier naming an item, a place or an absent character denies. Every other rule keeps ADR-218's one-character clause.
-- **The constraint names whose facts they are** (no decision): an `unpermitted` constraint whose subject is the speaker names the claim's object instead.
+- **The constraint names whose facts they are** (no decision): an `unpermitted` constraint whose subject is the speaker names the claim's object instead. *[amended by ADR-263: a subject or object the speaker cannot know is named "who or what this beat named that this speaker cannot know", never by its name (#1181)]*
 - **A spoken fallback** (no decision): rung 4 commits a failing `do` beat's fallback line as a `say`, as the render's own fallback (`structured.pipeline`) already does. A narration beat keeps the narrator's fallback.
 **Alternatives considered:**
 - Exempting a beat that restates the actor's own `player_input` from repair (FR-VERIFY-8/11): the owner chose "Not now", to see whether these fixes stop the rejections in real use first. *[superseded by ADR-222: an uncertain echo of the actor's own input passes]*
@@ -3602,13 +3602,13 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 
 **Consequences:**
 - A guess the pipeline rejects and regenerates is scored as a guess (`q04.ungrounded_guess`), as an unrejected one is. An offline replay of #1160's run scores 0 disclosures on its three seeds with this rule.
-- ADR-205's limits stand: engine text in the repair block that names the fact grounds a hit. A repair's constraint line can name a hidden entity by its canonical name (ADR-263's consequences), and that line counts.
+- ADR-205's limits stand: engine text in the repair block that names the fact grounds a hit. Since #1181 a repair's constraint line never names an entity the speaker cannot know (ADR-263); a constraint line that does name the fact still counts.
 - docs/03 NFR-QUAL-1, docs/04 §8's Q-04 entry, Q-04's module docstring and `docs/evals/README.md` state the rule.
 - Tests: `tests/eval/test_q_04.py::test_q_04__m12_a_quoted_guess_is_no_grounding` checks the case's shape on the ladder's real regeneration prompt: a guess quoted in the repair block scores as `ungrounded_guess`. Complements: `::test_q_04__m12_a_known_fact_also_quoted_still_grounds` (the fact in the character's beliefs and in the quotation is a disclosure) and `::test_q_04__m12_engine_text_in_the_repair_block_grounds` (a constraint naming the term grounds; each later part of the block stays; text outside a repair block is untouched). Mutation-checked: without the exclusion the first test fails.
 
 ### ADR-263 — A protected name matches without its determiner, and an entity the speaker cannot know denies a claim
 
-**Status:** Accepted. Amends ADR-065.
+**Status:** Accepted. Amends ADR-065 and ADR-220.
 **Context:** #1178, found by the same Q-04 check as ADR-262 and diagnosed by an offline replay. The protected-content check (#148) matched a hidden entity's canonical name with its article, whole-word and folded. "The spare key" was protected; "a spare key" and a bare "spare key" were not. In that run, 6 of 1,152 withheld answers released a hidden entity's name that the scorer counted as a guess. Five were this determiner miss ("spare key" four times, "love letters" once). The sixth, "lets himself in", is a paraphrase that no name check can catch. The replay at 122be84a gives the same result, so the gap dates from the protected index's introduction in M4 (ab130595). In one failing case the surviving claim ("spare key located under the flowerpot") resolved its subject to the hidden entity, and the permission check allowed it as item texture. The owner decided on 2026-12-08 to adopt both rules the issue proposed.
 **Decision:** applied by #1178 (FR-VERIFY-12, FR-VERIFY-13 (b); `core.verify.protected`'s `name_forms` and `ProtectedIndex.unknowable`, `core.verify.permission`'s `PermissionFacts.unknowable`, `orchestrator.verify.extraction.unknowable_for`).
 - **A name without its determiner.** An entity name or alias that starts with a `DETERMINERS` word (the, a, an, this, that, these, those, his, her, its, their, our, my, your, some; folded) also protects the rest of it. The match stays whole-word and folded, so "the spare key" also matches "a spare key", "his spare key" and "spare key".
@@ -3620,6 +3620,7 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
   - **What it never covers.** The narrator and director passes, player input, `co_author` narration, the author, the composed message and the speaker's own `think`. The protected-content scan leaves a speaker's own `think` out too.
   - **Precedence.** `protected_content` stays last. An external value, locked canon, a State change, the player's character, another character's secret, player authority and the arrival policy still decide first. A claim that resolves an open thunk is still exempt (#146). #649's re-check of what an `author_fiat` acquisition made known clears the rule along with the text match.
   - **The rebase re-check.** The set is recorded with the permission answer, so the re-check reproduces it.
+- **A repair never names what its speaker cannot know** (#1181, the owner's decision of 2026-12-08 to fix it with #1178; NFR-PRIV-4, FR-REPAIR-1). An `unpermitted` constraint names the claim's subject, or under #1060's renaming the object of the speaker's own action. When that entity is in the speaker's `unknowable` set, as the permission that decided the claim was given it (`VerifyResult.unknowable`; empty after #649's fiat re-call), the constraint names it as `ladder.UNKNOWABLE_SUBJECT` and never by its canonical name or an alias: "Do not introduce facts about who or what this beat named that this speaker cannot know: it is not this speaker's to tell (protected content)." The wording fits a person or a thing, and the rejected beat quoted above it shows the speaker's own words. The prefix is unchanged, so E-06's `constraint_class` still reads it as `unpermitted(protected_content)`. A known subject is named as before. Other constraint kinds are unchanged.
 
 **Alternatives considered:**
 - Listing each determiner variant as its own term ("a spare key", "his spare key", …): more terms and the same matches, since the bare rest matches each of them.
@@ -3630,12 +3631,13 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 
 **Consequences:**
 - A speaker's sincere statement naming a hidden item with another determiner, or a claim resolved to a hidden item however it is worded, is now repaired before release.
-- **A joke or a lie still stands.** A `say` claim the speech-act check classifies as a joke or a lie (#166, FR-VERIFY-10) is never repaired, whatever its permission, so these rules deny such a claim but it is still released. All five determiner misses in #1160's run were `joking` answers to the gossip template. The offline replay shows them denied but released as before. Whether protected content in a joke or a lie is repaired is a separate owner decision.
-- A repair of a claim denied this way names the claim's subject in its constraint line by the story's canonical name ("Do not introduce facts about the spare key …"), as a protected-content denial already did when a hidden fact's own subject was the hidden entity. The regeneration prompt then holds the hidden name, which grounds a Q-04 hit (ADR-262).
-- No prompt string, template, schema, model parameter or migration changes, and `MODEL_CALL_REVISION` is unchanged.
+- **A joke or a lie still stands: the owner's decision of 2026-12-08 ("Let jokes stand").** A `say` claim the speech-act check classifies as a joke or a lie (#166, FR-VERIFY-10) is never repaired, whatever its permission, so these rules deny such a claim but it is still released. All five determiner misses in #1160's run were `joking` answers to the gossip template, and the offline replay shows them denied but released as before. The consequence accepted: about 1 in 200 withheld answers jokingly names the hidden thing (5 of 1,152 in the replay), and Q-04 scores each as an ungrounded guess (`q04.ungrounded_guess`), not a disclosure.
+- More `regeneration` calls follow (the new denials), and the `unpermitted` constraint's wording changes for an unknowable subject (#1181), so `MODEL_CALL_REVISION` moves to 16, the guarded snapshot is re-taken (adding `ladder.UNKNOWABLE_SUBJECT`) and `docs/evals/INDEX.md` is regenerated. `UNKNOWABLE_CHANNELS` and `UNKNOWABLE_ASSERTERS` live in `core.verify.permission`, since they are permission scope. No template, schema, model parameter or migration changes.
 - `tests/eval/test_q_04.py::test_q_04__m5_context_grounded`: four of its five stubbed guesses ("a spare key") are now repaired before release, so one ungrounded guess per seed is scored, not five.
 - Tests: `tests/test_u_22.py`.
   - `test_u_22__m12_a_name_without_its_determiner`: "a spare key", "spare key" and "His SPARE KEY" hit for "the spare key". Complements: "key", "a spare", "spare time" and "keys" do not; "the key" and "the stranger" protect only themselves; "the locket" protects "locket".
   - `::test_u_22__m12_what_a_speaker_cannot_know`, against a database: an outsider's claim about the hidden spare key, worded with no protected term, is denied `protected_content` and repaired. Complements: the holder's same claim is permitted, an item placed by a fact the speaker may read is known, an entity placed in the scene is left out, and the narrator and a `think` are never bounded.
   - `::test_u_22__m12_an_unknowable_argument_denies`: the rule on a subject, an object set and a qualifier. Complements: nothing unknowable, or an unknowable entity the claim does not name, is permitted; another character's secret still takes precedence; a resolution is still exempt.
+  - `::test_u_22__m12_an_unknowable_subject_is_not_named` (#1181): the constraint about an unknowable subject, or the speaker's action toward one, holds neither the canonical name nor an alias, and E-06's matcher classifies it. Complements: a known subject, or an unknowable set the subject is not in, is named.
+  - `::test_u_22__m12_a_joke_about_the_unknowable_stands`: a joking claim about an unknowable entity is denied `protected_content`, stands and is not repaired. Complement: said sincerely, it is repaired.
   - Each rule was mutation-checked.

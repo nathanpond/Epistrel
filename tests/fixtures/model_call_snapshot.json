@@ -393,6 +393,7 @@
   "const:epistrel.orchestrator.repair.ladder.STATE_SETTLED": "d124ea130282585bac48bb3e11c0975125d042b1de89db6bf73ca8dac4c1c737",
   "const:epistrel.orchestrator.repair.ladder.TOWARD_DENIALS": "79cef7fb092c1105bdbc172cd54205c80a0c699ebffd6191c0319ea925134399",
   "const:epistrel.orchestrator.repair.ladder.UNCHECKED": "15f94a2589c42863ecf402aa474e0bea8cd00905a75b043e1c4db864b4664ccd",
+  "const:epistrel.orchestrator.repair.ladder.UNKNOWABLE_SUBJECT": "864f006ab315b4fbce511a42c9f7f328e38358f3eff480c9b44aa76598f40fa8",
   "const:epistrel.orchestrator.rewrite.apply.EXCERPT": "a512db2741cd20693e4b16f19891e72b9ff12cead72761fc5e92d2aaf34740c1",
   "const:epistrel.orchestrator.rewrite.apply.FAIL_AFTER_PARTS": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
   "const:epistrel.orchestrator.rewrite.apply.OBJECTIVE_OF": "37c695a7eed048a1b456cabf84d5d14a6f8d653217f0e5775da180bc4f9b45d3",
@@ -645,7 +646,7 @@
   "source:epistrel.orchestrator.models.provider_schema.reasoning_endpoint": "5b7a2c1bdbcb6deac1aff14ad3226346b05937eb0360994fcda4a3790110b0e7",
   "source:epistrel.orchestrator.models.provider_schema.strict_wire_schema": "54257bce147477ae97388b4bc3ccc3ceeac33ad9d17d2d2c613986da688aff49",
   "source:epistrel.orchestrator.models.structured.with_headroom": "6fbfa1a301ed10cd2e8a4ed72e0df3b4f1103db4dfe18163cf79f735df80ebdd",
-  "source:epistrel.orchestrator.repair.ladder.RepairLadder._constraint": "dde5e31f95051909ccb7bb263e2a8cba91ebc709ca404dfa99d53341a4b94488",
+  "source:epistrel.orchestrator.repair.ladder.RepairLadder._constraint": "9efc9cf7ab2647b56029b7f92f8d3283ae568634bd07d99620d71db87d7d106e",
   "source:epistrel.orchestrator.structured.pipeline._fitted_steers": "d1c7d5e6c9e74fb65fcea3b1abcda3caf1700667f94292484f52da95477c5a2e",
   "source:epistrel.orchestrator.structured.pipeline._fixed_steering": "642554d3573d37b0bac51a9e46e41d53258d81d0a7ae404693cffc0c4e471990",
   "source:epistrel.orchestrator.structured.pipeline._steering": "fff8ed1ffae9e44eda5be9def65cd81c0058543bd5aa87868eee57712902c201",
@@ -661,5 +662,5 @@
   "source:epistrel.orchestrator.structured.stopping.due_lines": "15f6bbcdc1ec4aa3e8525f6d38e8c3f9589fb10493cc7399ce33080b33db3fb8",
   "source:epistrel.orchestrator.structured.stopping.stop_line": "b4230ef648ba3dc75eef3b654e8809bb3b4b65f529f78a4fc4d389076569daad"
  },
- "revision": 15
+ "revision": 16
 }

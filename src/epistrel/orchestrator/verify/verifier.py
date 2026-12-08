@@ -515,6 +515,10 @@ class VerifyResult:
     copied_from: tuple[int, str] | None = None
     """#1013 (FR-MULTI-8,11): the copied sentence's source, ``(beat, speaker id)``: always
     repaired (``COPIED_LINE``), whatever the disposition."""
+    unknowable: frozenset[str] = frozenset()
+    """#1178, #1181 (ADR-263): the entities the claim's speaker cannot know, as the permission
+    that decided the claim was given them (empty after #649's fiat re-call). A repair's
+    constraint never names one of them."""
 
     @property
     def schedule_kind(self) -> str | None:
@@ -2368,10 +2372,17 @@ class Verifier:
                 present=self.present,
                 channel=channel,
             )
+            unknowable = frozenset()
         anchor = None
         if isinstance(found, Permitted):
             anchor = await self.source.anchor(claim, viewpoint=at.viewpoint, position=at.position)
-        return dataclasses.replace(result, asserter=asserter, permission=found, anchored_to=anchor)
+        return dataclasses.replace(
+            result,
+            asserter=asserter,
+            permission=found,
+            anchored_to=anchor,
+            unknowable=unknowable,
+        )
 
     def _anchors(self, r: VerifyResult, ref: ClaimRef) -> bool:
         """#200: a character's time statement anchors the clock as narration's does when the

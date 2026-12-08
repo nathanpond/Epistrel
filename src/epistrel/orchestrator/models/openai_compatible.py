@@ -36,8 +36,18 @@ exceptions escape as themselves; the Model Access Layer maps them
 (``errors.map_provider_error``), and a 200 that is not a chat completion raises
 ``ProviderGarbage``.
 
+**Streaming** (#1171, #1158): ``complete_stream`` sends the same request with ``stream: true``
+and ``stream_options: {"include_usage": true}`` (``streamed_body``), and yields each content
+delta as the SDK parses it from the SSE ``data:`` lines (``[DONE]`` ends it), then the assembled
+``ModelResult``, the final usage chunk's counts included. The 400 fallbacks above apply as for
+``complete`` (they come before any chunk), except that a 400 naming ``stream`` escapes at once
+(``rejects_stream``): the Model Access Layer remembers it per endpoint and model and sends the
+call whole. The timeout is the same total deadline, over the request and every chunk. Closing
+the iterator early closes the HTTP stream. Under an eval trace the exchange keeps the assembled
+reply, as a whole call's does.
+
 Logs carry the purpose, model, latency and the key's fingerprint only — never prompt or reply
-text (invariant 3).
+text, and never a chunk (invariant 3).
 """
 
 from __future__ import annotations
@@ -45,14 +55,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, cast
 
 import httpx2
 import openai
-from openai.types.chat import ChatCompletion
+from openai import AsyncStream
+from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from pydantic import BaseModel
 
 from epistrel.orchestrator.models import call_trace
@@ -66,6 +78,8 @@ from epistrel.orchestrator.models.adapter import (
     ModelUnavailable,
     ProbeResult,
     Reasoning,
+    StreamItem,
+    StreamUsage,
 )
 from epistrel.orchestrator.models.config import EffectiveConfig, KeyBox, key_fingerprint
 from epistrel.orchestrator.models.errors import ProviderGarbage
@@ -136,6 +150,19 @@ def request_body(
         json_schema["schema"] = schema if wire is None else wire
         body["response_format"] = {"type": "json_schema", "json_schema": json_schema}
     return body
+
+
+STREAM_OPTIONS: dict[str, bool] = {"include_usage": True}
+"""A streamed request's ``stream_options`` (#1171): the last chunk carries the call's usage."""
+
+
+def streamed_body(body: Mapping[str, Any]) -> dict[str, Any]:
+    """``request_body``'s ``body`` as a streamed request (#1171): ``stream: true`` and
+    ``stream_options`` (``STREAM_OPTIONS``); every other key as it is."""
+    out = dict(body)
+    out["stream"] = True
+    out["stream_options"] = dict(STREAM_OPTIONS)
+    return out
 
 
 THINKING_DISABLED: dict[str, str] = {"type": "disabled"}
@@ -213,6 +240,19 @@ def rejects_thinking(exc: openai.BadRequestError) -> bool:
     except TypeError, ValueError:
         body = ""
     return "thinking" in f"{exc.message} {body}".casefold()
+
+
+_STREAM_WORD = re.compile(r"\bstream(?:ing|_options)?\b", re.IGNORECASE)
+
+
+def rejects_stream(exc: openai.BadRequestError) -> bool:
+    """Whether a 400 names ``stream``, ``streaming`` or ``stream_options`` as a word, in its
+    message or JSON body (#1171): an endpoint that does not stream. ``upstream`` is no match."""
+    try:
+        body = json.dumps(exc.body) if exc.body is not None else ""
+    except TypeError, ValueError:
+        body = ""
+    return _STREAM_WORD.search(f"{exc.message} {body}") is not None
 
 
 def rejects_sampling(exc: openai.BadRequestError) -> bool:
@@ -365,17 +405,22 @@ class OpenAICompatibleAdapter:
         finally:
             await self._release(client)
 
-    async def _send(
+    async def _request(
         self,
         client: openai.AsyncOpenAI,
         config: EffectiveConfig,
         messages: Sequence[Message],
         params: ModelParams,
         response_schema: type[BaseModel] | None,
-        secret: str,
         base_url: str,
         model: str,
-    ) -> ModelResult:
+        *,
+        stream: bool = False,
+    ) -> tuple[Any, call_trace.Exchange | None, float, float]:
+        """Send one request, retrying once per 400 the module docstring names; answers the SDK's
+        answer (a ``ChatCompletion``, or with ``stream`` an ``AsyncStream`` of chunks), its
+        trace exchange, when it was sent (``perf_counter``) and its total deadline (loop
+        time). With ``stream``, a 400 naming ``stream`` escapes at once (#1171)."""
         purpose = config.purpose
         effective = config.params.merged(params)
         timeout = effective.timeout or DEFAULT_TIMEOUT_S
@@ -386,7 +431,6 @@ class OpenAICompatibleAdapter:
             if (base_url, model) not in self._no_thinking
             else {}
         )
-        started = time.perf_counter()
         while True:
             body = request_body(
                 model,
@@ -398,18 +442,18 @@ class OpenAICompatibleAdapter:
                 strict=is_anthropic(base_url),
                 extras=extras,
             )
+            if stream:
+                body = streamed_body(body)
             traced = call_trace.exchange(body)
             sent_at = time.perf_counter()
+            deadline = asyncio.get_running_loop().time() + timeout
             try:
-                completion = await _within(
+                answer = await _until(
                     client.chat.completions.create(**sdk_args(body), timeout=timeout),
-                    timeout,
+                    deadline,
                     base_url,
                 )
-                if traced is not None:
-                    traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
-                    traced.response = traced_response(completion)
-                break
+                return answer, traced, sent_at, deadline
             except BaseException as exc:
                 if traced is not None:
                     traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
@@ -418,6 +462,8 @@ class OpenAICompatibleAdapter:
                     raise
                 if rejects_grammar_size(exc.message):
                     raise  # #1009: the schema, not a body setting; structured_call falls back
+                if stream and rejects_stream(exc):
+                    raise  # #1171: the Model Access Layer sends the call whole
                 if extras and rejects_extra(exc, tuple(extras)):
                     self._no_thinking.add((base_url, model))
                     extras = {}
@@ -437,6 +483,26 @@ class OpenAICompatibleAdapter:
                 self._legacy_max_tokens.add(base_url)
                 legacy = True
                 continue
+
+    async def _send(
+        self,
+        client: openai.AsyncOpenAI,
+        config: EffectiveConfig,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[BaseModel] | None,
+        secret: str,
+        base_url: str,
+        model: str,
+    ) -> ModelResult:
+        purpose = config.purpose
+        started = time.perf_counter()
+        completion, traced, sent_at, _ = await self._request(
+            client, config, messages, params, response_schema, base_url, model
+        )
+        if traced is not None:
+            traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
+            traced.response = traced_response(completion)
         latency_ms = round((time.perf_counter() - started) * 1000)
         # A 200 whose body is not a chat completion (an HTML page, ``{}``, no choices) is
         # garbage, not an empty answer.
@@ -467,6 +533,73 @@ class OpenAICompatibleAdapter:
             key_fingerprint(secret),
         )
         return result
+
+    async def complete_stream(
+        self,
+        purpose: str,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[BaseModel] | None = None,
+    ) -> AsyncGenerator[StreamItem]:
+        """``complete`` as a stream (#1171, the module docstring): the text deltas, any usage a
+        chunk reports before the end, then the assembled ``ModelResult``."""
+        config = await self._resolve(purpose)
+        if config.base_url is None or config.model is None:
+            raise ModelUnavailable(purpose, "not_configured")
+        if config.api_key_ciphertext is None:
+            raise ModelUnavailable(purpose, "no_api_key")
+        base_url, model = config.base_url, config.model
+        secret = self._keybox.decrypt(config.api_key_ciphertext, purpose=purpose)
+        client = await self._acquire(config, base_url, secret.get_secret_value())
+        try:
+            started = time.perf_counter()
+            answer, traced, sent_at, deadline = await self._request(
+                client.sdk, config, messages, params, response_schema, base_url, model, stream=True
+            )
+            if not isinstance(answer, AsyncStream):
+                raise ProviderGarbage(f"{purpose}: the response is not a stream")
+            stream = cast(AsyncStream[ChatCompletionChunk], answer)
+            assembly = _Assembly(model)
+            finished = False
+            try:
+                while True:
+                    try:
+                        chunk = await _until(anext(stream), deadline, base_url)
+                    except StopAsyncIteration:
+                        break
+                    delta, usage = assembly.add(purpose, chunk)
+                    if delta:
+                        yield delta
+                    if usage is not None:
+                        yield usage
+                latency_ms = round((time.perf_counter() - started) * 1000)
+                result = assembly.result(purpose, latency_ms)
+                finished = True
+                if traced is not None:
+                    traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
+                    traced.response = assembly.traced()
+                log.info(
+                    "model call purpose=%s model=%s latency_ms=%d key=%s streamed=true",
+                    purpose_label(purpose),
+                    result.model,
+                    latency_ms,
+                    key_fingerprint(secret.get_secret_value()),
+                )
+                yield result
+            except BaseException as exc:
+                if traced is not None and not finished:
+                    traced.latency_ms = round((time.perf_counter() - sent_at) * 1000)
+                    traced.response = assembly.traced()
+                    traced.error = (
+                        {"type": "cancelled"}
+                        if isinstance(exc, GeneratorExit | asyncio.CancelledError)
+                        else call_trace.error_of(exc)
+                    )
+                raise
+            finally:
+                await stream.close()  # #1171: an early close ends the HTTP stream
+        finally:
+            await self._release(client)
 
     async def probe(self, purpose: str) -> ProbeResult:
         """Protocol compatibility for ``purpose``'s endpoint: ``GET /models`` answers with a
@@ -523,7 +656,13 @@ async def _within[T](call: Awaitable[T], seconds: float, base_url: str) -> T:
     """``call`` under a total deadline of ``seconds`` (#1120): the SDK's ``timeout`` is
     httpx's per-read one, which a server that keeps trickling bytes never trips. Expiry raises
     the SDK's ``APITimeoutError``, as its own timeout does."""
-    deadline = asyncio.timeout(seconds)
+    return await _until(call, asyncio.get_running_loop().time() + seconds, base_url)
+
+
+async def _until[T](call: Awaitable[T], when: float, base_url: str) -> T:
+    """``call`` under the total deadline ``when`` (the event loop's clock): ``_within``'s
+    bound, which a stream's request and each of its chunks share (#1171)."""
+    deadline = asyncio.timeout_at(when)
     try:
         async with deadline:
             return await call
@@ -534,10 +673,95 @@ async def _within[T](call: Awaitable[T], seconds: float, base_url: str) -> T:
         raise openai.APITimeoutError(request=request) from None
 
 
+@dataclass(eq=False)
+class _Assembly:
+    """A streamed reply put together from its chunks (#1171): the content deltas, the refusal,
+    the finish reason, and the usage the last chunk carries."""
+
+    model: str
+    parts: list[str] = field(default_factory=list)
+    refusal: list[str] = field(default_factory=list)
+    finish_reason: str | None = None
+    choices: int = 0
+    chunks: int = 0
+    seen_model: str | None = None
+    request_id: str | None = None
+    reported_version: str | None = None
+    usage: Any = None
+
+    def add(self, purpose: str, chunk: object) -> tuple[str, StreamUsage | None]:
+        """Take one chunk: its content delta (``""`` when none) and the usage it carries."""
+        if not isinstance(chunk, ChatCompletionChunk):
+            raise ProviderGarbage(f"{purpose}: a stream chunk is not a chat completion chunk")
+        self.chunks += 1
+        self.seen_model = chunk.model or self.seen_model
+        self.request_id = chunk.id or self.request_id
+        self.reported_version = getattr(chunk, "system_fingerprint", None) or self.reported_version
+        delta = ""
+        for choice in chunk.choices:
+            if choice.index != 0:
+                continue
+            self.choices += 1
+            if choice.delta.content:
+                delta = choice.delta.content
+                self.parts.append(delta)
+            if choice.delta.refusal:
+                self.refusal.append(choice.delta.refusal)
+            if choice.finish_reason is not None:
+                self.finish_reason = choice.finish_reason
+        if chunk.usage is None:
+            return delta, None
+        self.usage = chunk.usage
+        return delta, StreamUsage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+
+    def result(self, purpose: str, latency_ms: int) -> ModelResult:
+        """The assembled answer, as ``_send`` builds a whole one's."""
+        if not self.choices:
+            raise ProviderGarbage(f"{purpose}: the stream carried no completion")
+        usage = self.usage
+        return ModelResult(
+            text="".join(self.parts),
+            finish_reason=self.finish_reason,
+            refused=bool(self.refusal),
+            model=self.seen_model or self.model,
+            latency_ms=latency_ms,
+            tokens_in=usage.prompt_tokens if usage is not None else None,
+            tokens_out=usage.completion_tokens if usage is not None else None,
+            cost=reported_cost(usage),
+            request_id=self.request_id,
+            reported_version=self.reported_version,
+            reasoning_tokens=reasoning_tokens(usage),
+        )
+
+    def traced(self) -> dict[str, Any]:
+        """``traced_response``'s fields for the reply so far, plus ``streamed`` and the number
+        of ``chunks`` (an eval run's call trace only, #737)."""
+        usage = self.usage
+        details = getattr(usage, "completion_tokens_details", None) if usage is not None else None
+        text = "".join(self.parts)
+        return {
+            "text": text,
+            "text_len": len(text),
+            "finish_reason": self.finish_reason,
+            "refusal": "".join(self.refusal) or None,
+            "tokens_in": usage.prompt_tokens if usage is not None else None,
+            "tokens_out": usage.completion_tokens if usage is not None else None,
+            "completion_tokens_details": details.model_dump(exclude_none=True)
+            if details is not None
+            else None,
+            "request_id": self.request_id,
+            "reported_version": self.reported_version,
+            "model": self.seen_model or self.model,
+            "streamed": True,
+            "chunks": self.chunks,
+        }
+
+
 __all__ = [
     "DEEPSEEK_HOST",
     "EXTRA_BODY_KEYS",
     "OPENROUTER_HOST",
+    "STREAM_OPTIONS",
     "THINKING_DISABLED",
     "OpenAICompatibleAdapter",
     "provider_headers",
@@ -547,10 +771,12 @@ __all__ = [
     "reasoning_unmapped",
     "rejects_extra",
     "rejects_sampling",
+    "rejects_stream",
     "rejects_thinking",
     "reported_cost",
     "request_body",
     "sdk_args",
     "sends_thinking",
+    "streamed_body",
     "traced_response",
 ]

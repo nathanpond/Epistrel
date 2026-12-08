@@ -6,6 +6,14 @@ completion for a purpose and returns a ``ModelResult``. Two implementations ship
 ``StubAdapter`` (deterministic, for tests). ``EPISTREL_MODEL_ADAPTER`` picks one; nothing in
 ``epistrel.core`` knows which.
 
+**Streaming** (#1171, #1158) is opt-in: an adapter that can stream also implements
+``StreamingAdapter.complete_stream``, an async iterator of the reply's text deltas (``str``),
+any usage the stream reports before its end (``StreamUsage``), and last the assembled
+``ModelResult``, whose ``text`` is the deltas joined. Both shipped adapters implement it; the
+Model Access Layer detects it with ``isinstance`` and sends any other adapter's calls whole
+(``ModelAccessLayer.send_stream``). Deltas are story text: they never reach a log or a metric
+(invariant 3).
+
 Transport failures surface as the SDK's own exception types from both adapters;
 ``ModelAccessLayer`` maps every one to a ``ModelError`` (``errors.map_provider_error``).
 """
@@ -13,8 +21,9 @@ Transport failures surface as the SDK's own exception types from both adapters;
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
@@ -135,6 +144,36 @@ class ModelResult(BaseModel):
     (``usage.completion_tokens_details.reasoning_tokens``)."""
 
 
+@dataclass(frozen=True, slots=True)
+class StreamUsage:
+    """Token counts a stream reported before its end (#1171): a provider that sends usage on
+    every chunk, or the stub. The Model Access Layer records them on a stream the consumer
+    stopped early; the end's ``ModelResult`` carries the final counts."""
+
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+
+type StreamItem = str | StreamUsage | ModelResult
+"""What ``StreamingAdapter.complete_stream`` yields: a non-empty text delta, usage so far, or
+(last, once) the assembled result."""
+
+type StreamOutcome = Literal["used", "fallback", "unsupported"]
+"""How a streamed call came (#1171): ``used`` (it streamed, or a held answer was replayed as
+chunks), ``fallback`` (the endpoint refused ``stream`` with a 400 naming it, now or earlier at
+this ``config_revision``, so the call was sent whole) or ``unsupported`` (the adapter cannot
+stream, or the structured mode is parse-validate-retry: sent whole)."""
+
+
+@dataclass(frozen=True, slots=True)
+class StreamedCall:
+    """The end of ``ModelAccessLayer.send_stream`` (#1171): the answer exactly as ``send``
+    would have returned it (the chunks before it join to its ``text``), and how it came."""
+
+    result: ModelResult
+    stream: StreamOutcome
+
+
 class UnknownPurpose(InvalidRequest):
     """A call named a purpose that is not delivered. ``details.reason``: ``unknown`` or
     ``reserved`` (with ``milestone``)."""
@@ -193,6 +232,23 @@ class ModelAdapter(Protocol):
     async def aclose(self) -> None: ...
 
 
+@runtime_checkable
+class StreamingAdapter(ModelAdapter, Protocol):
+    """A transport that can also stream a completion (#1171). ``complete_stream`` sends the
+    same request as ``complete`` with ``stream`` on, and yields ``StreamItem``s: text deltas as
+    they arrive, then the assembled ``ModelResult`` (the same fields ``complete`` returns).
+    Failures escape as the SDK's exception types, as from ``complete``, before or between
+    chunks. Closing the iterator early (``aclose``) closes the HTTP stream."""
+
+    def complete_stream(
+        self,
+        purpose: str,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[BaseModel] | None = None,
+    ) -> AsyncGenerator[StreamItem]: ...
+
+
 __all__ = [
     "DEFAULT_TIMEOUT_S",
     "EVAL_CASE_HEADER",
@@ -209,6 +265,11 @@ __all__ = [
     "ModelUnavailable",
     "ProbeResult",
     "Reasoning",
+    "StreamItem",
+    "StreamOutcome",
+    "StreamUsage",
+    "StreamedCall",
+    "StreamingAdapter",
     "UndeclaredInput",
     "UnknownPurpose",
     "eval_case_of",

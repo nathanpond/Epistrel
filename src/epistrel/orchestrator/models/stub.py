@@ -52,6 +52,18 @@ the request's hash; the age repair answers 40 for each character it names). With
 render's default ``say`` also declares one of those claims on its share of the renders, chosen
 by the request's hash (``with_render_claims``), so verification, permission and repair run
 under load.
+
+**Streaming** (#1171): ``complete_stream`` answers what ``complete`` would, as chunks: an answer
+queued with ``script_stream(purpose, chunks, delay_s=0.0)`` comes in exactly those chunks, each
+after its own delay (a ``(text, seconds)`` pair) or ``delay_s``; any other answer in chunks of
+``stream_chunk_chars`` characters, ``stream_delay_s`` apart. ``complete`` answers a
+``script_stream`` answer whole (its chunks joined), so one script serves both paths. The usage
+(``StreamUsage``) comes first, then the chunks, then the ``ModelResult`` ``complete`` returns.
+``refuse_streaming(purpose=None)`` makes ``complete_stream`` (for ``purpose``, or every one)
+raise the SDK's 400 naming ``stream``, as an endpoint that does not stream; the fault
+``stream_cut`` sends half the chunks, then fails as ``connection`` (``complete`` fails at once).
+A queued fault or latch applies before the first chunk. Each call is recorded in ``calls`` with
+``streamed`` set.
 """
 
 from __future__ import annotations
@@ -64,7 +76,7 @@ import re
 import types
 import typing
 from collections import defaultdict, deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Annotated, Any, Literal
@@ -81,6 +93,8 @@ from epistrel.orchestrator.models.adapter import (
     ModelParams,
     ModelResult,
     ProbeResult,
+    StreamItem,
+    StreamUsage,
     eval_case_of,
 )
 from epistrel.orchestrator.models.registry import DELIVERED, IMPORTANCE_SCORING
@@ -110,6 +124,7 @@ type FaultKind = Literal[
     "refusal",
     "length",
     "hang",
+    "stream_cut",
 ]
 FAULT_KINDS: tuple[FaultKind, ...] = typing.get_args(FaultKind.__value__)
 RETRY_AFTER = "2"
@@ -127,6 +142,19 @@ class StubCall:
     fields: tuple[str, ...] | None
     model: str
     response_schema: str | None
+    streamed: bool = False
+    """#1171: the call came through ``complete_stream``."""
+
+
+class _Chunked(str):
+    """A ``script_stream`` answer: the text, with the chunks and delays it streams in."""
+
+    plan: tuple[tuple[str, float], ...]
+
+    def __new__(cls, plan: Sequence[tuple[str, float]]) -> _Chunked:
+        made = super().__new__(cls, "".join(text for text, _ in plan))
+        made.plan = tuple(plan)
+        return made
 
 
 @dataclass
@@ -255,7 +283,7 @@ def _fault_error(kind: FaultKind) -> Exception | None:
     request = httpx2.Request("POST", STUB_URL)
     if kind == "timeout":
         return openai.APITimeoutError(request=request)
-    if kind == "connection":
+    if kind in ("connection", "stream_cut"):
         return openai.APIConnectionError(request=request)
     if kind == "http_500":
         response = httpx2.Response(500, request=request)
@@ -316,11 +344,32 @@ class StubAdapter:
         ``tokens_out`` counts both."""
         self.fault_hook: Callable[[str], FaultKind | None] | None = None
         """Consulted on every call with no queued fault (chaos tests draw faults at random)."""
+        self.stream_chunk_chars = 16
+        """#1171: the size of an unscripted streamed answer's chunks."""
+        self.stream_delay_s = 0.0
+        """#1171: the delay before each chunk of an unscripted streamed answer."""
+        self._stream_refused: set[str | None] = set()
 
     # -- test controls --------------------------------------------------------------------
 
     def script(self, purpose: str, responses: Iterable[str]) -> None:
         self._scripts[purpose].extend(responses)
+
+    def script_stream(
+        self, purpose: str, chunks: Iterable[str | tuple[str, float]], *, delay_s: float = 0.0
+    ) -> None:
+        """Queue one answer that streams in ``chunks`` (#1171): each a text, sent ``delay_s``
+        after the one before, or a ``(text, seconds)`` pair with its own delay. ``complete``
+        answers it whole. Queued with ``script``'s answers, in order."""
+        plan = [(c, delay_s) if isinstance(c, str) else (c[0], float(c[1])) for c in chunks]
+        if not plan or any(not text for text, _ in plan):
+            raise ValueError("a streamed answer needs at least one chunk, and no empty one")
+        self._scripts[purpose].append(_Chunked(plan))
+
+    def refuse_streaming(self, purpose: str | None = None) -> None:
+        """Answer ``complete_stream`` for ``purpose`` (every purpose for ``None``) with the
+        SDK's 400 naming ``stream`` (#1171)."""
+        self._stream_refused.add(purpose)
 
     def when(
         self, substring: str | tuple[str, ...], response: str, purpose: str | None = None
@@ -397,6 +446,9 @@ class StubAdapter:
         self.reported_version = None
         self.listed_version = None
         self.listings = 0
+        self.stream_chunk_chars = 16
+        self.stream_delay_s = 0.0
+        self._stream_refused.clear()
 
     # -- the adapter ----------------------------------------------------------------------
 
@@ -472,6 +524,20 @@ class StubAdapter:
         params: ModelParams,
         response_schema: type[BaseModel] | None = None,
     ) -> ModelResult:
+        result, _, _ = await self._reply(purpose, messages, params, response_schema)
+        return result
+
+    async def _reply(
+        self,
+        purpose: str,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[BaseModel] | None,
+        *,
+        streamed: bool = False,
+    ) -> tuple[ModelResult, tuple[tuple[str, float], ...] | None, bool]:
+        """One answer: the result, a ``script_stream`` answer's chunks (``None`` otherwise) and
+        whether a ``stream_cut`` fault cuts its stream (#1171)."""
         model = await self._model(purpose)
         self.calls.append(
             StubCall(
@@ -481,6 +547,7 @@ class StubAdapter:
                 fields=REQUEST_FIELDS.get(),
                 model=model,
                 response_schema=response_schema.__name__ if response_schema else None,
+                streamed=streamed,
             )
         )
         latch = self._latches.get(purpose)
@@ -489,6 +556,12 @@ class StubAdapter:
             await latch.released.wait()
         if self.latency_s:
             await asyncio.sleep(self.latency_s)
+        if streamed and (purpose in self._stream_refused or None in self._stream_refused):
+            response = httpx2.Response(400, request=httpx2.Request("POST", STUB_URL))
+            body = {"error": {"message": "stream is not supported for this model"}}
+            raise openai.BadRequestError(
+                "stub: stream is not supported", response=response, body=body
+            )
         digest = canonical_digest(purpose, messages, params)
         if self.nondeterministic:
             digest = hashlib.sha256(digest.encode() + os.urandom(16)).hexdigest()
@@ -499,7 +572,8 @@ class StubAdapter:
         kind = self._faults[queue].popleft() if self._faults[queue] else None
         if kind is None and self.fault_hook is not None:
             kind = self.fault_hook(purpose)
-        if kind is not None:
+        cut = streamed and kind == "stream_cut"
+        if kind is not None and not cut:
             error = _fault_error(kind)
             if error is not None:
                 raise error
@@ -515,12 +589,14 @@ class StubAdapter:
             text = self._answer(purpose, messages, digest, response_schema)
             if finish_reason == "length":
                 text = text[: len(text) // 2]
+        plan = text.plan if isinstance(text, _Chunked) else None
         hidden = self.hidden_tokens.get(purpose, 0)
         if hidden and params.max_tokens is not None:
             visible = max(params.max_tokens - hidden, 0)
             if len(text) // 4 > visible:
-                text, finish_reason = text[: visible * 4], "length"
-        return ModelResult(
+                text, finish_reason, plan = text[: visible * 4], "length", None
+        text = str(text)
+        result = ModelResult(
             text=text,
             finish_reason=finish_reason,
             refused=refused,
@@ -532,6 +608,35 @@ class StubAdapter:
             request_id=f"stub-{digest[:24]}",
             reported_version=self.reported_version,
         )
+        return result, plan, cut
+
+    async def complete_stream(
+        self,
+        purpose: str,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[BaseModel] | None = None,
+    ) -> AsyncGenerator[StreamItem]:
+        """``complete``'s answer as chunks (#1171, the module docstring)."""
+        result, plan, cut = await self._reply(
+            purpose, messages, params, response_schema, streamed=True
+        )
+        if plan is None:
+            size = max(1, self.stream_chunk_chars)
+            text = result.text
+            plan = tuple(
+                (text[i : i + size], self.stream_delay_s) for i in range(0, len(text), size)
+            )
+        yield StreamUsage(tokens_in=result.tokens_in)
+        if cut:
+            plan = plan[: len(plan) // 2]
+        for chunk, delay in plan:
+            if delay:
+                await asyncio.sleep(delay)
+            yield chunk
+        if cut:
+            raise openai.APIConnectionError(request=httpx2.Request("POST", STUB_URL))
+        yield result
 
     async def probe(self, purpose: str) -> ProbeResult:
         """The stub speaks the protocol: it lists its configured model and completes once

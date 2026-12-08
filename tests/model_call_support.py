@@ -41,7 +41,10 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   (``structured.stopping.stop_line``, ``due_lines``) and the outcome step's constraints
   (``structured.staged.lines``). #1145 added the steer fitting #1122 built: which queued steers
   reach the narrator (``directives.fit_steers``) and where a cut one ends
-  (``directives.cut_at_word``). Not covered: the "Author direction" steer f-string inline in
+  (``directives.cut_at_word``). #1171 added the streamed request's body
+  (``openai_compatible.streamed_body``: ``stream`` and ``stream_options`` over
+  ``request_body``'s), with no bump: nothing streamed before it. Not covered: the "Author
+  direction" steer f-string inline in
   ``commit.directed.prepare`` (a database-reading coroutine whose hash would move on every
   unrelated edit), beat text the engine writes rather than sends (``structured.staged``'s
   ``deterministic_texts``, ``structured.simultaneous.attempt_text``), and error messages.
@@ -151,6 +154,7 @@ SOURCES = (
     "epistrel.orchestrator.models.openai_compatible.sends_thinking",
     "epistrel.orchestrator.models.openai_compatible.sdk_args",
     "epistrel.orchestrator.models.openai_compatible.reasoning_extras",  # #1120
+    "epistrel.orchestrator.models.openai_compatible.streamed_body",  # #1171
     "epistrel.orchestrator.models.provider_schema.reasoning_endpoint",
     "epistrel.orchestrator.models.structured.with_headroom",
     "epistrel.orchestrator.compose.compose.polish_params",

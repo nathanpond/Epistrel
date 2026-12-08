@@ -262,7 +262,10 @@ Results so far (NFR-PERF-9 is judged on the pooled p50 excluding the stress case
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-07 | round 29 + the scenario harness | 2,826 | 5,291 | 4,906 | 4,128 | 4,036 | 4,710 | 4,707 / 5,905 | — | 0.093 | miss |
 | 2026-12-08 | `5170603c` (#1164 early delivery) | 2,584 | 3,090 | 3,790 | 2,566 | 3,885 | 4,857 | 3,790 / 6,347 | 8 / 20 | 0.089 | miss |
+| 2026-12-08 | round 32 (#1167 opener steer) | 3,269 | 3,993 | 1,896 | 3,102 | 3,156 | 5,642 | 3,407 / 5,643 | 9 / 20 | 0.088 | meets |
+| 2026-12-08 | round 32 (#1167), confirm | 4,395 | 7,041 | 3,905 | 4,847 | 3,948 | 3,850 | 4,847 / 8,617 | 10 / 20 | 0.089 | miss |
 
+- The #1167 opener steer did not change how often the first beat leads: 19 of 40 turns over its two runs, against 8 of 20 before it; 21 first beats still needed extraction. Pooled over both runs the p50 is 4,256 ms. The two runs differ by 1.4 s, so a single 20-turn run cannot settle a difference of a few hundred milliseconds. The owner kept the steer (2026-12-08); it shortens the first beat, which streaming (#1158) would use.
 - On the `5170603c` run the turns that delivered a lead had their first line at a median of about 2.9 s; in the 8 turns whose speaker's first beat was flagged for extraction (possession, quantity or transfer 5, uncovered_mention 4, time 1) it was about 5.7 s; in 4 the first beat failed verification and needed repair.
 
 How to run it (paid, by hand only; never in CI):

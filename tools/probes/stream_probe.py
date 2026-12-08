@@ -276,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     api_key = os.environ.get(args.api_key_env, "")
     if not api_key:
-        print(f"refused: ${args.api_key_env} is not set")
+        print("refused: the API key variable named by --api-key-env is not set")
         return 2
     reports = [asyncio.run(probe(args, case, api_key)) for case in cases]
     print(json.dumps(reports, indent=1))

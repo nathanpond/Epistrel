@@ -651,8 +651,9 @@
   "source:epistrel.orchestrator.structured.pipeline._steering": "fff8ed1ffae9e44eda5be9def65cd81c0058543bd5aa87868eee57712902c201",
   "source:epistrel.orchestrator.structured.prompt.working_line": "2d733360cfb126bdb32d02959f978a4760bfd91f2c15aa383022f04600f5316a",
   "source:epistrel.orchestrator.structured.render.AgeMatch.correction": "d4f27b74aef2fef2c6b19c56d6d689b074b61a2d1b1b55184e31af5da5f9fc9a",
-  "source:epistrel.orchestrator.structured.render.RenderedBeats._structure": "3775b55865022119b085a2629cadaaa4685eec97652b866861693c998620c21f",
+  "source:epistrel.orchestrator.structured.render.RenderedBeats._structure": "481843e9700b2afc53e2d58e0bd690aaab1fb7b6a7f9899b442321eeed7fe2a5",
   "source:epistrel.orchestrator.structured.render._steps_structure": "e769fd7a1dc36e38a5e082d6ccb11be25bcb40604b69c97161a5d72cb467447d",
+  "source:epistrel.orchestrator.structured.render.beat_errors": "77c1d459c91a8dc987b8b636879dfe21a3e321e26a6882e48d64c7748ecaf0ac",
   "source:epistrel.orchestrator.structured.render.cast_remedy": "b92bb53574d421f0e35bf266b63155c9297bd5b2f3ecf915b2b0466cb51ae709",
   "source:epistrel.orchestrator.structured.render.length_line": "eea81580aace69d9426e3fa7722230650cdceb1b6d22cf292e25d5ad2c86e241",
   "source:epistrel.orchestrator.structured.render.render_params": "6e673767c52e1c8812109c366c71463760c8487056ef4a744929cdf7f2369b64",
@@ -660,5 +661,5 @@
   "source:epistrel.orchestrator.structured.stopping.due_lines": "15f6bbcdc1ec4aa3e8525f6d38e8c3f9589fb10493cc7399ce33080b33db3fb8",
   "source:epistrel.orchestrator.structured.stopping.stop_line": "b4230ef648ba3dc75eef3b654e8809bb3b4b65f529f78a4fc4d389076569daad"
  },
- "revision": 14
+ "revision": 15
 }

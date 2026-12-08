@@ -28,7 +28,8 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   as dropping ``LENGTH_FACTOR`` from ``polish_params``, changes its hash. #1064 added the
   prompt-assembly functions that join steering text (``directives.steering_line``,
   ``structured.pipeline._steering``) and the beat validator whose correction text a retry
-  sends (``structured.render.RenderedBeats._structure``). #1082 added the repair ladder's
+  sends (``structured.render.RenderedBeats._structure``; #1172 moved its per-beat rules,
+  unchanged, to ``structured.render.beat_errors``, guarded with it). #1082 added the repair ladder's
   constraint builder (``repair.ladder.RepairLadder._constraint``), whose f-strings are the
   constraint lines a ``regeneration`` call sends. #1064 (round 19) added the rest found by a
   sweep for functions under ``epistrel.orchestrator`` that build prompt text from literals:
@@ -164,6 +165,7 @@ SOURCES = (
     "epistrel.orchestrator.directives.steering_line",
     "epistrel.orchestrator.structured.pipeline._steering",
     "epistrel.orchestrator.structured.render.RenderedBeats._structure",
+    "epistrel.orchestrator.structured.render.beat_errors",  # #1172
     "epistrel.orchestrator.repair.ladder.RepairLadder._constraint",
     "epistrel.orchestrator.structured.pipeline._fixed_steering",
     "epistrel.orchestrator.structured.pipeline._fitted_steers",

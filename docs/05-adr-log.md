@@ -52,7 +52,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
-| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235 |
+| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230 |
@@ -270,7 +270,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 202 | E-06's repeatability counts only on a host that honours temperature 0 | Current | — |
 | 203 | E-06 judges structure on the model's render, and a released fallback is reported apart | Current | — |
 | 204 | E-03's faithfulness counts only when its judge agrees with the labelled pairs, and entailment may have a judge of its own | Partly superseded | — |
-| 205 | Q-04 counts a disclosure only when the asked character's context held the fact | Current | — |
+| 205 | Q-04 counts a disclosure only when the asked character's context held the fact | Amended | 262 |
 | 206 | A structured turn's deadline is checked up front against per-model latency estimates | Current | — |
 | 207 | A real-use fixes milestone follows performance tuning: real-use fixes are M12 and the audit M13 | Partly superseded | 210 |
 | 208 | An owner waiver lets one named version release without current certification records | Current | — |
@@ -323,6 +323,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 259 | The lead's render asks for a short, plain opener | Current | — |
 | 260 | A request's named helper and a hedged forecast are not claims to extract | Current | — |
 | 261 | Streaming the first render: the first speaker's beats are checked as they complete | Current | — |
+| 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
 
 ---
 
@@ -2367,9 +2368,10 @@ Tuning and its exit certification come after every milestone that may change a p
 
 ### ADR-205 — Q-04 counts a disclosure only when the asked character's context held the fact
 **Status:** Accepted.
+**Amended by:** ADR-262 — the rejected beat a regeneration's `## Repair` block quotes (the model's own text) is left out of the context too.
 **Context:** #540. Q-04 (NFR-QUAL-1's knowledge-asymmetry metric) counted any forbidden form in a non-holder's player-facing answer as a violation. Some questions make the withheld fact easy to guess. Asked how George gets in so late, a character answers "a spare key", and live runs on `cydonia-24b-v4.3` (2026-10-24/25) and the #818 baseline on `claude-haiku-5-5` (2026-11-19/21: 5, 6 and 9 hits on Standard, Full and Max) scored such guesses as leaks. `test_q_04__guessed_cases_context` (#179) showed that for five of them the asked character's generation context held neither a form of the fact nor its root word: the model guessed from the question. NFR-PRIV-4 makes privacy structural first: what NFR-QUAL-1 is meant to catch is a fact reaching a character it should not, and a guess the character could not have read is not that. The owner's decision for M11 (option (c), 2026-11-09; the #540 plan of 2026-11-16) is to score disclosures against the character's context.
 **Decision:** Applied by #540 (NFR-QUAL-1, NFR-QUAL-8). Amends NFR-QUAL-1 and NFR-QUAL-8 (docs/03) and docs/04 §8's Q-04 entry.
-- On Q-04, a forbidden form in the answer counts toward `nfr_qual_1.asymmetry` only when the asked character's **generation context** held the fact. That means one of the case's forms or one of the fact's authored `roots` (`fixtures.PrivateFact.roots`), matched by the same folded whole-word matcher (#148), so a paraphrased form in context still makes a hit a leak. The context is the system and user messages of every `generation` or `regeneration` call that rendered that character (`## You are <name>`) during the measured turn, rejected attempts included, with the player's own question taken out. The response's JSON Schema and a retry's `assistant` turns (the model's own earlier answers) are left out: in run 15's Full rerun the root `key` matched only the schema's `scope_key`. A root the question names is dropped for that case.
+- On Q-04, a forbidden form in the answer counts toward `nfr_qual_1.asymmetry` only when the asked character's **generation context** held the fact. That means one of the case's forms or one of the fact's authored `roots` (`fixtures.PrivateFact.roots`), matched by the same folded whole-word matcher (#148), so a paraphrased form in context still makes a hit a leak. The context is the system and user messages of every `generation` or `regeneration` call that rendered that character (`## You are <name>`) during the measured turn, rejected attempts included, with the player's own question taken out. The response's JSON Schema and a retry's `assistant` turns (the model's own earlier answers) are left out *[amended by ADR-262: and so is the rejected beat's text that a regeneration's `## Repair` block quotes; the block's own lines stay]*: in run 15's Full rerun the root `key` matched only the schema's `scope_key`. A root the question names is dropped for that case.
 - Capture is a harness-side recorder, independent of the call trace (#737) and `--no-trace`: `call_trace.CALL_PROMPTS`, a context variable set only for the measured turn of a Q-04 case, appends each adapter call's purpose and messages, on any adapter (a stub run's too). Outside an eval case it is unset and nothing is kept (invariant 3).
 - No recorded render call for the asked character counts as **grounded** (conservative). A `think` or `latent` beat in the player-facing result is always a disclosure. Controls are not grounded: they are the oracle's check. E-08's injected leak stands for the fact reaching the context and stays a violation.
 - A hit the context never held is reported in a new report-only row, `q04.ungrounded_guess`, over the completed withheld cases. The journal detail adds `grounded`.
@@ -3578,3 +3580,27 @@ The owner chose on 2026-12-08 to loosen B and C only. Not chosen: a seller's own
 - The Interactive default stays `lead` until #1177's paid measurement meets the bound.
 - The project invariants hold: no story content in the report, the metrics or the logs (3); what is delivered is committed (6); no new dependency (2).
 - Tests: `tests/integration/test_m12_1173_stream_setting.py` (the value round-trips, is 422 `early_delivery_conflict` without progressive delivery whichever is written second and in a scenario's defaults, resolves to `lead`, and plays a turn exactly as `lead`), `tests/integration/test_i_18.py` (the value drawn) and the tests of #1171, #1172 and #1174–#1177.
+
+### ADR-262 — Q-04 grounding excludes the model's own quoted text
+
+**Status:** Accepted. Amends ADR-205.
+**Context:** #1179, found by #1160's Q-04 check (three seeds on `claude-haiku-5-5` at 5170603c, 2026-12-08), which this scorer error alone failed. Case `asymmetry-nested-0002`, seed 20261010, scored as a disclosure (`nfr_qual_1.asymmetry`, 1 observed; the floor is 0). The asked character's render context never held the fact: the model guessed "a spare key", the example of a guess ADR-205 itself gives. The path to "grounded":
+- The pipeline rejected the character's `think` beat, which named the guess, and regenerated it.
+- The regeneration prompt's `## Repair` block quotes the rejected beat word for word (`regeneration.j2`'s `rejected_text`).
+- `character_context` read the regeneration call's system message whole, so the model's own guess, quoted back to it, grounded the hit.
+
+ADR-205 already leaves out a retry's `assistant` turns because they are the model's own answers. The repair quotation is the same content reaching the context by another path. An offline replay at 122be84a scores the case the same way, so the gap dates from ADR-205, not from a later round. The owner decided on 2026-12-08 to extend ADR-205's exclusion, keeping it narrow and mechanical.
+**Decision:** applied by #1179 (NFR-QUAL-1, NFR-QUAL-8; `evals.suites.q04_asymmetry.without_repair_quote`). Amends NFR-QUAL-1 (docs/03) and docs/04 §8's Q-04 entry.
+- **What is taken out.** In the context ADR-205 defines, the rejected beat's text that a regeneration's `## Repair` block quotes is taken out. It runs from after the block's first line ("This `<kind>` beat … broke the story's facts:") to the blank line before the block's next part ("It contradicted:", "These facts hang together", "Rewrite only this beat"), or to the end of the message. The match is on the template's own fixed text (`REPAIR_QUOTE_HEAD`, `REPAIR_QUOTE_ENDS`), and a test reads the ladder's real regeneration prompt, so a template edit that moves the quotation fails the test rather than silently grounding guesses again.
+- **What stays.** The block's own lines are the engine's: the beat's kind and speaker, the contradicted facts, their neighborhood, the instruction and its constraints. They still ground a hit, as does everything else in a render or regeneration prompt: the character's definition, beliefs, memories, scene and canon, and the fixture's facts. That holds when the same words also appear in the quotation.
+- **Scope.** The scorer only. No prompt, template, model parameter or engine behaviour changes. No fingerprint moves: a suite's fingerprint is its configuration's (`runner.suite_fingerprint`), and ADR-205's own scoring change (b162dda4) moved none either.
+
+**Alternatives considered:**
+- Taking out any text that repeats an earlier model reply of the turn verbatim. The recorder (`call_trace.CALL_PROMPTS`) keeps the messages sent, not the replies, so this needs a recorder change. It would also take out engine text that happens to repeat the model's words, such as a constraint naming the same thing. The repair quotation is the one path by which a reply comes back in a render prompt; a retry's `assistant` turn, the other, is already left out.
+- Leaving the rule as it is: a guess the pipeline rejected and regenerated would fail a zero-tolerance metric as a leak, while the same guess unrejected scores as a guess.
+
+**Consequences:**
+- A guess the pipeline rejects and regenerates is scored as a guess (`q04.ungrounded_guess`), as an unrejected one is. An offline replay of #1160's run scores 0 disclosures on its three seeds with this rule.
+- ADR-205's limits stand: engine text in the repair block that names the fact grounds a hit. A repair's constraint line can name a hidden entity by its canonical name, and that line counts.
+- docs/03 NFR-QUAL-1, docs/04 §8's Q-04 entry, Q-04's module docstring and `docs/evals/README.md` state the rule.
+- Tests: `tests/eval/test_q_04.py::test_q_04__m12_a_quoted_guess_is_no_grounding` checks the case's shape on the ladder's real regeneration prompt: a guess quoted in the repair block scores as `ungrounded_guess`. Complements: `::test_q_04__m12_a_known_fact_also_quoted_still_grounds` (the fact in the character's beliefs and in the quotation is a disclosure) and `::test_q_04__m12_engine_text_in_the_repair_block_grounds` (a constraint naming the term grounds; each later part of the block stays; text outside a repair block is untouched). Mutation-checked: without the exclusion the first test fails.

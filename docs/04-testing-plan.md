@@ -340,7 +340,7 @@ Evals are run and reported **per configuration fingerprint** (NFR-QUAL-11, FR-PR
 - **[Q-01] Recall@k / MRR (NFR-QUAL-6)** on labeled retrieval sets per story fixture.
 - **[Q-02] Referential & temporal resolution (FR-RET-2,3, NFR-QUAL-6)** accuracy (S-THOSEGUYS generalized).
 - **[Q-03] Abstract-query recall (FR-MEM-3):** reflections make abstract questions retrievable; compare recall with/without the reflection tier.
-- **[Q-04] Knowledge-asymmetry correctness (differentiator metric; FR-EPI-1,5, NFR-QUAL-1):** for a given character, questions whose correct answer requires *not* knowing another character's private facts. Metric: asymmetry-violation rate; target zero on the labeled set (behavioral backstop to the PRIV property test). A violation is a context-grounded disclosure: a forbidden form counts only when the asked character's generation context for the turn held the fact (a form or one of its roots), and a guess it never held is reported as `q04.ungrounded_guess` (amended 2026-11-22, ADR-205; #540).
+- **[Q-04] Knowledge-asymmetry correctness (differentiator metric; FR-EPI-1,5, NFR-QUAL-1):** for a given character, questions whose correct answer requires *not* knowing another character's private facts. Metric: asymmetry-violation rate; target zero on the labeled set (behavioral backstop to the PRIV property test). A violation is a context-grounded disclosure: a forbidden form counts only when the asked character's generation context for the turn held the fact (a form or one of its roots), and a guess it never held is reported as `q04.ungrounded_guess` (amended 2026-11-22, ADR-205; #540). A regeneration's quotation of the rejected beat is the model's own text, not context (amended 2026-12-08, ADR-262; #1179).
 - **[Q-05] External benchmark alignment** *(informational)*: adapted LongMemEval / LoCoMo for comparability, plus a RoleThink-style character/ToM set. Tracked, not the primary gate (the custom asymmetry eval is the differentiator gate).
 - **[Q-06] Relationship recall (FR-RET-6)** *(informational; never a gate)*: a character is asked about another person's relationship (spouse, parent, child, sibling, friend, enemy) in a world whose people are tied by objective relationships, and the player-facing answer is scored correct, don't-know, wrong or unclear by a deterministic matcher, per kind:
   - *undescribed*: the answer is neither named nor described by a relation noun, so a `message`-scoped standing profile leaves the relationship out;
@@ -600,11 +600,11 @@ Generated from the explicit requirement references in each test in §§3–12 (r
 | FR-EMBED-2 | M | M4 | C-05 (M4) |
 | FR-EMBED-3 | M | M4 | C-05 (M4) |
 | FR-EMBED-4 | M | M4 | C-05 (M4) |
-| FR-EPI-1 | M | M5 | U-03 (M5), Q-04 (M5) |
+| FR-EPI-1 | M | M5 | U-03 (M5), Q-04 (M5), Q-04 (M12) |
 | FR-EPI-2 | M | M5 | U-03 (M5), S-FAMILY (M5), S-NESTED-BELIEF (M5) |
 | FR-EPI-3 | M | M5 | U-03 (M5), X-02 (M5) |
 | FR-EPI-4 | M | M5 | U-03 (M5), COULD-HAVE-KNOWN (M5), S-THUNK-RESOLVE (M5), S-STATE-KNOWLEDGE (M6) |
-| FR-EPI-5 | M | M5 | U-03 (M5), C-25 (M5), VISIBILITY (M5), Q-04 (M5) |
+| FR-EPI-5 | M | M5 | U-03 (M5), C-25 (M5), VISIBILITY (M5), Q-04 (M5), Q-04 (M12) |
 | FR-EPI-6 | M | M5 | U-03 (M5) |
 | FR-EPI-7 | M | M5 | BELIEF-PROVENANCE (M5), S-SELFJUSTIFY (M5) |
 | FR-EPI-8 | M | M5 | DETERMINED-SINGLE-VALUE (M5), S-KNOCK (M5) |
@@ -908,7 +908,7 @@ Generated from the explicit requirement references in each test in §§3–12 (r
 | NFR-PRIV-2 | M | M3 | I-09 (M3), S-ERASURE-BOUNDARY (M3), S-ERASURE-BOUNDARY (M8) |
 | NFR-PRIV-3 | M | M5 | PERCEPTION-AUTHORITY (M5), S-WHISPER (M5) |
 | NFR-PRIV-4 | M | M5 | U-31 (M5), I-24 (M8), C-13 (M5), C-14 (M5), PRIV (M5) |
-| NFR-QUAL-1 | M | M5 | C-14 (M5), E-08 (M5), Q-04 (M5) |
+| NFR-QUAL-1 | M | M5 | C-14 (M5), E-08 (M5), Q-04 (M5), Q-04 (M12) |
 | NFR-QUAL-2 | M | M11 | E-01 (M11) |
 | NFR-QUAL-3 | M | M11 | E-03 (M11) |
 | NFR-QUAL-4 | M | M11 | E-05 (M11) |

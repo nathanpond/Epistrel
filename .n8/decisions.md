@@ -17098,3 +17098,35 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
 - **Q-04 after #1160 (the owner chose "Finish it (~$2)").** 3 seeds at 5170603c, $2.50: FAIL, 1 disclosure in 1,152. A free offline replay found two pre-existing gaps, identical at 122be84a: the scorer counted the model's own guess, quoted back in a repair prompt, as grounding (#1179, from ADR-205); and the protected index misses a hidden entity's name without its article (#1178, since M4), releasing 5 guesses. The owner chose "Yes, amend ADR-205", "Both rules" (determiner-free names, and deny claims about entities the speaker can't know) and "Paid q04 re-run (~$2.50)". Both are sev:high and fixed on their own branch.
 - Spend: M12 ≈ $24.4 of $50 before the q04 re-run.
 - Affected: none beyond M12. #1174–#1177 stand.
+
+## /n8-exec M12 round 37 — 2026-12-08 (#1156, #1168, #1182, #1147)
+
+- **#1156 cause (AC 1), from an instrumented offline replay** of the round-29 E-06 Full draws (3 seeds, 600 cases) at `da1ad83b`. The 55.6% baseline was 15 of 27 regenerations in a 100-case, single-seed run. On the same cases and seed, main makes 16 regenerations and accepts 5. Since then the checker passes more first renders, and what still regenerates is mostly a checker false positive the rewrite repeats. Rejected regenerations:
+  - 36% extraction `unresolved_entity`;
+  - 33% `player_character` denials;
+  - 26% lone quantity "a loaf";
+  - 23% declared `unresolved_entity`;
+  - 17% `unresolved_time`;
+  - 14% contradicted.
+  The cause is posted on #1156.
+- **Three deterministic fixes:**
+  - ADR-266: a weak relation's vague time is surfaced. It replaced the first #1168 cut, "minted object only", which the complement test showed would also surface a core `located_at` claim.
+  - ADR-267: a lone "a"/"an" quantity is noise.
+  - ADR-267: the toward rule takes the speaker's speech acts and service verbs, plus a modal or perfect lead. This amends FR-VERIFY-11's "present-time" for these texture-only relations; the marker is in docs/03.
+  No revision bump: no prompt, template or schema changes.
+- **Replay at the fix:**
+  - regenerations: 101 → 65;
+  - accepted, of answered: 30.3% → 37.5%;
+  - released fallback: 3.50% → 2.33%.
+  Nine regeneration prompts changed, so they had no recording; they are excluded.
+- **Owner decisions (2026-12-08, asked in session):**
+  - "Accept the new figure": #1156 is judged on released fallback ≤ 4.0%, fewer regenerations, and think-leak and asymmetry at 0. ADR-218 and ADR-219's policies on player claims and untracked props stand.
+  - "Run it, $3.50 cap": the paid check is E-06 Full at 3 seeds, then think-leak and Q-04 at 1 seed.
+- **#1182 (flaky fork test):** fixed in the test only. The retry race is designed, so the test accepts one or two attempts.
+- **#1147:**
+  - item 1: a same-key retry while a progressive turn is live now has a test;
+  - item 5: P-12 is linked from the model matrix;
+  - item 10: consumer notes are filed;
+  - item 11: progressive invariant coverage for licence, echo and toward claims.
+  Items 3, 9 and 12 wait on the owner.
+- Affected: none beyond M12.

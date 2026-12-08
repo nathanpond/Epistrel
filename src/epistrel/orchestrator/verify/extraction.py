@@ -920,10 +920,7 @@ def surfaces(claim: DetectedClaim) -> bool:
         and "detector" not in claim.merged
         and not claim.protected
         and found is not None
-        and (
-            found.untracked_weak
-            or found.vague_time_weak
-        )
+        and (found.untracked_weak or found.vague_time_weak)
     )
 
 

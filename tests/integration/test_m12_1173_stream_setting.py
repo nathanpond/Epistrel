@@ -1,20 +1,22 @@
 """#1173 (ADR-261; NFR-PERF-9, FR-MULTI-11): the setting value ``early_delivery: stream``.
 
-``stream`` (#1158) will stream the first primary's render to the engine and check each beat as
-it completes. #1173 adds the value only: it is wired as ``lead`` is (the story settings, the
-scenario's ``story_settings_defaults``, the 422 without progressive delivery), and until #1174
-lands it behaves exactly as ``lead`` (``progressive.early_delivery_of`` resolves it to ``lead``).
+``stream`` (#1158) streams the first primary's render to the engine and checks each beat as it
+completes (#1174, ``tests/integration/test_m12_1174_stream.py``). #1173 adds the value: it is
+wired as ``lead`` is (the story settings, the scenario's ``story_settings_defaults``, the 422
+without progressive delivery). Until #1174 it resolved to ``lead``; now it is its own value.
 
 - ``test_m12_1173_stream_setting``: ``stream`` round-trips through the settings API; without
   ``delivery: progressive`` it is 422 ``early_delivery_conflict`` whichever is written second;
   a scenario's ``story_settings_defaults`` accepts it with progressive delivery and refuses it
   without (the same reason).
-- ``test_m12_1173_stream_resolves_to_lead``: ``early_delivery_of`` answers ``lead`` for
-  ``stream`` under progressive delivery and ``off`` under ``whole``, whatever the profile.
-- ``test_m12_1173_stream_is_lead``: the same scripted turn played under ``lead`` and under
+- ``test_m12_1173_stream_resolves``: ``early_delivery_of`` answers ``stream`` for ``stream``
+  under progressive delivery and ``off`` under ``whole``, whatever the profile.
+- ``test_m12_1173_stream_same_stages``: the same scripted turn played under ``lead`` and under
   ``stream`` commits the same speaker stages (the lead, then the rest with ``continues``), the
-  same beats, the same ``multi.lead`` and the same lead metric outcome, and the first render
-  carries the opener steer (ADR-259) in both.
+  same beats and the same lead metric outcome, and the first render carries the opener steer
+  (ADR-259) in both. ``multi.lead`` differs by the stream's ``mode`` and, since the streamed
+  lead commits at its first ``do`` before the render ends, its ``stop`` (``none``, where
+  ``lead``'s run stopped at the flagged line: ``extraction``).
 
 Synthetic sentences only (invariant 3).
 """
@@ -97,11 +99,11 @@ async def test_m12_1173_stream_setting(
         assert [e["type"] for e in caught.value.errors()] == [EARLY_DELIVERY_CONFLICT]
 
 
-def test_m12_1173_stream_resolves_to_lead() -> None:
+def test_m12_1173_stream_resolves() -> None:
     """NFR-PERF-9: see the module docstring."""
     streamed = StorySettings.model_validate({"delivery": "progressive", "early_delivery": "stream"})
     for profile in (None, interactive(), "full"):
-        assert progressive.early_delivery_of(streamed, profile) == progressive.LEAD, profile
+        assert progressive.early_delivery_of(streamed, profile) == progressive.STREAM, profile
     whole = StorySettings.model_validate({"delivery": "whole"})
     whole_streamed = whole.model_copy(update={"early_delivery": "stream"})
     assert progressive.early_delivery_of(whole_streamed, interactive()) == progressive.OFF
@@ -142,7 +144,7 @@ async def _played(
         return {"stages": stages, "beats": beats, "lead": report["multi"]["lead"]}, openers
 
 
-async def test_m12_1173_stream_is_lead(
+async def test_m12_1173_stream_same_stages(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
     """NFR-PERF-9, FR-MULTI-11: see the module docstring."""
@@ -152,5 +154,7 @@ async def test_m12_1173_stream_is_lead(
     assert sample(LEAD_TOTAL, outcome="delivered") == before + 2
     assert lead["stages"] == [(True, None, 2), (True, True, 3)]
     assert lead["lead"] == {"delivered": True, "beats": 1, "stop": "extraction"}
-    assert streamed == lead
+    assert streamed["stages"] == lead["stages"]
+    assert streamed["beats"] == lead["beats"]
+    assert streamed["lead"] == {"delivered": True, "beats": 1, "stop": "none", "mode": "stream"}
     assert lead_openers == stream_openers == [True]

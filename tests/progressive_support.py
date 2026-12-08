@@ -112,17 +112,20 @@ class Probe:
 
 
 @contextmanager
-def forced_progressive(monkeypatch: pytest.MonkeyPatch, *, lead: bool = False) -> Iterator[Probe]:
+def forced_progressive(
+    monkeypatch: pytest.MonkeyPatch, *, lead: bool = False, early: str | None = None
+) -> Iterator[Probe]:
     """Every structured turn in the block runs ``progressive`` (never a simultaneous one), its
     settles recorded in the answered ``Probe``; with ``lead`` (#1164) under ``early_delivery =
-    lead``."""
+    lead``, with ``early`` (#1174) under that ``early_delivery`` (``stream``)."""
 
     def forced(story: StorySettings, *, simultaneous: bool) -> bool:
         return not simultaneous
 
     monkeypatch.setattr(progressive, "is_progressive", forced)
-    if lead:
-        monkeypatch.setattr(progressive, "early_delivery_of", lambda *_: progressive.LEAD)
+    chosen = early if early is not None else progressive.LEAD if lead else None
+    if chosen is not None:
+        monkeypatch.setattr(progressive, "early_delivery_of", lambda *_: chosen)
     probe = Probe()
     with progressive.observe_settles(probe.observe):
         yield probe

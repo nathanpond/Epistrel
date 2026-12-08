@@ -41,9 +41,12 @@ its prose was declared. ``detect_render(beats, …)`` (once per render, every be
   possession or transfer verb in its base form asked for ("Hand me the lantern", "Dov, hold
   this", "let me take that", "can you pass the salt") or offered ("I'll throw in the wick")
   states no change of hands; "Here, take it" is a handover happening now and is read as before.
-  A word the tables list is a noun, not a verb, after a determiner or a possessive ("her
-  pocket"). A hit whose argument is an unresolved common noun ("the key" with no such entity) is
-  noise and never becomes a claim: only resolved-entity and literal sketches proceed.
+  ADR-260: in speech, a time phrase about the future that is hedged ("in an hour, give or take")
+  or a forecast by a time ("we'll make the spring by noon") is an estimate, counted as noise
+  (``_estimate``), and a hedge's own words ("give or take") are no verb. A word the tables list
+  is a noun, not a verb, after a determiner or a possessive ("her pocket"). A hit whose argument
+  is an unresolved common noun ("the key" with no such entity) is noise and never becomes a
+  claim: only resolved-entity and literal sketches proceed.
 
 Layer (c), the ``extraction_backstop`` model, is the Orchestrator's
 (``orchestrator.verify.extraction``), as is the decision to run it (``extraction_mode``).
@@ -65,7 +68,9 @@ is a ``say`` beat (ADR-250: not a ``think``) with an uncovered person mention
 (``UNCOVERED_MENTION``, #478: a
 named person who is not the speaker and whom no declared proposition or detector claim of the
 beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
-located_at tavern`` and says "Cal and I were married once." is otherwise never read); or when
+located_at tavern`` and says "Cal and I were married once." is otherwise never read; ADR-260:
+not a person in the scene named inside a request to the hearer, "Give Mirela a hand",
+``_asked_of``); or when
 it is a ``say`` beat that declared no proposition (an incomplete structural parse,
 ``INCOMPLETE``: since ADR-250 reported, but it sends the beat to no extraction by itself).
 ``gated`` extraction runs only on flagged beats. An uncovered mention in a
@@ -923,7 +928,9 @@ def _requested(beat: _Beat, lemma: Lemma, start: int, end: int, at: int) -> bool
     leads ("please", "just", "don't") and comma-set capitalized address ("Dov, hand me…")
     before it: an imperative. An imperative led by a handover word ("Here, take it") is an act
     happening now, not a request. A base form right after a coordinator follows an earlier
-    request of its sentence ("hand me the map and hold the lantern")."""
+    request of its sentence ("hand me the map and hold the lantern"). ADR-260: an earlier
+    comma-set clause opening with a ``subordinators`` word may come before an imperative
+    ("Juno, if you want something useful, go lend Tobin a hand")."""
     if " ".join(beat.text.casefold()[start:end].split()) != lemma.lemma:
         return False
     cues = _requests()
@@ -945,7 +952,14 @@ def _requested(beat: _Beat, lemma: Lemma, start: int, end: int, at: int) -> bool
     if opened:
         return False
     handover = cues.get("handover", frozenset())
+    opening: dict[int, str] = {}
     for t in beat.tokens[first:at]:
+        opening.setdefault(t.clause, t.word)
+    subordinate = cues.get("subordinators", frozenset())
+    leading = {c for c, w in opening.items() if c != token.clause and w in subordinate}
+    for t in beat.tokens[first:at]:
+        if t.clause in leading:
+            continue  # ADR-260: "if you want something useful, go lend …"
         if t.word in handover:
             return False  # "Here, take it": a handover happening now
         address = t.clause != token.clause and beat.text[t.start].isupper() and t.word != "i"
@@ -954,8 +968,117 @@ def _requested(beat: _Beat, lemma: Lemma, start: int, end: int, at: int) -> bool
     return True
 
 
+@cache
+def _forecasts() -> Mapping[str, frozenset[str]]:
+    """ADR-260: the time table's ``forecasts`` word lists (future_rules, forecasts, hedges,
+    deadlines)."""
+    raw: Mapping[str, Any] = tables().time.get("forecasts", {})
+    return {k: frozenset(v) for k, v in raw.items() if isinstance(v, list)}
+
+
+def _hedge_tokens(beat: _Beat) -> set[int]:
+    """ADR-260 (#1137): the token indices of the beat's several-word hedges ("give or take"):
+    a verb there is the hedge's word, not a verb of the sentence."""
+    words = [t.word for t in beat.tokens]
+    found: set[int] = set()
+    for phrase in _forecasts().get("hedges", frozenset()):
+        parts = phrase.split()
+        if len(parts) < 2:
+            continue
+        for i in range(len(words) - len(parts) + 1):
+            if words[i : i + len(parts)] == parts:
+                found.update(range(i, i + len(parts)))
+    return found
+
+
+def _utterance_end(beat: _Beat, at: int) -> int:
+    """The index past the last token of ``tokens[at]``'s sentence, or of the quotation it is in
+    when one closes inside the sentence (``_utterance``'s other end)."""
+    sentence = beat.tokens[at].sentence
+    i = at + 1
+    while i < len(beat.tokens) and beat.tokens[i].sentence == sentence:
+        if any(c in _QUOTES for c in beat.text[beat.tokens[i - 1].end : beat.tokens[i].start]):
+            break
+        i += 1
+    return i
+
+
+def _subject_word(beat: _Beat, t: _Token) -> bool:
+    """ADR-260: whether ``t`` opens a clause with a subject of its own (a pronoun, a
+    determiner or a name: "she's hurt", "the tide turned", "Halvard says"), so the clause states
+    something rather than asking for it."""
+    head = t.word.split("'")[0]
+    subjects = _requests().get("subjects", frozenset())
+    return head in subjects or t.word in _DETERMINERS or beat.text[t.start].isupper()
+
+
+def _name_starts(beat: _Beat, t: _Token) -> bool:
+    return any(_usable(m) and m.span[0] == t.start for m in beat.mentions)
+
+
+def _name_ends(beat: _Beat, t: _Token) -> bool:
+    return any(_usable(m) and m.span[1] == t.end for m in beat.mentions)
+
+
+def _vocative_at(beat: _Beat, t: _Token) -> bool:
+    return any(
+        m.span[0] == t.start and m.kind is not MentionKind.PRONOUN and _vocative(beat, m)
+        for m in beat.mentions
+    )
+
+
+def _asked_of(beat: _Beat, mention: Mention) -> bool:
+    """ADR-260 (#1137): whether a present person named in a ``say`` beat is named inside a
+    request to the hearer, not referred to by a statement: the mention follows a verb ADR-257
+    read as asked for or offered (``_Beat.requests``) in the same sentence or quotation, and
+    the rest of that sentence after the verb is the request's: a clause after it opens with a
+    ``subordinators`` word ("before Halvard eats the lot of it", "while you're at it"), a
+    coordinated or led request with no subject of its own ("and keep an eye on the sky"), or a
+    name said to the hearer; and no ``relatives`` word ("who", "since") or "that" before a
+    subject opens a statement inside it. A name of someone not in the scene, or a sentence with
+    a statement beside the request ("Mirela took the bread, so give Tobin a hand", "Give Mirela
+    a hand, she's hurt"), is read as before, as is any name when no scene is known."""
+    present = beat.context.present
+    if mention.entity_id is None or present is None or mention.entity_id not in present:
+        return False
+    at = _token_at(beat.tokens, mention.span[0])
+    if at is None:
+        return False
+    first = _utterance(beat, at)
+    verbs = [r for r in beat.requests if first <= r < at]
+    if not verbs:
+        return False
+    cues = _requests()
+    subordinate = cues.get("subordinators", frozenset())
+    coordinators = cues.get("coordinators", frozenset())
+    joining = coordinators | cues.get("leads", frozenset())
+    relatives = cues.get("relatives", frozenset())
+    end = _utterance_end(beat, at)
+    for i in range(min(verbs) + 1, end):
+        t = beat.tokens[i]
+        nxt = beat.tokens[i + 1] if i + 1 < end else None
+        if t.word in relatives or (t.word == "that" and nxt and _subject_word(beat, nxt)):
+            return False  # "the key that Halvard lost": a statement about someone
+        same = t.clause == beat.tokens[i - 1].clause
+        if same and t.word in coordinators and nxt and _subject_word(beat, nxt):
+            listed = _name_ends(beat, beat.tokens[i - 1]) and _name_starts(beat, nxt)
+            if not listed:  # "… and Halvard will steer"; a list "Mirela and Tobin" is not
+                return False
+        if same or t.word in subordinate:
+            continue
+        if _vocative_at(beat, t):
+            continue
+        j = i
+        while j < end and beat.tokens[j].word in joining:
+            j += 1
+        if j == i or (j < end and _subject_word(beat, beat.tokens[j])):
+            return False  # a clause of its own beside the request: a statement
+    return True
+
+
 def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
     taken: list[tuple[int, int]] = []
+    hedged = _hedge_tokens(beat) if beat.channel in REQUEST_CHANNELS else set()
     hits = []
     for table, lemma, pattern in _verb_patterns():
         for match in pattern.finditer(beat.text.casefold()):
@@ -978,15 +1101,20 @@ def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
         taken.append((start, end))
         token = beat.tokens[at]
         beat.hit(table.category)
-        if _suppressed(beat.text, beat.tokens, at):
-            beat.noise += 1
+        if beat.channel in REQUEST_CHANNELS and at in hedged:
+            beat.noise += 1  # ADR-260: "give or take" is a hedge, nothing changes hands
             continue
         if (
             table.category in REQUEST_CATEGORIES
             and beat.channel in REQUEST_CHANNELS
             and _requested(beat, lemma, start, end, at)
         ):
-            beat.requests.add(at)  # ADR-257: asked for or offered, nothing changes hands
+            # ADR-257: asked for or offered, nothing changes hands. Read before the question
+            # cue, so "Could you give Mirela a hand?" is a request whose names ADR-260 reads.
+            beat.requests.add(at)
+            beat.noise += 1
+            continue
+        if _suppressed(beat.text, beat.tokens, at):
             beat.noise += 1
             continue
         negated = _negated(beat.tokens, at)
@@ -1325,6 +1453,9 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
     ``time_is`` claim of the scene's place."""
     for expression in find_time_expressions(beat.text):
         beat.hit("time")
+        if _estimate(beat, expression.span[0], expression.rule):
+            beat.noise += 1  # ADR-260: "in an hour, give or take" is an estimate, no claim
+            continue
         clause = _clause_of(beat, expression.span[0])
         taken = False
         for i, (category, sketch, span) in enumerate(beat.sketches):
@@ -1343,6 +1474,9 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
         if at is not None and _unreliable_reading(beat.tokens, at):
             beat.noise += 1  # #643: what a stopped watch reads, not the time
             continue
+        if _estimate(beat, match.start(), None):
+            beat.noise += 1  # ADR-260: "we'll make the spring by noon" is no time_is claim
+            continue
         said = " ".join(match.group().split())
         found.append(
             (
@@ -1357,6 +1491,32 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
             )
         )
     return found
+
+
+def _estimate(beat: _Beat, start: int, rule: str | None) -> bool:
+    """ADR-260 (#1137): whether the time phrase at ``start`` of a ``say`` or ``think`` beat is a
+    hedged estimate of the future, not a claim: about the future (a ``future_rules`` expression
+    of #139's grammar, "in an hour", "tomorrow", or a ``forecasts`` word before it in its
+    sentence, "we'll", "we can") and hedged (a ``hedges`` phrase anywhere in its sentence,
+    "give or take", "if the weather holds", "I reckon", or a forecast by a time: a ``deadlines``
+    word right before it, "we'll make the spring by noon"). A past or present time ("We docked
+    at noon.", "It's about noon.") and an unhedged schedule ("The ship leaves at dawn.", "We'll
+    be there in an hour.") are read as before. The time table's ``forecasts``."""
+    if beat.channel not in REQUEST_CHANNELS:
+        return False
+    at = _token_at(beat.tokens, start)
+    if at is None:
+        return False
+    lists = _forecasts()
+    sentence = beat.tokens[at].sentence
+    before = [t.word for t in beat.tokens[:at] if t.sentence == sentence]
+    words = [t.word for t in beat.tokens if t.sentence == sentence]
+    forecast = any(_phrase_in(before, f) for f in lists.get("forecasts", ()))
+    if not (forecast or rule in lists.get("future_rules", frozenset())):
+        return False
+    if any(_phrase_in(words, h) for h in lists.get("hedges", ())):
+        return True
+    return forecast and bool(before) and before[-1] in lists.get("deadlines", frozenset())
 
 
 def _unreliable_reading(tokens: Sequence[_Token], at: int) -> bool:
@@ -1582,6 +1742,17 @@ def _mentions(
         scene = beat.channel in SCENE_CHANNELS or _narrated(beat, m.span)
         if not scene and _vocative(beat, m):
             continue  # said to its hearer, no reference (ADR-248); a later mention still counts
+        if (
+            not scene
+            and beat.channel in MENTION_FLAG_CHANNELS
+            and _kind_of(beat, entity) in FLAGGED_MENTION_KINDS
+            and _asked_of(beat, m)
+        ):
+            # ADR-260: named in a request to the hearer ("Give Mirela a hand"): counted, no
+            # reference to extract; a later mention of the same person still counts.
+            beat.hit("entity_mention")
+            beat.noise += 1
+            continue
         seen.add(entity)
         beat.hit("entity_mention")
         if not scene:

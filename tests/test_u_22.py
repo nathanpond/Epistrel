@@ -824,6 +824,192 @@ async def test_u_22__a_request_beside_a_handover() -> None:
     assert [b.text for b in inputs.beats] == ["Hand me the lantern. I gave him the coins."]
 
 
+MIRELA = "01JD0000000000000000000011"
+TOBIN = "01JD0000000000000000000012"
+HALVARD = "01JD0000000000000000000013"
+JUNO = "01JD0000000000000000000014"
+ILSE = "01JD0000000000000000000015"
+BERT = "01JD0000000000000000000016"
+CREW = (MIRELA, TOBIN, HALVARD, JUNO, ILSE)
+SHIP_CONTEXT = ResolutionContext(
+    index=EntityIndex(
+        [
+            EntityEntry(LINDA, "person", "Linda", gender="feminine", character_id=LINDA),
+            EntityEntry(TAVERN, "place", "tavern"),
+            EntityEntry(KEY, "item", "key"),
+            *(
+                EntityEntry(who, "person", name, character_id=who)
+                for who, name in zip(
+                    CREW, ("Mirela", "Tobin", "Halvard", "Juno", "Ilse"), strict=True
+                )
+            ),
+            EntityEntry(BERT, "person", "Bert", gender="masculine"),
+        ]
+    ),
+    present=frozenset({LINDA, *CREW}),
+)
+"""ADR-260: a ship's crew in the scene with Linda; Bert is a person the story knows who is not
+there."""
+
+
+def _ship(text: str, channel: str = "say") -> tuple[tuple[str, ...], list[str]]:
+    """ADR-260: one ``channel`` beat of Linda's aboard (declaring she is here, so a bare line is
+    not ``incomplete``): its flags and the values of its detector ``time_is`` claims."""
+    found = detect_render(
+        [_declares_linda_at_tavern(1, channel, text)],
+        (3, 0),
+        env(
+            context_for=lambda _speaker: SHIP_CONTEXT,
+            placement={who: TAVERN for who in (LINDA, *CREW)},
+        ),
+    )
+    times = [
+        str(c.proposition.literal.value)
+        for c in found.claims
+        if c.layer == "detector"
+        and c.proposition is not None
+        and c.proposition.predicate_id == TIME_IS
+        and c.proposition.literal is not None
+    ]
+    return found.beats[0].flags, times
+
+
+ASKED_OF = [
+    # the run's requests (each said to the player's character)
+    "Give Mirela a hand with the mainsheet, and keep an eye on the sky while you're at it.",
+    "Juno, if you want something useful, go lend Tobin a hand below.",
+    "Fetch the bread from the locker before Halvard eats the lot of it.",
+    # the run's whole lines around them
+    "Sure thing, Juno. Give Mirela a hand with the mainsheet, and keep an eye on the sky while "
+    "you're at it.",
+    "Stew again, Juno, and it's a good one. Fetch the bread from the locker before Halvard eats "
+    "the lot of it, and mind you don't scald yourself on the pot.",
+    # ADR-257's other request forms
+    "Could you give Mirela a hand?",
+    "Let me give Mirela a hand.",
+    "I'll give Mirela a hand.",
+    "Give Mirela and Tobin a hand.",
+    "Hand Mirela the key, Juno, and keep an eye on Tobin.",
+    "Give Mirela a hand and help Tobin with the casks.",
+    "Halvard, give Tobin a hand.",
+    'Linda says, "Give Mirela a hand."',
+]
+
+NOT_ASKED_OF = [
+    # statements naming a present person ("Mirela took the last of the bread." flags its
+    # possession instead: Mirela is the subject of a hit that became no claim)
+    "Mirela has the helm.",
+    "Halvard says an hour.",
+    "Ilse's already said she'll take it.",
+    # a person the story knows who is not in the scene
+    "Give Bert a hand with the mainsheet.",
+    # a statement beside a request, in one sentence
+    "Mirela took the bread, so give Tobin a hand.",
+    "Give Mirela a hand, she's been at it all night.",
+    "Give Mirela a hand and Halvard will steer.",
+    "Give Mirela a hand because Halvard is busy.",
+    "Hand the key to Mirela, who lost hers.",
+    "Hand the key to Mirela who lost hers.",
+    "Give Mirela a hand since Halvard left.",
+    "Give Mirela the key that Halvard lost.",
+    "Give Mirela a hand and we'll steer.",
+    "Give Mirela a hand, and she'll steer.",
+    # the name before the request, or in a statement of the next sentence
+    "If Halvard asks, hand him the key.",
+    "Give Tobin a hand. Tobin's been at it all night.",
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__a_present_name_in_a_request_is_no_reference() -> None:
+    """ADR-260 (#1137): a present person named inside a request to the hearer in a ``say`` beat
+    ("Give Mirela a hand", "go lend Tobin a hand", "Fetch the bread before Halvard eats the lot
+    of it") is no reference to extract: the mention is counted as noise and raises no
+    ``uncovered_mention``. A request is what ADR-257 reads as one, and the name must follow it in
+    the same sentence, whose later clauses are the request's (a ``before``/``while``/``if``
+    clause, a request joined to it, a name said to the hearer). A statement naming the person,
+    an absent person, a statement beside the request in its sentence, a name before the request
+    and a statement in the next sentence all still flag."""
+    for text in ASKED_OF:
+        assert _ship(text) == ((), []), text
+    for text in NOT_ASKED_OF:
+        assert UNCOVERED_MENTION in _ship(text)[0], text
+    assert _ship("Mirela took the last of the bread.") == (("possession",), [])
+
+    # Counted, as noise: the hit is still reported.
+    found = detect_render(
+        [_declares_linda_at_tavern(1, "say", ASKED_OF[0])],
+        (3, 0),
+        env(context_for=lambda _speaker: SHIP_CONTEXT),
+    ).beats[0]
+    assert found.hits["entity_mention"] == 1
+    assert found.noise == 3  # "Give", "keep" (ADR-257) and Mirela
+
+    # An unknown name is noise in speech whether or not it is asked for, as before.
+    assert _ship("Give Oswin a hand with the mainsheet.") == ((), [])
+    assert _ship("Oswin took the last of the bread.")[0] == ("possession",)
+
+    # ADR-257's request read now allows a leading "if"/"when" clause before the imperative.
+    assert _hands("Juno, if you want something useful, go lend Marcus a hand.") == (set(), set())
+    assert _hands("If Marcus pays, hand him the key.") == (set(), set())
+    flags, claims = _hands("If Marcus pays, he hands me the key.")
+    assert flags or claims
+
+
+ESTIMATES = [
+    "We'll be there in an hour, give or take.",
+    "We'll leave tomorrow, if the weather holds.",
+    "We dock in two hours or so.",
+    "I'd say we dock in two hours.",
+    "We'll be there about noon.",
+    "We can make the spring by noon.",
+    "We'll reach the inn by dusk.",
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__a_hedged_forecast_is_no_time_claim() -> None:
+    """ADR-260 (#1137): in speech, a hedged estimate of future time is no claim. The run's
+    estimates raise no time, possession or transfer flag: "give or take" is a hedge, not two
+    verbs, and "so long as the wind holds" a condition like "if the wind holds". A time phrase
+    the detector reads that is about the future ("in an hour", "tomorrow", or after "will",
+    "we'll", "we can") and hedged ("give or take", "or so", "if the …", "I'd say", "about"), or
+    a forecast by a time ("we'll make the spring by noon"), is counted as noise: it flags
+    nothing and makes no ``time_is`` claim of the scene's place. A past or present time and an
+    unhedged schedule are read as before, and so is narration. "Halvard reckons …" and "Halvard
+    says …" are still claims about what Halvard said."""
+    assert _ship("Halvard reckons another hour, if the wind holds and the tide stays kind.") == (
+        (UNCOVERED_MENTION,),
+        [],
+    )
+    assert _ship("Harbour? Halvard says an hour, give or take, so long as the wind holds.") == (
+        (UNCOVERED_MENTION,),
+        [],
+    )
+    assert _ship("The spring's a half-day up the ridge, so we won't run dry.") == ((), [])
+    assert _ship("we can eat there and still make the spring by mid-afternoon.") == ((), [])
+
+    for text in ESTIMATES:
+        assert _ship(text) == ((), []), text
+
+    # Complements: a past or present time is a checked time_is claim, an unhedged schedule or
+    # forecast is read as before, and "three days since the storm" is no time hit, as before.
+    assert _ship("We docked at noon.") == ((), ["noon"])
+    assert _ship("It's about noon.") == ((), ["about noon"])
+    assert _ship("The ship leaves at dawn.") == ((), ["dawn"])
+    assert _ship("We'll be there in an hour.") == (("time",), [])
+    assert _ship("We dock in two hours.") == (("time",), [])
+    assert _ship("We'll leave tomorrow.") == (("time",), [])
+    assert _ship("It's been three days since the storm.") == ((), [])
+    assert "time" in _ship("They'll be there in an hour, give or take.", "narration")[0]
+    assert _ship("They'll reach the inn by dusk.", "narration") == ((), ["dusk"])
+
+    # "give or take" in speech is no handover; "give" and "take" elsewhere are read as before.
+    assert _hands("Two hours, give or take.") == (set(), set())
+    assert _hands("Give it here, or take it.") == (set(), set())
+    assert _hands("Marcus gave the key, and I take the lantern.") != (set(), set())
+
+
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------
 
 DANA = "01JD0000000000000000000007"

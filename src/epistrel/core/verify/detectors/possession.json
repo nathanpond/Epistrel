@@ -182,6 +182,38 @@
     ],
     "handover": [
       "here"
+    ],
+    "subordinators": [
+      "before",
+      "if",
+      "once",
+      "so",
+      "till",
+      "unless",
+      "until",
+      "when",
+      "whenever",
+      "while"
+    ],
+    "relatives": [
+      "since",
+      "which",
+      "who",
+      "whom",
+      "whose"
+    ],
+    "subjects": [
+      "everyone",
+      "he",
+      "i",
+      "it",
+      "nobody",
+      "she",
+      "someone",
+      "there",
+      "they",
+      "we",
+      "you"
     ]
   },
   "lemmas": [

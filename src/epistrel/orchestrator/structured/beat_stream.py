@@ -27,7 +27,9 @@ was a complete, valid object when it was handed back.
 
 **Never raises.** Feeding a partial, truncated or malformed reply never raises: ``feed``
 returns the beats completed so far, and ``finish`` returns ``None`` when the text is not a
-whole JSON object (``json.loads`` would raise, or give something else).
+whole JSON object (``json.loads`` would raise, or give something else). Nesting too deep for
+``json.loads`` (its ``RecursionError``) is not JSON here either: an element that deep is a
+fallback.
 
 Not handled here: a ``\\u0000`` escape decodes to NUL in a yielded beat as it does in
 ``json.loads`` (``structured.parse`` strips it from the whole reply; the caller does the same
@@ -134,7 +136,7 @@ class BeatStream:
         object, as for a truncated, fenced or malformed reply)."""
         try:
             whole = json.loads(self._text)
-        except ValueError:
+        except ValueError, RecursionError:
             return None
         return whole if isinstance(whole, dict) else None
 
@@ -227,7 +229,7 @@ class BeatStream:
         JSON object (mismatched brackets, a bad token)."""
         try:
             beat = json.loads(element)
-        except ValueError:
+        except ValueError, RecursionError:
             self._fail()
             return
         if not isinstance(beat, dict):  # pragma: no cover - ``{`` opens every element

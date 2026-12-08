@@ -258,6 +258,13 @@ def test_m12_1172_truncated() -> None:
     assert stream.fallback
     assert stream.feed(json.dumps(BEAT)) == []
     assert stream.finish() is None
+    # Nesting too deep for ``json.loads`` is a fallback, not a ``RecursionError``.
+    deep = 10**6
+    stream = BeatStream()
+    abyss = '{"beats": [' + json.dumps(BEAT) + ', {"a": ' + "[" * deep + "]" * deep + "}]}"
+    assert stream.feed(abyss) == [BEAT]
+    assert stream.fallback
+    assert stream.finish() is None
 
 
 @settings(max_examples=300)

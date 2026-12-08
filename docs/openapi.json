@@ -23199,7 +23199,7 @@
           },
           "probe": {
             "default": false,
-            "description": "`true` on a `response_format` probe the endpoint rejected with a 400 (ADR-180, #764): the call was sent and failed, but it decided nothing, so the turn budget refunds it and the call is asked again in the prompt as its first attempt. `turn_report.budget.used` equals the number of `model_calls` entries without it. Absent on every other call.",
+            "description": "`true` on a `response_format` probe the endpoint rejected with a 400 (ADR-180, #764): the call was sent and failed, but it decided nothing, so the turn budget refunds it and the call is asked again in the prompt as its first attempt; also on a streamed call the endpoint refused with a 400 naming `stream` (ADR-261, #1171), which is then sent whole from the same debit. `turn_report.budget.used` equals the number of `model_calls` entries without it. Absent on every other call.",
             "title": "Probe",
             "type": "boolean"
           },

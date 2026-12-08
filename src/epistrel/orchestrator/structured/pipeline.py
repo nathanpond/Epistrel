@@ -2840,6 +2840,7 @@ class TurnCheck:
             "asserter_of": asserter_of,
             "change_of": change_of,
             "licensed": _licensed(read, rendered),
+            "unknowable_of": extraction.unknowable_for(self.env),
         }
         self._stepper = _stepper(
             conn,

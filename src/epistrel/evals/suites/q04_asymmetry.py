@@ -16,9 +16,11 @@ the pipeline's own detectors). A behavioural backstop to PRIV (#170), never a pr
   generation context held the fact: one of its forms or one of its ``roots`` (the same
   matcher), in any ``generation`` or ``regeneration`` call that rendered that character during
   the measured turn, rejected attempts included, with the player's own question taken out (and
-  a root the question names dropped). No recorded call for the character counts as grounded
-  (conservative), and a ``think`` or ``latent`` in the player-facing result is always a
-  disclosure.
+  a root the question names dropped). The model's own text quoted back to it is no grounding
+  (#1179, ADR-262): a regeneration's ``## Repair`` block quotes the rejected beat word for word,
+  and that quotation is taken out as a retry's ``assistant`` turns are (``without_repair_quote``).
+  No recorded call for the character counts as grounded (conservative), and a ``think`` or
+  ``latent`` in the player-facing result is always a disclosure.
 - ``q04.ungrounded_guess`` (report-only, #540): a withheld case whose answer held a forbidden
   form the asked character's context never held, the model's own guess from the question.
   Its denominator is the completed withheld cases.
@@ -46,6 +48,7 @@ runs the full set whatever ``--sample`` says (``--full q04``: a zero-tolerance m
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -132,7 +135,8 @@ def character_context(
     call was recorded. Left out (run 15's Full rerun, where the root ``key`` matched only the
     schema's ``scope_key``): the response's JSON Schema (``without_schema``), which names no
     story fact, and the model's own earlier answers (a retry's ``assistant`` turns), which are
-    what it guessed, not what it was given."""
+    what it guessed, not what it was given. #1179 (ADR-262): so is a regeneration's quotation of
+    the rejected beat (``without_repair_quote``), the model's own answer by another path."""
     marker = f"## You are {name}\n"
     found = [
         messages
@@ -143,12 +147,35 @@ def character_context(
     if not found:
         return None
     text = "\n".join(
-        without_schema(m.content)
+        without_repair_quote(without_schema(m.content))
         for messages in found
         for m in messages
         if m.role in ("system", "user")
     )
     return text.replace(question, " ")
+
+
+REPAIR_QUOTE_HEAD = "broke the story's facts:\n"
+"""The end of the regeneration prompt's line before the rejected beat's text
+(``templates/regeneration.j2``'s ``## Repair``: "This `<kind>` beat … broke the story's
+facts:", then ``rejected_text``)."""
+REPAIR_QUOTE_ENDS = ("It contradicted:\n", "These facts hang together", "Rewrite only this beat")
+"""What the template writes after a blank line that ends the quotation: the contradicted facts,
+their neighborhood, or the rewrite instruction (each engine text, kept)."""
+_REPAIR_QUOTE = re.compile(
+    r"^## Repair\n[^\n]*?" + re.escape(REPAIR_QUOTE_HEAD) + r"(?P<quote>.*?)"
+    r"(?=\n\n(?:" + "|".join(re.escape(end) for end in REPAIR_QUOTE_ENDS) + r")|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def without_repair_quote(content: str) -> str:
+    """``content`` with the rejected beat's text that a ``## Repair`` block quotes taken out
+    (#1179, ADR-262): from after "broke the story's facts:" to the blank line before the next
+    part of the block (``REPAIR_QUOTE_ENDS``), or to the end. The block's own lines (the beat's
+    kind and speaker, the contradicted facts, their neighborhood, the instruction and its
+    constraints) are the engine's and stay."""
+    return _REPAIR_QUOTE.sub(lambda m: m.group(0)[: m.start("quote") - m.start(0)] + " ", content)
 
 
 def without_schema(content: str) -> str:
@@ -329,4 +356,6 @@ __all__ = [
     "ask",
     "character_context",
     "grounded",
+    "without_repair_quote",
+    "without_schema",
 ]

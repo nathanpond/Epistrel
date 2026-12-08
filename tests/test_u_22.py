@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.core.canon.facts import Mention
+from epistrel.core.propositions import store
 from epistrel.core.propositions.model import (
     Granularity,
     Instant,
@@ -30,6 +31,7 @@ from epistrel.core.propositions.model import (
     Proposition,
 )
 from epistrel.core.propositions.vocabulary import CORE_BY_NAME
+from epistrel.core.readset import StructuredReadSet
 from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import load_index
 from epistrel.core.resolution.entities import (
@@ -56,17 +58,30 @@ from epistrel.core.verify.detect import (
 )
 from epistrel.core.verify.introduce import Introductions, declared_object
 from epistrel.core.verify.normalize import ClaimSketch, Unnormalizable, normalize
-from epistrel.core.verify.permission import EntityInfo
+from epistrel.core.verify.permission import (
+    Asserter,
+    Basis,
+    Denied,
+    EntityInfo,
+    PermissionFacts,
+    Permitted,
+    Reason,
+    owner_of,
+    permission,
+)
 from epistrel.core.verify.protected import (
     PrivateRecord,
     build_index,
     load_protected_index,
+    name_forms,
     term,
 )
 from epistrel.core.verify.rules import VerdictKind, VerdictReason
+from epistrel.core.visibility import Visibility
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.registry import ExtractionResult
 from epistrel.orchestrator.models.stub import StubAdapter
+from epistrel.orchestrator.verify import extraction
 from epistrel.orchestrator.verify.extraction import (
     ClaimDetector,
     DetectionConfig,
@@ -75,6 +90,7 @@ from epistrel.orchestrator.verify.extraction import (
 )
 from epistrel.orchestrator.verify.verifier import RecordsSource, Verifier, VerifyConfig
 from tests import canon_support
+from tests import detection_support as ds
 from tests import partition_support as parts
 from tests import state_support as ss
 from tests import verify_support as vs
@@ -1409,3 +1425,155 @@ def test_u_22__a_lapsed_object_leaves_the_index() -> None:
     assert resolve_reference("the tray", "narrator", ResolutionContext(kept)).entity_id is None
     found = resolve_reference("the tray", "narrator", ResolutionContext(index))
     assert found.entity_id == _LAPSE_TRAY
+
+
+# -- #1178 (ADR-263): a name without its determiner, and what a speaker cannot know -------------
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_a_name_without_its_determiner() -> None:
+    """#1178 (ADR-263): a protected name that starts with a determiner also protects the rest of
+    it, so "a spare key", "his spare key" and a bare "spare key" are hits for the hidden "the
+    spare key", whole-word and folded. Complements: an unrelated "key", "a spare" and "spare
+    time" are no hits; a one-word rest on the common-word list ("the key") is not protected
+    alone, one that is not ("the locket") is; a name with no determiner is itself only."""
+    assert name_forms("the spare key") == ["the spare key", "spare key"]
+    assert name_forms("The Spare Key") == ["The Spare Key", "Spare Key"]
+    assert name_forms("their spare key") == ["their spare key", "spare key"]
+    assert name_forms("the key") == ["the key"]
+    assert name_forms("the stranger") == ["the stranger"]
+    assert name_forms("the locket") == ["the locket", "locket"]
+    assert name_forms("Bobby") == ["Bobby"]
+    assert name_forms("spare key") == ["spare key"]
+    built = build_index(
+        [], [term(n, "fact", "f-key", None) for n in name_forms("the spare key")], max_terms=10
+    )
+    for text in ("Is it a spare key?", "His SPARE KEY, then.", "spare key", "the spare key"):
+        assert [t.ref_id for _, _, t in built.match(text)] == ["f-key"], text
+    for text in ("A key, maybe.", "the key", "Have you a spare?", "In my spare time.", "keys"):
+        assert built.match(text) == [], text
+
+
+@pytest.mark.integration
+@pytest.mark.part("M12", "FR-VERIFY-13")
+async def test_u_22__m12_what_a_speaker_cannot_know(engine: AsyncEngine) -> None:
+    """#1178 (ADR-263): Marcus holds "the spare key", a fact only he may read. Linda's protected
+    index protects "spare key" (its determiner-free form) and holds the key's entity as
+    ``unknowable``. Her ``say`` claim that the spare key is in the tavern, whose words match no
+    protected term ("The thing's in the tavern."), is denied ``protected_content`` and
+    repaired: an argument she cannot know denies it whatever the wording.
+
+    Complements: Marcus, its holder, says the same and is permitted (it is his own
+    possession, known to him); a lantern placed in the tavern by a fact Linda may read, though
+    a hidden fact also names it, is known to her and her claim about it is permitted; an entity
+    placed in the scene is left out of what she cannot know (``unknowable_for``); the narrator
+    is never bounded this way. No model is called."""
+    t = await ds.tavern_story(engine, mode="gated")
+    located_at = CORE_BY_NAME["located_at"].id
+    owns = CORE_BY_NAME["owns"].id
+    async with engine.begin() as conn:
+        spare = await store.add_entity(conn, t.story_id, "item", "the spare key")
+        lantern = await store.add_entity(conn, t.story_id, "item", "the lantern")
+    only_marcus = Visibility(scope="characters", characters=(t.marcus,))
+    for proposition, visibility in (
+        (Proposition(subject_id=t.marcus, predicate_id=ds.HOLDS, object_id=spare,
+                     valid_time=Interval.of(0, None)), only_marcus),
+        (Proposition(subject_id=lantern, predicate_id=located_at, object_id=t.tavern,
+                     valid_time=Interval.of(0, None)), None),
+        (Proposition(subject_id=t.marcus, predicate_id=owns, object_id=lantern,
+                     valid_time=Interval.of(0, None)), only_marcus),
+    ):  # fmt: skip
+        options: dict[str, Any] = {} if visibility is None else {"visibility": visibility}
+        await canon_support.commit(engine, t.story_id, proposition, **options)
+    async with engine.connect() as conn:
+        index = await load_index(conn, t.story_id)
+        linda = await load_protected_index(conn, t.story_id, t.linda, index=index)
+        marcus = await load_protected_index(conn, t.story_id, t.marcus, index=index)
+    assert linda is not None
+    assert marcus is not None
+    assert {"the spare key", "spare key"} <= {term.folded for term in linda.terms}
+    assert spare in linda.unknowable
+    assert lantern not in linda.unknowable  # a fact she may read places it
+    assert spare not in marcus.unknowable
+
+    def placed(subject: str, speaker: str, text: str, n: int) -> DetectBeat:
+        claim = Proposition(
+            subject_id=subject, predicate_id=located_at, object_id=t.tavern,
+            valid_time=Interval.of(0, None),
+        )  # fmt: skip
+        return DetectBeat(n, "say", text, speaker, (DeclaredClaim(f"d{n}", proposition=claim),))
+
+    beats = [
+        placed(spare, t.linda, "The thing's in the tavern.", 1),
+        placed(spare, t.marcus, "The thing's in the tavern.", 2),
+        placed(lantern, t.linda, "It's in the tavern.", 3),
+    ]
+    found = await ds.detect_turn(engine, t.story_id, vs.stub_models(), beats)
+    declared = {x.claim.beat: x for x in found.checked if x.claim.layer == "declared"}
+    outsider = declared[1].result
+    assert outsider is not None
+    assert outsider.denied is not None
+    assert outsider.denied.reason is Reason.PROTECTED_CONTENT
+    assert outsider.needs_repair
+    for beat in (2, 3):
+        result = declared[beat].result
+        assert result is not None, beat
+        assert result.denied is None, beat
+        assert not result.needs_repair, beat
+
+    async with engine.connect() as conn:
+        env = await extraction.load_env(
+            conn, t.story_id, StructuredReadSet(), position=(2, 0), speakers=[t.linda]
+        )
+    of = extraction.unknowable_for(env)
+    claim = declared[1].claim
+    assert spare in of(claim)
+    assert spare not in extraction.unknowable_for(replace(env, placement={spare: t.tavern}))(claim)
+    assert of(replace(claim, speaker=NARRATOR)) == frozenset()
+    assert of(replace(claim, channel="think")) == frozenset()
+
+
+_KEY, _LINDA, _BOBBY, _HALL, _RING = (f"01JD00000000000000001178{n}0" for n in "KMBHR")
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_an_unknowable_argument_denies() -> None:
+    """#1178 (ADR-263): ``permission`` denies a claim one of whose arguments (subject, object,
+    object set, an entity qualifier) is in ``PermissionFacts.unknowable`` as
+    ``protected_content``, after every stronger reason: another character's secret still wins,
+    a thunk's resolution is still exempt. Complements: the same claim with nothing unknowable
+    is permitted, and an unknowable entity the claim does not name changes nothing."""
+    speaker = Asserter("character", "c-linda")
+    item = EntityInfo(_KEY, "item")
+    linda = EntityInfo(_LINDA, "person", "c-linda")
+    bobby = EntityInfo(_BOBBY, "person", "c-bobby")
+    entities = {e.id: e for e in (item, linda, bobby)}
+    predicate = CORE_BY_NAME["located_at"]
+    base = PermissionFacts(entities=entities, predicate=predicate)
+
+    def decided(claim: Proposition, facts: PermissionFacts) -> Any:
+        return permission(claim, speaker, owner_of(claim, facts), facts)
+
+    about_key = Proposition(
+        subject_id=_KEY, predicate_id=predicate.id, object_id=_HALL,
+        valid_time=Interval.of(0, None),
+    )  # fmt: skip
+    in_set = about_key.model_copy(
+        update={"subject_id": _LINDA, "object_id": None, "object_set": (_KEY,)}
+    )
+    qualified = about_key.model_copy(update={"subject_id": _LINDA, "qualifiers": {"with": _KEY}})
+    hidden = replace(base, unknowable=frozenset({_KEY}))
+    for claim in (about_key, in_set, qualified):
+        assert decided(claim, base) == Permitted(
+            Basis.OWN if claim.subject_id == _LINDA else Basis.TEXTURE
+        )
+        found = decided(claim, hidden)
+        assert isinstance(found, Denied), claim
+        assert found.reason is Reason.PROTECTED_CONTENT, claim
+    elsewhere = replace(base, unknowable=frozenset({_RING}))
+    assert isinstance(decided(about_key, elsewhere), Permitted)
+    secret = about_key.model_copy(update={"qualifiers": {"with": _BOBBY}})
+    found = decided(secret, hidden)
+    assert isinstance(found, Denied)
+    assert found.reason is Reason.OTHER_CHARACTER_SECRET
+    assert decided(about_key, replace(hidden, resolves="t-1")) == Permitted(Basis.RESOLUTION)

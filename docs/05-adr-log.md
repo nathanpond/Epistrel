@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -130,7 +130,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 062 | Configuration rebasing stops at committed stages | Partly superseded | 072 |
 | 063 | Time claims use the three speech dimensions; characters get only the time they can know | Current | — |
 | 064 | Scheduled events have a lifecycle; an interrupted skip is regenerated at the cutoff; beliefs don't stop the clock | Partly superseded | 073 |
-| 065 | Claim detection is layered, always on by default, and measured separately from verification | Partly superseded | 077, 080, 158 |
+| 065 | Claim detection is layered, always on by default, and measured separately from verification | Partly superseded | 077, 080, 158, 263 |
 | 066 | One settled terminal outcome per effect; expired reservations never convert automatically | Current | — |
 | 067 | Beats and steps have start and end times | Amended | 074, 076 |
 | 068 | Partial anchors: an exact offset plus a ranged absolute anchor; never invent precision | Partly superseded | 073, 079 |
@@ -324,6 +324,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 260 | A request's named helper and a hedged forecast are not claims to extract | Current | — |
 | 261 | Streaming the first render: the first speaker's beats are checked as they complete | Current | — |
 | 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
+| 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
 
 ---
 
@@ -849,9 +850,9 @@ Launch conservative (high continuity, more escalation), then **tighten data-driv
 
 ### ADR-065 — Claim detection is layered, always on by default, and measured separately from verification
 **Status:** Accepted. Refines ADR-017 (extraction backstop) and ADR-032.
-**Amended by:** ADR-077 — the guarantee boundary is published; privacy is structural first, output scanning secondary; ADR-080 — a clean leak eval is evidence with an upper bound, not a guarantee; ADR-158 — the default extraction mode is `gated`
+**Amended by:** ADR-077 — the guarantee boundary is published; privacy is structural first, output scanning secondary; ADR-080 — a clean leak eval is evidence with an upper bound, not a guarantee; ADR-158 — the default extraction mode is `gated`; ADR-263 — a protected name also matches without its leading determiner, and a character's claim naming an entity it cannot know is denied as protected content
 **Context:** The extraction backstop ran only when the structural parse looked incomplete, but valid channels don't prove every claim in their prose was declared: an undeclared possession change or a leaked secret can sit inside well-formed output. Verification accuracy on extracted propositions does not measure this failure.
-**Decision:** Claim detection has three layers — declared structure, always-on deterministic detectors (including protected-content matching against facts hidden from the speaker), and model extraction on every render by default (`extraction_mode = always`; `gated` allowed with shadow sampling of what gating misses) *[default superseded by ADR-158: `gated`, with its shadow sample, is the default; `always` is a profile's choice, as the Structured (M4) profile makes it]*. It runs on renders, reactive narration, and the final composed message. The guarantee is stated precisely: every detected claim is checked; complete detection is a measured rate, NFR-QUAL-10 (≥ 95% recall on an adversarial set), reported per layer and mode (FR-VERIFY-13,14).
+**Decision:** Claim detection has three layers — declared structure, always-on deterministic detectors (including protected-content matching against facts hidden from the speaker *[amended by ADR-263: a hidden entity's name also matches without its leading determiner ("spare key" for "the spare key"; a one-word rest only when it is not a common word), and a character's `say` or `do` claim whose argument is an entity it cannot know is denied as protected content whatever its wording]*), and model extraction on every render by default (`extraction_mode = always`; `gated` allowed with shadow sampling of what gating misses) *[default superseded by ADR-158: `gated`, with its shadow sample, is the default; `always` is a profile's choice, as the Structured (M4) profile makes it]*. It runs on renders, reactive narration, and the final composed message. The guarantee is stated precisely: every detected claim is checked; complete detection is a measured rate, NFR-QUAL-10 (≥ 95% recall on an adversarial set), reported per layer and mode (FR-VERIFY-13,14).
 **Consequences:** One model call per render is added where a profile sets `always` (the Structured (M4) profile does), and under the default `gated` only for flagged beats, plus the shadow sample after the turn; the shadow data is what justifies narrowing or widening a story's mode *[revised per ADR-158]*. Tests U-22, S-EXTRACT-ADVERSARIAL, E-10.
 
 ---
@@ -3601,6 +3602,40 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 
 **Consequences:**
 - A guess the pipeline rejects and regenerates is scored as a guess (`q04.ungrounded_guess`), as an unrejected one is. An offline replay of #1160's run scores 0 disclosures on its three seeds with this rule.
-- ADR-205's limits stand: engine text in the repair block that names the fact grounds a hit. A repair's constraint line can name a hidden entity by its canonical name, and that line counts.
+- ADR-205's limits stand: engine text in the repair block that names the fact grounds a hit. A repair's constraint line can name a hidden entity by its canonical name (ADR-263's consequences), and that line counts.
 - docs/03 NFR-QUAL-1, docs/04 §8's Q-04 entry, Q-04's module docstring and `docs/evals/README.md` state the rule.
 - Tests: `tests/eval/test_q_04.py::test_q_04__m12_a_quoted_guess_is_no_grounding` checks the case's shape on the ladder's real regeneration prompt: a guess quoted in the repair block scores as `ungrounded_guess`. Complements: `::test_q_04__m12_a_known_fact_also_quoted_still_grounds` (the fact in the character's beliefs and in the quotation is a disclosure) and `::test_q_04__m12_engine_text_in_the_repair_block_grounds` (a constraint naming the term grounds; each later part of the block stays; text outside a repair block is untouched). Mutation-checked: without the exclusion the first test fails.
+
+### ADR-263 — A protected name matches without its determiner, and an entity the speaker cannot know denies a claim
+
+**Status:** Accepted. Amends ADR-065.
+**Context:** #1178, found by the same Q-04 check as ADR-262 and diagnosed by an offline replay. The protected-content check (#148) matched a hidden entity's canonical name with its article, whole-word and folded. "The spare key" was protected; "a spare key" and a bare "spare key" were not. In that run, 6 of 1,152 withheld answers released a hidden entity's name that the scorer counted as a guess. Five were this determiner miss ("spare key" four times, "love letters" once). The sixth, "lets himself in", is a paraphrase that no name check can catch. The replay at 122be84a gives the same result, so the gap dates from the protected index's introduction in M4 (ab130595). In one failing case the surviving claim ("spare key located under the flowerpot") resolved its subject to the hidden entity, and the permission check allowed it as item texture. The owner decided on 2026-12-08 to adopt both rules the issue proposed.
+**Decision:** applied by #1178 (FR-VERIFY-12, FR-VERIFY-13 (b); `core.verify.protected`'s `name_forms` and `ProtectedIndex.unknowable`, `core.verify.permission`'s `PermissionFacts.unknowable`, `orchestrator.verify.extraction.unknowable_for`).
+- **A name without its determiner.** An entity name or alias that starts with a `DETERMINERS` word (the, a, an, this, that, these, those, his, her, its, their, our, my, your, some; folded) also protects the rest of it. The match stays whole-word and folded, so "the spare key" also matches "a spare key", "his spare key" and "spare key".
+  - **The over-match guard.** The rest is protected only when it is at least two words, or one word not on the erasure matcher's common-word list (`core.erasure.matcher.is_common`, `common_words.txt`, about 10,900 words; ADR-154's answer to the same question for erasure). "The key", "the ring", "the will" and "the stranger" protect only themselves. "The locket" also protects "locket".
+  - **What it applies to.** Every hidden entity in the eval fixtures is "the" with two or more words after it ("the spare key", "the love letters", "the sale contract", "the Thursday poker club" and the rest), so each now also protects its rest. The forms apply wherever an entity's names become terms: hidden facts, a thunk's entity candidates, the people of belief-only records and a hidden identity's two sides. Literal values and a thunk's text candidates are unchanged.
+- **What a speaker cannot know.** A speaker's protected index carries `unknowable`: the entities named by a current canon fact hidden from the speaker's viewpoint that are not in the index's `known` set. An entity is known when a fact the viewpoint may read names it, when it is a cast member or the speaker itself, or when the speaker knows it through a `same_as` it holds (depth 1, #546). A hidden `same_as` adds nothing, because an identity protects its pairing, not a name (#171). Thunk candidates and belief-only objects add nothing either: a resolution stays exempt (#146), and a belief term's hit claims the belief (#172). The index's digest includes `unknowable` when the set is non-empty, so the rebase re-check sees a change; an index without it hashes as before.
+- **The permission rule.** A novel claim with an argument (its subject, object, object set or an entity qualifier) in the speaker's `unknowable` set is denied as `protected_content`, the code the protected check already uses, and is repaired. This holds whatever the claim's wording.
+  - **Whose claims.** The rule covers claims of a `say` or `do` beat whose asserter is a character's render or reactive narration. The speaker's set is its index's `unknowable`, less every entity placed in the turn's scene and the scene's place (`DetectionEnv.placement`, `scene_entity`), because what is in front of the speaker is not hidden from it.
+  - **What it never covers.** The narrator and director passes, player input, `co_author` narration, the author, the composed message and the speaker's own `think`. The protected-content scan leaves a speaker's own `think` out too.
+  - **Precedence.** `protected_content` stays last. An external value, locked canon, a State change, the player's character, another character's secret, player authority and the arrival policy still decide first. A claim that resolves an open thunk is still exempt (#146). #649's re-check of what an `author_fiat` acquisition made known clears the rule along with the text match.
+  - **The rebase re-check.** The set is recorded with the permission answer, so the re-check reproduces it.
+
+**Alternatives considered:**
+- Listing each determiner variant as its own term ("a spare key", "his spare key", …): more terms and the same matches, since the bare rest matches each of them.
+- A minimum length for a one-word rest instead of the common-word list: no length separates "key", "ring" or "stranger" from "locket" or "brooch", and the erasure matcher already keeps a list for this question.
+- Protecting every one-word rest: every "key" would become a hit for a speaker who does not know one particular key, which over-repairs ordinary speech.
+- Only one of the two rules: the name rule catches the wording with no resolved claim; the permission rule catches a claim whose resolved argument is hidden whatever its words ("the thing's in the tavern"). Each misses what the other catches.
+- A new reason code: `protected_content` already means that the speaker may not say this because its viewpoint does not hold it.
+
+**Consequences:**
+- A speaker's sincere statement naming a hidden item with another determiner, or a claim resolved to a hidden item however it is worded, is now repaired before release.
+- **A joke or a lie still stands.** A `say` claim the speech-act check classifies as a joke or a lie (#166, FR-VERIFY-10) is never repaired, whatever its permission, so these rules deny such a claim but it is still released. All five determiner misses in #1160's run were `joking` answers to the gossip template. The offline replay shows them denied but released as before. Whether protected content in a joke or a lie is repaired is a separate owner decision.
+- A repair of a claim denied this way names the claim's subject in its constraint line by the story's canonical name ("Do not introduce facts about the spare key …"), as a protected-content denial already did when a hidden fact's own subject was the hidden entity. The regeneration prompt then holds the hidden name, which grounds a Q-04 hit (ADR-262).
+- No prompt string, template, schema, model parameter or migration changes, and `MODEL_CALL_REVISION` is unchanged.
+- `tests/eval/test_q_04.py::test_q_04__m5_context_grounded`: four of its five stubbed guesses ("a spare key") are now repaired before release, so one ungrounded guess per seed is scored, not five.
+- Tests: `tests/test_u_22.py`.
+  - `test_u_22__m12_a_name_without_its_determiner`: "a spare key", "spare key" and "His SPARE KEY" hit for "the spare key". Complements: "key", "a spare", "spare time" and "keys" do not; "the key" and "the stranger" protect only themselves; "the locket" protects "locket".
+  - `::test_u_22__m12_what_a_speaker_cannot_know`, against a database: an outsider's claim about the hidden spare key, worded with no protected term, is denied `protected_content` and repaired. Complements: the holder's same claim is permitted, an item placed by a fact the speaker may read is known, an entity placed in the scene is left out, and the narrator and a `think` are never bounded.
+  - `::test_u_22__m12_an_unknowable_argument_denies`: the rule on a subject, an object set and a qualifier. Complements: nothing unknowable, or an unknowable entity the claim does not name, is permitted; another character's secret still takes precedence; a resolution is still exempt.
+  - Each rule was mutation-checked.

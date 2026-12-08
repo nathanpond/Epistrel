@@ -54,6 +54,10 @@ but a tracked one (``passes``), is scene texture: it takes ``pass``, decided bef
 ``surfaces``. The beat stands, the verdict is recorded (``uncertain``, ``unresolved_entity``,
 disposition ``pass``), and the claim is neither surfaced nor repaired; it contributes no
 constraint to the ladder, and other claims of its beat are repaired as before.
+#1178 (ADR-263): a character's ``say`` or ``do`` claim (its own render's or a reactive
+narration's) carries the entities its speaker cannot know (``unknowable_for``: its protected
+index's ``unknowable``, less the entities placed in the scene and the scene's place), and the
+permission check denies one naming any of them as protected content, whatever its wording.
 A claim leaking another character's private thought (#172: the thought side index or the
 inner-state check, ``DetectedClaim.think_leak``) takes ``Verifier.leaked`` (always repaired,
 ``think_leak``), and a ``recall`` claim ``Verifier.verify_recall`` (grounded, or a confabulation).
@@ -137,7 +141,11 @@ from epistrel.core.verify.normalize import (
     normalize,
     normalize_declared,
 )
-from epistrel.core.verify.permission import Asserter
+from epistrel.core.verify.permission import (
+    UNKNOWABLE_ASSERTERS,
+    UNKNOWABLE_CHANNELS,
+    Asserter,
+)
 from epistrel.core.verify.protected import (
     CanonReads,
     ProtectedIndex,
@@ -955,6 +963,26 @@ def asserter_for(claim: DetectedClaim, player_id: str | None = None) -> Asserter
     return Asserter("character", claim.speaker)
 
 
+def unknowable_for(env: DetectionEnv) -> Callable[[DetectedClaim], frozenset[str]]:
+    """#1178 (ADR-263): for a claim, the entities its speaker cannot know: the speaker's
+    protected index's ``unknowable`` (named only by canon hidden from it), less every entity
+    placed in the scene and the scene's place (what is in front of it). Empty for the narrator,
+    the player, a channel outside ``UNKNOWABLE_CHANNELS`` and a speaker with no index."""
+    scene = frozenset(env.placement) | (
+        frozenset({env.scene_entity}) if env.scene_entity is not None else frozenset()
+    )
+
+    def of(claim: DetectedClaim) -> frozenset[str]:
+        if claim.speaker in (NARRATOR, PLAYER) or claim.channel not in UNKNOWABLE_CHANNELS:
+            return frozenset()
+        index = env.protected_for(claim.speaker)
+        if index is None or not index.unknowable:
+            return frozenset()
+        return index.unknowable - scene
+
+    return of
+
+
 def _licensed(claim: DetectedClaim, licensed: Callable[[DetectedClaim], bool] | None) -> bool:
     """#1060: whether ``licensed`` licenses ``claim``. #1093: never a protected-content claim
     (#978's protected values stay repaired; ADR-222: the consumer's words can still tell another
@@ -977,6 +1005,7 @@ async def verify_detected(
     cites_of: Callable[[DetectedClaim], Sequence[str]] | None = None,
     change_of: Callable[[DetectedClaim], bool] | None = None,
     licensed: Callable[[DetectedClaim], bool] | None = None,
+    unknowable_of: Callable[[DetectedClaim], frozenset[str]] | None = None,
 ) -> list[CheckedClaim]:
     """Verify every detected claim of ``outcome`` (see the module docstring); claim ids are
     ``<operation>:<n>`` from ``start``. A character's ``say`` claim (never the player's own,
@@ -987,7 +1016,8 @@ async def verify_detected(
     viewpoint; ``omniscient`` by default). ``licensed`` (#1060): whether a claim is the actor's
     echo of its own input or one a pending directive licenses (``orchestrator.verify.licensed``);
     such a claim that ends uncertain takes the ``pass`` disposition (never a protected-content
-    claim, #1093)."""
+    claim, #1093). ``unknowable_of`` (#1178, ``unknowable_for``): the entities a claim's speaker
+    cannot know, for a character's or a reactive asserter's claim."""
     checked: list[CheckedClaim] = []
     on = verifier is not None and verifier.config.on
     for n, claim in enumerate(outcome.claims, start):
@@ -1115,6 +1145,10 @@ async def verify_detected(
             giver=claim.giver,  # #519: a detected transfer's giver (the hand-over exception)
             change=claim.change_cue,  # #518: a stated change may change the actor's own fluent
             schedule_change=change_of is not None and change_of(claim),
+            # #1178: an entity its speaker cannot know denies the claim as protected content.
+            unknowable=unknowable_of(claim)
+            if unknowable_of is not None and asserter.kind in UNKNOWABLE_ASSERTERS
+            else frozenset(),
             disposition=PASSED if _licensed(claim, licensed) else None,
             # #146's resolution exemption: a claim filling an open thunk resolves it, so
             # binding the thunk to a modeled character is reconciliation's to judge (#154,
@@ -1502,5 +1536,6 @@ __all__ = [
     "shadow_owed",
     "shadow_sampled",
     "to_claims",
+    "unknowable_for",
     "verify_detected",
 ]

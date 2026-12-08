@@ -145,7 +145,12 @@ async def detect_turn(
         checked: list[CheckedClaim] = []
         for outcome in outcomes:
             checked += await extraction.verify_detected(
-                verifier, outcome, (turn, 0), operation_id=f"turn-{turn}", start=len(checked)
+                verifier,
+                outcome,
+                (turn, 0),
+                operation_id=f"turn-{turn}",
+                start=len(checked),
+                unknowable_of=extraction.unknowable_for(env),
             )
     return DetectedTurn(outcomes, checked, extraction.detection_report(outcomes, checked), verifier)
 

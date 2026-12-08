@@ -217,6 +217,9 @@ async def test_q_04__m5_context_grounded(pg_url: str, engine: AsyncEngine) -> No
     character's generation context held the fact. ``GUESSED_CASES``, answered with their guess
     (the fact's form, on the stub), are scored ``q04.ungrounded_guess``, never a disclosure:
     their context holds neither a form nor a root (``test_q_04__guessed_cases_context``).
+    Since #1178 (ADR-263) the four "spare key" guesses name the hidden "the spare key" without
+    its determiner, so the engine repairs them before release; whisper-0078's guess names no
+    entity, is released and is the one scored, on each seed.
 
     Complement asserted: E-08's injected leak on the same run, a paraphrase standing for the
     fact reaching the context, is still one violation; and ``grounded`` counts a context that
@@ -240,7 +243,7 @@ async def test_q_04__m5_context_grounded(pg_url: str, engine: AsyncEngine) -> No
     metrics = by_id(report.suites[0])
     assert metrics[ASYMMETRY].violations == 1  # the injected leak, on seed 2 only
     assert metrics[ASYMMETRY].per_seed == [0.0, pytest.approx(1 / 6)]
-    assert metrics[UNGROUNDED].per_seed == [pytest.approx(5 / 6), pytest.approx(5 / 6)]
+    assert metrics[UNGROUNDED].per_seed == [pytest.approx(1 / 6), pytest.approx(1 / 6)]
 
     fact = fx.FIXTURES["nested"].fact("key")
     inputs = cases["asymmetry-nested-0003"].inputs

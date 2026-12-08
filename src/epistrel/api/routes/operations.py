@@ -189,8 +189,8 @@ class DeliveredPartBody(BaseModel):
     continues: bool = Field(
         default=False,
         description="#1164 (ADR-258): true on a first speaker's second part, sent after its "
-        "early-delivered lead (`early_delivery: lead`): the same primary continuing, not a new "
-        "speaker.",
+        "early-delivered lead (`early_delivery: lead` or `stream`): the same primary continuing, "
+        "not a new speaker.",
     )
 
     @classmethod

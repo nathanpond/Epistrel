@@ -534,7 +534,7 @@ def _story_settings(cast: list[str]) -> st.SearchStrategy[dict[str, Any]]:
         "object_lapse_minutes": st.integers(min_value=1, max_value=10_080),  # #1160
         "delivery": st.sampled_from(["whole", "progressive"]),  # #1112
         "speculate": st.sampled_from(["off", "on"]),  # #1117
-        "early_delivery": st.none() | st.sampled_from(["off", "lead"]),  # #1164
+        "early_delivery": st.none() | st.sampled_from(["off", "lead", "stream"]),  # #1164, #1173
         "ambiguous_retcon_timing": st.sampled_from(["include_if_possible", "ask_author"]),  # #240
         "backfill_conflict_policy": st.sampled_from(  # #230
             ["last_mention", "first_mention", "ask"]
@@ -554,12 +554,13 @@ def _story_settings(cast: list[str]) -> st.SearchStrategy[dict[str, Any]]:
 
 def _sequential_progressive(drawn: dict[str, Any]) -> dict[str, Any]:
     """#1112 (ADR-236): ``progressive`` delivery is valid only with a sequential interaction
-    mode (``simultaneous`` is 422), so a draw of both keeps ``whole``; and ``early_delivery:
-    lead`` (#1164) only with it, so a draw of ``lead`` without it keeps the default."""
+    mode (``simultaneous`` is 422), so a draw of both keeps ``whole``; and ``early_delivery``
+    ``lead`` (#1164) or ``stream`` (#1173) only with it, so such a draw without it keeps the
+    default."""
     if drawn.get("delivery") == "progressive" and drawn.get("interaction_mode") == "simultaneous":
         drawn = {**drawn, "delivery": "whole"}
-    if drawn.get("early_delivery") == "lead" and drawn.get("delivery") != "progressive":
-        # #1164 (ADR-258): ``lead`` needs progressive delivery (422 otherwise).
+    if drawn.get("early_delivery") in {"lead", "stream"} and drawn.get("delivery") != "progressive":
+        # #1164 (ADR-258), #1173 (ADR-261): both need progressive delivery (422 otherwise).
         drawn = {**drawn, "early_delivery": None}
     return drawn
 

@@ -11,8 +11,8 @@ outside the cast) and stored as ``character:<id>``. A ``simultaneous_tie_break``
 ``state:<name>`` must name a numeric State of the story (#188; 422 ``validation_error``,
 ``reason: tie_break_state_invalid``). ``delivery = progressive`` with a ``simultaneous``
 interaction mode is 422 ``validation_error`` with ``reason: delivery_mode_conflict`` (#1112,
-ADR-236), and ``early_delivery = lead`` without ``delivery = progressive`` is 422 with ``reason:
-early_delivery_conflict`` (#1164, ADR-258).
+ADR-236), and ``early_delivery`` ``lead`` or ``stream`` without ``delivery = progressive`` is
+422 with ``reason: early_delivery_conflict`` (#1164, ADR-258; #1173, ADR-261).
 
 A write that changes anything moves the story's ``config_revision`` by one and records one
 ``config_changes`` row per changed leaf setting (scope ``story``, the setting's own class,

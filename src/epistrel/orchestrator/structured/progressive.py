@@ -63,6 +63,8 @@ narrator's group needing extraction leaves none. The lead commits and is deliver
 rest of the render is extracted; the rest is checked, repaired and settled with the lead a fixed
 overlay, and commits as a second stage of the same primary (``continues``). With no lead the
 primary is one stage, as before. ``Lead.report`` is ``turn_report.multi.lead`` (codes only).
+The setting's third value, ``stream`` (#1158, ADR-261: the first render streamed and checked
+beat by beat), resolves to ``lead`` in ``early_delivery_of`` until #1174 implements it.
 
 ``observe_settles`` is a test hook: it collects each primary's beats at its settle, for the
 invariant that they equal its beats in the committed turn. Pure apart from it; logs nothing.
@@ -84,6 +86,7 @@ from epistrel.core.settings_schema import (
     DELIVERY_EFFECTS_CONFLICT,
     EARLY_DELIVERY_LEAD,
     EARLY_DELIVERY_OFF,
+    EARLY_DELIVERY_STREAM,
     PROGRESSIVE_DELIVERY,
     StorySettings,
 )
@@ -309,6 +312,9 @@ def effects_conflict(states: Sequence[str]) -> InvalidRequest:
 
 LEAD = EARLY_DELIVERY_LEAD
 OFF = EARLY_DELIVERY_OFF
+STREAM = EARLY_DELIVERY_STREAM
+"""#1173 (ADR-261): the streamed first render's setting value. Until #1174 it resolves to
+``LEAD`` in ``early_delivery_of``, so the pipeline never sees it."""
 STOP_EXTRACTION = "extraction"
 """A beat of the run sits in a group the extraction reads, or one phase A did not reach (or the
 render was replaced because its extraction could not start)."""
@@ -351,10 +357,17 @@ LEAD_KINDS = frozenset({"say", "do", "narration", "think"})
 
 def early_delivery_of(story: StorySettings, profile_id: str | None) -> str:
     """The story's effective ``early_delivery``: ``off`` unless its delivery is progressive;
-    its own value when set; else ``lead`` under the Interactive preset and ``off`` otherwise."""
+    its own value when set; else ``lead`` under the Interactive preset and ``off`` otherwise.
+
+    ``stream`` (#1173, ADR-261) resolves to ``lead`` here, the one place the pipeline reads
+    the setting, so it behaves exactly as ``lead`` (the lead, the opener steer, the report and
+    the metric) until #1174 streams the first render."""
     if delivery_of(story) != PROGRESSIVE:
         return OFF
     found = getattr(story, "early_delivery", None)
+    if found == STREAM:
+        # #1174 replaces this: until the streamed lead lands, ``stream`` is ``lead``.
+        return LEAD
     if found is not None:
         return str(found)
     return LEAD if profile_id == INTERACTIVE_PRESET_ID else OFF
@@ -456,6 +469,7 @@ __all__ = [
     "STOP_NO_VISIBLE",
     "STOP_OFF",
     "STOP_VIOLATION",
+    "STREAM",
     "WHOLE",
     "Lead",
     "Part",

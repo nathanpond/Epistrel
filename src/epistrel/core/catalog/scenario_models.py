@@ -85,7 +85,7 @@ from epistrel.core.settings_schema import (
     DEFAULT_MAX_CHARACTERS_AT_START,
     DELIVERY_MODE_CONFLICT,
     EARLY_DELIVERY_CONFLICT,
-    EARLY_DELIVERY_LEAD,
+    EARLY_DELIVERY_EARLY,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
     MAX_PRIMARIES_LIMIT,
     OBJECT_LAPSE_MINUTES_LIMIT,
@@ -818,10 +818,12 @@ class StorySettingsDefaults(ScenarioModel):
     early_delivery: Annotated[EarlyDelivery | None, FieldClass.configuration, Use.story_setting] = (
         None
     )
-    """Early delivery of the first speaker's clean leading beats (#1164, ADR-258): ``off`` or
-    ``lead``. ``null`` leaves the story's default (the profile's: ``lead`` under the Interactive
-    preset with progressive delivery). No effect under Lite, so applied to every story.
-    ``lead`` without ``delivery = progressive`` is refused."""
+    """Early delivery of the first speaker's clean leading beats (#1164, ADR-258): ``off``,
+    ``lead`` or ``stream`` (#1158, ADR-261: the first render streams to the engine and each
+    beat is checked as it completes; until #1174 it behaves as ``lead``). ``null`` leaves the
+    story's default (the profile's: ``lead`` under the Interactive preset with progressive
+    delivery). No effect under Lite, so applied to every story. ``lead`` or ``stream`` without
+    ``delivery = progressive`` is refused."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None
@@ -872,10 +874,13 @@ class StorySettingsDefaults(ScenarioModel):
                 DELIVERY_MODE_CONFLICT,
                 "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
             )
-        if self.early_delivery == EARLY_DELIVERY_LEAD and self.delivery != PROGRESSIVE_DELIVERY:
-            # #1164 (ADR-258): only a progressive turn delivers before it completes.
+        if self.early_delivery in EARLY_DELIVERY_EARLY and self.delivery != PROGRESSIVE_DELIVERY:
+            # #1164 (ADR-258), #1173 (ADR-261): only a progressive turn delivers before it
+            # completes.
             raise PydanticCustomError(
-                EARLY_DELIVERY_CONFLICT, "early_delivery 'lead' needs delivery 'progressive'"
+                EARLY_DELIVERY_CONFLICT,
+                "early_delivery {value} needs delivery 'progressive'",
+                {"value": repr(self.early_delivery)},
             )
         return self
 

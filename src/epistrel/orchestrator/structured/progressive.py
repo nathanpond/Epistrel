@@ -80,7 +80,9 @@ of the streamed render reads only its speaker's earlier thoughts (``cites``, dec
 turn behaves as ``lead`` throughout (``StreamState.streamed`` false) when the narrator renders
 first, a model-assisted output policy is active, the endpoint does not stream, the turn starts
 after a committed or held primary, the co-author player narrates, or the render's schema
-declares salience or illustration hints (render-level fields that come after the beats).
+declares salience or illustration hints (render-level fields that come after the beats). The
+whole render's check takes the delivered lead's verification as its early check made it
+(``StreamState.adopted``) and verifies only the rest.
 
 **The first beat's extraction** (#1175, decision 1): when the run is the render's first beat
 alone, a ``say`` or ``do`` the extraction reads, its ``extraction_backstop`` runs at once, on
@@ -581,6 +583,9 @@ class StreamState:
     asked to stream."""
     marks: StreamMarks = field(default_factory=StreamMarks)
     """#1177: when the streamed render's first token and first beat came."""
+    adopted: Any = None
+    """#1177: the delivered lead's early verification (``pipeline.Adopted``), which the whole
+    render's check takes in place of verifying those beats again."""
 
     @property
     def mode(self) -> str:

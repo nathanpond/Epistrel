@@ -25,12 +25,15 @@ to stream by how each came. The stub plays every turn, its render scripted as ti
   came (``used``, ``fallback``, ``unsupported``); a cut stream is not counted (its call failed).
 - Invariant 3 (in each): the histogram has no labels, the counter only ``outcome``, and no story
   sentence appears in ``multi.lead``.
-- ``test_m12_1177_inn_streamed`` (``xfail``, strict): a defect P-12's dry run found. P-12's inn
-  with its first render streamed (salience not declared): the innkeeper's first beat ("It's
-  yours") is flagged and extracted early (#1175), verified, and committed as the lead; the whole
-  render's check then verifies the lead's claims again (``verify_to``), its owner lookup now
-  answers with the lead's committed value, and the turn fails ``ReadSetInconsistent``. Under
-  ``lead`` the lead's claims are verified once.
+- ``test_m12_1177_inn_streamed``: a defect P-12's dry run found, fixed. P-12's inn, its
+  first renders streamed: a delivered lead's beats (and the
+  input's) are verified once, by the lead's early check, before the lead commits; the whole
+  render's check takes those verdicts as they are (``TurnCheck.adopted``) and verifies only the
+  rest. Before the fix it verified them again after the commit, a lookup the lead's commit had
+  changed (the time of day, an owner) answered differently, and the turn failed
+  ``ReadSetInconsistent``. Played with salience not declared (``p12_harness.UNDECLARED``, a
+  story override), so its renders stream. Asserted: every turn streams and completes, some
+  deliver a streamed lead, and each turn's claim ids run 0, 1, ... with no claim verified twice.
 
 Synthetic sentences only (invariant 3).
 """
@@ -45,7 +48,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
-from epistrel.core.readset import ReadSetInconsistent
 from epistrel.observability import stages
 from epistrel.orchestrator.models import metrics as model_metrics
 from epistrel.orchestrator.models.access import ModelAccessLayer
@@ -275,12 +277,11 @@ async def test_m12_1177_counted_per_call() -> None:
     assert _counts() == counts
 
 
-@pytest.mark.xfail(strict=True, raises=ReadSetInconsistent, reason="see the module docstring")
 async def test_m12_1177_inn_streamed(
     stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
-    """NFR-PERF-9, FR-MULTI-11: see the module docstring."""
-    await p12_harness._dry_run(
+    """NFR-PERF-9, FR-MULTI-11, FR-VERIFY-13: see the module docstring."""
+    _, seasons = await p12_harness._dry_run(
         stub_settings,
         engine,
         progressive.STREAM,
@@ -288,3 +289,12 @@ async def test_m12_1177_inn_streamed(
         overrides=p12_harness.UNDECLARED,
         label="inn",
     )
+    season = seasons["inn"]
+    assert season.first_ms, season.problems
+    assert not season.problems, season.problems
+    assert set(season.streams) == {"used"}, season.streams
+    assert progressive.DELIVERED in season.leads, season.leads
+    for trace in season.traces:
+        verdicts = trace.report["verify"]["verdicts"]
+        numbers = [int(v["claim_id"].rsplit(":", 1)[1]) for v in verdicts]
+        assert numbers == list(range(len(numbers))), numbers

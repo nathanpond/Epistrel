@@ -2300,6 +2300,7 @@ async def _begin_check(
     earlier_cites: bool = False,
     fixed: Mapping[int, Sequence[DetectedClaim]] | None = None,
     fixed_states: Mapping[int, str] | None = None,
+    adopted: Adopted | None = None,
 ) -> TurnCheck:
     """Phase A of the check of the player's input and every render's beats (see the module
     docstring): the detection environment, the declared claims and steps normalized, and layers
@@ -2318,7 +2319,8 @@ async def _begin_check(
     speaker's ``think`` beats before its own (a streamed render's). ``fixed`` (#1175, #1176):
     beats whose claims an early check of the streamed render settled (a delivered beat's, the
     first beat's extracted ones), taken as they are and never extracted again; ``fixed_states``
-    their extraction states."""
+    their extraction states. ``adopted`` (#1177): the early check's verification of the beats
+    up to the delivered lead's last, taken as it is and never verified again (``Adopted``)."""
     clock = clock or StageClock()
     detecting = time.perf_counter()
     clock.begin("detection")
@@ -2523,6 +2525,7 @@ async def _begin_check(
         earlier_cites=earlier_cites,
         fixed=dict(fixed or {}),
         fixed_states=dict(fixed_states or {}),
+        adopted=adopted,
     )
     check.detect_ahead()
     return check
@@ -2587,6 +2590,9 @@ class TurnCheck:
     (``_with_fixed``)."""
     fixed_states: Mapping[int, str] = field(default_factory=dict)
     """#1175: those beats' extraction states (``ran``: the early call read the beat)."""
+    adopted: Adopted | None = None
+    """#1177: the delivered streamed lead's verification (the input's beat and the lead's), as
+    its early check made it: ``_verify`` takes it in place of verifying those beats again."""
     detected: list[extraction.Detected] = field(default_factory=list)
     """Phase A's detection of each group it reached, in group order (see the class docstring)."""
     outcomes: list[DetectionOutcome] = field(default_factory=list)
@@ -2983,6 +2989,21 @@ class TurnCheck:
         conn, verifier, staged = await self._open()
         scopes = {b.beat: b for b in self.rendered.beats}
         done = self.verified_through
+        adopted = self.adopted
+        if adopted is not None and done < adopted.through:
+            # #1177 (ADR-261): the delivered lead's beats were verified by its early check and
+            # committed; verifying them again would read State the lead itself committed. Its
+            # verdicts, results and canon requests are this check's, as one check would have
+            # made them before the commit (ADR-258's lead).
+            if self.checked or verifier.results:
+                raise RuntimeError("the adopted verification must come first")
+            self.checked += list(adopted.checked)
+            verifier.results.extend(adopted.results)
+            verifier.escalations.extend(adopted.escalations)
+            verifier.rendered.update(dict(adopted.rendered))
+            for request in verifier.canon_requests():
+                staged.stage(request.claim, request.claim_id or f"{request.beat}")
+            done = adopted.through
         by_beat: dict[int | None, list[DetectedClaim]] = {}
         for detection in detections:
             for claim in detection.claims:
@@ -3637,6 +3658,43 @@ def _violations(checked: Checked, beat: TurnBeat) -> list[CheckedClaim]:
         for c in checked.checked
         if c.claim.beat == beat.beat and c.result is not None and c.result.needs_repair
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class Adopted:
+    """#1177 (ADR-261): a streamed lead's early check's verification of the beats up to
+    ``through`` (the input's and the lead's), for the whole render's check (``TurnCheck.adopted``):
+    its checked claims (with their claim ids), the verifier's results, escalations and rendered
+    claims. Holds no text beyond the claims themselves; nothing of it is logged (invariant 3)."""
+
+    through: int
+    checked: tuple[CheckedClaim, ...]
+    results: tuple[tuple[Any, Any], ...]
+    escalations: tuple[Any, ...]
+    rendered: tuple[tuple[int, str | None], ...]
+
+    @classmethod
+    def of(cls, check: TurnCheck, through: int) -> Adopted:
+        """``check``'s verification of the beats up to ``through`` (``verify_to`` ran)."""
+        verifier = check.verifier
+        checked = tuple(
+            c for c in check.checked if c.claim.beat is not None and c.claim.beat <= through
+        )
+        if verifier is None:
+            return cls(through, checked, (), (), ())
+        results = tuple(
+            (ref, r) for ref, r in verifier.results if ref.beat is not None and ref.beat <= through
+        )
+        ids = {ref.claim_id for ref, _ in results if ref.claim_id}
+        return cls(
+            through,
+            checked,
+            results,
+            tuple(e for e in verifier.escalations if e.claim_id in ids),
+            tuple(
+                (id(r), verifier.rendered[id(r)]) for _, r in results if id(r) in verifier.rendered
+            ),
+        )
 
 
 class _TailGated(Exception):
@@ -7145,6 +7203,8 @@ async def play(
                 # #1176: the delivered beats' claims are the whole render's check's.
                 stream_lead.fixed.update(check.claims_of(lead.numbers))
                 stream_lead.fixed_beats.update({b.beat: b for b in made})
+                # #1177: and so is their verification, never made again after the commit.
+                stream_lead.adopted = Adopted.of(check, lead.last)
 
         prefetch_for: list[TurnRead] = []
         """#1137: the render whose check environment is read once its model call starts."""
@@ -8231,8 +8291,9 @@ async def play(
                         if stream_lead.introductions is not None:
                             check_kwargs["introductions"] = stream_lead.introductions
                     if k == 0 and stream_lead.lead is not None:
-                        # #1176: the delivered beats stand as delivered.
+                        # #1176: the delivered beats stand as delivered; #1177: as verified.
                         stream_reconciled(rendered_k, replaced)
+                        check_kwargs["adopted"] = stream_lead.adopted
                     if k == 0 and stream_lead.fixed:
                         # #1175, #1176: the beats an early check settled keep its claims (never
                         # extracted twice) while the render still holds them as it read them.

@@ -26,8 +26,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228, 230, 261 |
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
-| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263 |
+| FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -312,7 +312,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 248 | The extraction gate flags what a declaration could cover: no vocatives, people only, and no gesture is incomplete | Amended | 250, 254, 260 |
 | 249 | A detected risk claim is checked, not also extracted; an untracked object is minted and an idiom claims nothing | Amended | 251, 252, 255, 257, 260 |
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
-| 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255 |
+| 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255, 266 |
 | 252 | A handover with no recipient mints nothing, and money is never an item | Amended | 257 |
 | 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Current | — |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
@@ -327,6 +327,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
 | 264 | The streamed lead's details where ADR-261 is silent | Amended | 265 |
 | 265 | `stream` becomes the Interactive default | Current | — |
+| 266 | A vague time on an object this turn minted is surfaced, not repaired | Current | — |
 
 ---
 
@@ -3313,6 +3314,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 
 **Status:** Accepted. Amends ADR-163, ADR-165 and ADR-249.
 **Amended by:** ADR-255 — an indefinite object ("a tray") mints as "the tray", and what this ADR mints lapses by importance (FR-VERIFY-16).
+**Amended by:** ADR-266 — a claim about an object this turn minted whose only fault is a time that does not resolve is surfaced, not repaired.
 **Context:** #1137 (NFR-PERF-9). After ADR-250 every Haiku turn's first line still waited for gated extraction for one reason (P-12 `15e8a8fe`, 4,726 ms p50): a person named in speech with a claim about them ("Ask Brann, he was the one who left early."). Haiku declared it (`Brann | left | the gala early`), but `left` is no registered relation and "the gala" was no entity then, so the declaration normalized to `uncertain` (`untracked_weak`, surfaced) and covered nothing; the mention of Brann then flagged the beat and extraction re-found the same claim. #479 mints an untracked place, item or event only in a slot of that type, and an auto-registered relation's slots are `any`. The owner asked on 2026-12-07 to "mint the object, let it pass the first time and be tracked afterwards", and approved the guard below ("Yes, with the guard").
 **Decision:** applied by #1137 (FR-VERIFY-13, FR-VERIFY-11; `core.verify.normalize`, `core.verify.introduce`).
 - **What mints.** A **declared** claim whose relation is an auto-registered story predicate (layer `auto`, #131) and whose object names nothing the story holds (`no_mention` or `unknown_name`) mints the object when its text is a short definite noun phrase (`declared_object`): "the" or a possessive, then one to three words once a trailing time word or `-ly` adverb is dropped, none of them a copula, auxiliary, wh-word, conjunction, preposition, indefinite or `-ed` verb form. The minted name is "the" plus those words ("the gala early" and "her gala" are both "the gala"); its kind is `other`, since the relation says nothing about it (`kind_for`). A repeat in the same turn reuses the id; once committed, the story's index resolves it.
@@ -3699,3 +3701,21 @@ Streaming meets the bound. So did `lead`, measured in the same session. The gain
 - The first render's prompt is the same under both (ADR-259's opener steer), and the streamed request is the whole call's body plus `stream` fields, so no prompt, template, schema or `MODEL_CALL_REVISION` changes. The evals play whole delivery and are unchanged.
 - Under `stream` a streamed lead still waits about 0.6 s after its first beat for its checks and settlement, and 11 of 40 openers still needed the extraction: the next levers for the first delivery.
 - Tests: `tests/integration/test_m12_1173_stream_setting.py` (null resolves to `stream` under the Interactive preset and to `off` otherwise; an explicit `lead` stays `lead`), `tests/integration/test_m12_1164_lead.py` (the setting: an explicit `lead`, null streaming, `off`), and `tests/perf/test_p_12.py` (the `lead` variant sets `lead` explicitly).
+
+### ADR-266 — A vague time on an object this turn minted is surfaced, not repaired
+
+**Status:** Accepted. Amends ADR-163 and ADR-251.
+**Context:** #1168, found in an offline replay of E-06 Full while working on #1160 (2026-12-07). Since ADR-251, a declared claim about an object the turn mints, such as `has kept | the inn | time: "about twenty years"`, gets past the entity check and then fails on its vague duration: `uncertain(unresolved_time)` with the safe disposition, `repair`. Before minting, the same claim was `uncertain(unresolved_entity)`, `untracked_weak` and surfaced (ADR-163), and the beat stood. The added regeneration sometimes failed and released the safe fallback: about 1 to 2.4 cases per 600 E-06 cases (0.2–0.4 points of `released_fallback`), shown by cross-replaying the same recorded draws at the round-26 code and at `3362c02f`.
+**Decision:** applied by #1168 (FR-VERIFY-11, FR-PROP-12; `core.verify.normalize`, `orchestrator.verify.extraction.surfaces`).
+- **Marking.** When a claim's time does not resolve (`unresolved_time` from `resolve_time`), `normalize` marks it `Unnormalizable.minted_only` when its entity arguments are ids this turn minted and the speaker, at least one minted, and it has no qualifiers.
+- **Surfacing.** `surfaces` also surfaces such a claim. ADR-163's other guards still apply: a declared or extraction claim, not a detector's finding or a claim merged with one, and no protected content. A minted entity has no history yet, so no time stated about it can contradict canon. The claim is recorded `uncertain(unresolved_time)` with the `surface` disposition and is not canonized.
+- **What does not change.** A vague time on anything the story already holds, on another character, or in a narrator's claim about someone else keeps the safe disposition, as does a detector's time finding.
+
+**Alternatives considered:**
+- Resolving vague durations ("about twenty years") to an interval: approximate times are a wider change to time resolution (FR-CLOCK), and this case needs none.
+- Not minting objects of claims with a vague time: the object would stay untracked and the claim would surface as before, but the object would lose ADR-251's continuity.
+
+**Consequences:**
+- About 1 to 2.4 E-06 cases per 600 keep their beat instead of regenerating, and the beat is not stored as canon.
+- `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
+- Tests: `tests/test_introduce.py` (`test_a_vague_time_on_a_just_minted_object_surfaces`, and its complement `test_a_vague_time_on_anything_else_keeps_the_safe_disposition`: a place the story holds, a narrated claim about another, a qualifier, no `Introductions`, a detector's finding, a claim merged with one, protected content).

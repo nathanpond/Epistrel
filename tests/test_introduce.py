@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Literal
 
 import pytest
 
@@ -261,6 +262,85 @@ def test_an_unregistered_relation_with_a_mintable_object_registers() -> None:
     assert (found.relation, found.object_type) == ("left", "any")
     assert isinstance(norm("Bobby", "left", "the gala early", None), Unnormalizable)
     assert isinstance(norm("Bobby", "left", "the gala ended", Introductions()), Unnormalizable)
+
+
+# -- #1168 (ADR-266): a vague time on an object this turn minted surfaces ----------------------
+
+
+def kept(
+    obj: str,
+    minted: Introductions | None,
+    *,
+    speaker: str = vs.BOBBY,
+    time: str = "about twenty years",
+    qualifiers: dict[str, str] | None = None,
+) -> Normalized:
+    return normalize(
+        ClaimSketch(subject_text="Bobby", relation_text="left", object_text=obj,
+                    time_text=time, declared=True, qualifiers=qualifiers or {}),
+        speaker,
+        3,
+        registry=LEFT,
+        context=CONTEXT,
+        basis=BASIS,
+        introduce=minted,
+    )  # fmt: skip
+
+
+def claim_of(
+    found: Normalized, layer: Literal["declared", "detector", "extraction"] = "declared"
+) -> DetectedClaim:
+    assert isinstance(found, Unnormalizable), found
+    own = DetectedClaim(
+        span=(2, 0, 10),
+        layer="declared",
+        category="declared",
+        channel="say",
+        speaker=vs.BOBBY,
+        unnormalized=found,
+    )
+    if layer == "extraction":
+        return replace(own, layer="extraction", category="extracted")
+    if layer == "detector":
+        return replace(own, layer="detector", category="time")
+    return own
+
+
+def test_a_vague_time_on_a_just_minted_object_surfaces() -> None:
+    """#1168: the speaker's own declared "has kept the gala about twenty years", the gala minted
+    this turn: the time does not resolve, the claim is marked ``minted_only`` and is surfaced,
+    so the beat stands instead of being repaired."""
+    found = kept("the gala", Introductions())
+    assert isinstance(found, Unnormalizable), found
+    assert found.reason is VerdictReason.UNRESOLVED_TIME
+    assert found.minted_only
+    assert surfaces(claim_of(found))
+    assert surfaces(claim_of(found, layer="extraction"))
+
+
+def test_a_vague_time_on_anything_else_keeps_the_safe_disposition() -> None:
+    """#1168's complement: a place the story holds, another asserter than the subject (the
+    narrator of Bobby), a qualifier, no ``Introductions``, a detector's time finding, a claim
+    merged with one and protected content are not surfaced."""
+    held = kept("Ohio", Introductions())
+    assert isinstance(held, Unnormalizable), held
+    assert held.reason is VerdictReason.UNRESOLVED_TIME
+    assert not held.minted_only
+    assert not surfaces(claim_of(held))
+    narrated = kept("the gala", Introductions(), speaker=NARRATOR)
+    assert isinstance(narrated, Unnormalizable)
+    assert not narrated.minted_only
+    assert not surfaces(claim_of(narrated))
+    qualified = kept("the gala", Introductions(), qualifiers={"with": "Bobby"})
+    assert not (isinstance(qualified, Unnormalizable) and qualified.minted_only)
+    bare = kept("the gala", None)
+    assert not (isinstance(bare, Unnormalizable) and bare.minted_only)
+    fresh = kept("the gala", Introductions())
+    assert not surfaces(claim_of(fresh, layer="detector"))
+    assert not surfaces(replace(claim_of(fresh), merged=("detector",)))
+    assert not surfaces(replace(claim_of(fresh), category="protected_content"))
+    resolved = kept("the gala", Introductions(), time="yesterday")
+    assert isinstance(resolved, Proposition), resolved
 
 
 # -- #479's second part (ADR-163): what an unresolved weak-relation claim is marked ------------

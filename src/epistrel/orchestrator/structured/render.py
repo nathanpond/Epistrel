@@ -1917,6 +1917,7 @@ async def render_beats_stream(
     budget: TurnBudget,
     on_beat: OnBeat,
     on_restart: OnRestart,
+    received: list[Any] | None = None,
 ) -> tuple[RenderedBeats, int, StreamOutcome]:
     """#1174 (ADR-261): ``render_beats`` streamed: the same call, answer, retries and errors
     (``structured_stream``'s last item is what ``structured_call`` returns for the same
@@ -1926,7 +1927,10 @@ async def render_beats_stream(
     one chunk and then a ``fallback`` end, and its beats are handed to no one (the render is
     then today's whole call, so the turn behaves as ``lead``). ``on_restart`` is told before a
     structured retry, and the failed attempt's held beats are dropped. A reply the parser does
-    not stream (fenced, ``beats`` not first) hands over nothing early. The stream is closed when
+    not stream (fenced, ``beats`` not first) hands over nothing early. ``received`` (#1176), when
+    given, holds every complete beat of the current attempt as received (raw), the held ones
+    too: what a stream cut, or ``on_restart`` raising, leaves the caller (reset after
+    ``on_restart`` returns). The stream is closed when
     the consumer stops (``aclosing``), so an error ``on_beat`` raises leaves one cancelled call
     record. Logs no text (invariant 3)."""
     failures: list[str] = []
@@ -1963,12 +1967,17 @@ async def render_beats_stream(
                 if item.stream == "used":
                     await tell()
             elif isinstance(item, Restart):
+                await on_restart()
                 parser, told = BeatStream(), 0
                 pending.clear()
-                await on_restart()
+                if received is not None:
+                    received.clear()
             else:
                 await tell()
-                pending.extend(parser.feed(item))
+                completed = parser.feed(item)
+                pending.extend(completed)
+                if received is not None:
+                    received.extend(completed)
     result = None if found is None else found.result
     if found is None or result is None or isinstance(result, Uncertain):
         uncertain = result if isinstance(result, Uncertain) else Uncertain("schema_error", 0)

@@ -33,23 +33,19 @@ lead's stage had committed when the render's last chunk was sent.
   restarts the turn.
 - ``test_m12_1174_tail_repaired``: after a streamed lead, a later beat contradicting canon is
   repaired with the lead a fixed overlay (FR-REPAIR-5); part 1 stays what was delivered.
-- ``test_m12_1174_cut_after_lead``: #1176's seam, today's behaviour: a stream cut after the
-  lead was delivered ends the turn ``incomplete`` after it, as a failed model call after a
-  committed stage does (ADR-236); the delivered lead stands (#1176 keeps the complete beats
-  received and continues the turn instead).
-- ``test_m12_1174_invariant``: #1112's invariant suite replayed under ``stream``. Every scenario
-  passes its own assertions, as under ``lead``. Their first renders do stream (up to four per
-  scenario), but none streams a lead: each first beat is flagged for the extraction, waits or
-  is stopped, so the render's end decides the lead as under ``lead`` (``StreamState.stopped``)
-  and no scenario's result differs from ``lead``'s. Every other test here checks the invariant
-  on its own turns (``_probed``).
+- ``test_m12_1174_invariant``: #1112's invariant suite replayed under ``stream``; #1112's
+  invariant holds on every turn. Their first renders stream, and since #1175 a flagged first
+  beat is extracted on its own (19 of the 24 scenarios), so nine scenarios deliver a streamed
+  lead. Every scenario passes its own assertions, as under ``lead``, except those in
+  ``STREAM_DIFFERS``, whose assertions are expected to fail for the documented reason (decision
+  1's extra extraction call). Every other test here checks the invariant on its own turns
+  (``_probed``).
 
 The documented differences from ``lead`` (ADR-261's consequences, as #1174 applies them): a
 delivered streamed lead ends at its first ``say`` or ``do`` (``multi.lead.stop`` ``none``,
 ``mode`` ``stream``), so a run ``lead`` would extend is split later; a claim of the streamed
-render reads only its speaker's earlier thoughts; and a render that ends inconsistent with the
-delivered lead ends the turn incomplete after it (``stream_tail``; #1176 repairs or drops the
-tail instead).
+render reads only its speaker's earlier thoughts; and after a delivery a failing tail is repaired
+or dropped where ``lead`` could regenerate the render (#1176, ``test_m12_1176_tail.py``).
 
 Synthetic sentences only (invariant 3).
 """
@@ -568,35 +564,16 @@ async def test_m12_1174_tail_repaired(
         }
 
 
-async def test_m12_1174_cut_after_lead(
-    stub_settings: Settings,
-    engine: AsyncEngine,
-    drained_embedding_jobs: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """FR-EXT-16, FR-EXT-19, NFR-PERF-9: see the module docstring."""
-    async with respond_client(stub_settings, engine) as (client, epistrel):
-        stub = epistrel.models.stub
-        story, ids = await lead_suite._story(client, engine, **STREAM)
-        stub.reset()
-        first, rest, end = _chunks(render(beat("do", SMILE), beat("say", COUSIN, intent="sincere")))
-        third = len(rest) // 3
-        # Five chunks: the cut keeps two, so the first beat is told before it.
-        stub.script_stream(
-            "generation", [first, rest[:third], rest[third : 2 * third], rest[2 * third :], end]
-        )
-        stub.fault("generation", "stream_cut")
-        with _render_end(monkeypatch, stub) as seen:
-            answer = await respond(client, story, body(ids["Wren"], "Well?"))
-        # Today's failure after a committed stage (ADR-236): the turn ends incomplete there.
-        assert answer.status_code == 503, answer.text
-        assert seen["at_lead"] is False
-        op = await lead_suite._turn_op(engine, story)
-        assert [(k, n) for _, k, n in await _stages(engine, story)] == [(None, 2)]
-        assert op.turn_stage == "abandoned"
-        texts = lead_suite._texts(await lead_suite._history(client, story, op.narrative_turn))
-        assert SMILE in texts
-        assert COUSIN not in texts
+STREAM_DIFFERS = {
+    "test_i_12__m12_copied_lines_escalated": (
+        "ADR-261 decision 1: Bobby's flagged first line is extracted on its own, one more "
+        "extraction call; the turn's cap (9) then leaves Ada's escalated copied line one "
+        "unreserved call, short of its one regeneration (two), so it is dropped "
+        "(repair_dropped, copied_line) where under lead it is regenerated"
+    ),
+}
+"""#1112's scenarios whose own assertions fail under ``stream`` by a documented difference
+from ``lead`` (the invariant still holds on their turns)."""
 
 
 # -- #1112's invariant under ``stream`` ------------------------------------------------------------
@@ -623,7 +600,11 @@ async def test_m12_1174_invariant(
     }
     wanted = inspect.signature(scenario).parameters
     with forced_progressive(monkeypatch, early=progressive.STREAM) as probe:
-        await scenario(**{k: v for k, v in given.items() if k in wanted})
+        if name in STREAM_DIFFERS:
+            with pytest.raises(AssertionError):
+                await scenario(**{k: v for k, v in given.items() if k in wanted})
+        else:
+            await scenario(**{k: v for k, v in given.items() if k in wanted})
     compared = await probe.check(engine)
     if name in invariant.NEVER_PROGRESSIVE:
         assert compared == 0, name

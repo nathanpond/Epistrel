@@ -3660,6 +3660,14 @@ def _violations(checked: Checked, beat: TurnBeat) -> list[CheckedClaim]:
     ]
 
 
+def _unrendered(beat: TurnBeat | None) -> TurnBeat | None:
+    """#1177: ``beat`` without the render-level fields the whole render gives it after its beats
+    (``declared_characters``, ``illustrate``): what a streamed beat holds when it completes."""
+    if beat is None:
+        return None
+    return replace(beat, declared_characters=(), illustrate=None)
+
+
 @dataclass(frozen=True, slots=True)
 class Adopted:
     """#1177 (ADR-261): a streamed lead's early check's verification of the beats up to
@@ -7007,15 +7015,14 @@ async def play(
             attempt at its first primary under ``stream``); otherwise the turn behaves as
             ``lead``: the narrator renders first, the co-author player narrates, a primary is
             committed or held, a model-assisted output policy reads the whole render (FR-GUARD-9),
-            the schema declares salience or illustration hints (render-level fields after the
-            beats), or the endpoint does not stream (``stream_mode``)."""
+            or the endpoint does not stream (``stream_mode``). #1177: a schema declaring salience
+            or illustration hints streams too: those render-level fields come after the beats,
+            and only the render's end reads them (``stream_reconciled``)."""
             if early != progressive.STREAM or kept or held or merged is not None:
                 return False
             if narrate or split.narrated:
                 return False
             if any(isinstance(p.rule, ModelAssistedRule) for p in policies):
-                return False
-            if schema_.declares_salience or schema_.illustrates:
                 return False
             found = await models.stream_mode("generation")
             if found != "used":
@@ -8052,9 +8059,33 @@ async def play(
             output gate never replaces it after a delivery (``render_primary``); a reaction
             that would rewrite a delivered beat leaves it as delivered. A render the deadline
             replaced (its extraction could not start) ends the turn ``incomplete`` after the
-            lead (ADR-239)."""
+            lead (ADR-239).
+
+            #1177: a delivered beat takes the render-level fields the whole render gives it,
+            which come after the beats and are never stored on its event: the figures it
+            declares as characters to model (``declared_characters``, salience) and its
+            illustration point (``illustrate``). The settlement's salience and the turn's
+            illustration points then read the delivered beats as ``lead`` would."""
             if replaced:
                 raise progressive.Stopped(progressive.DEADLINE)
+            whole = {b.beat: b for b in rendered_k.beats}
+
+            def completed(b: TurnBeat) -> TurnBeat:
+                found = whole.get(b.beat)
+                if found is None:
+                    return b
+                return replace(
+                    b, declared_characters=found.declared_characters, illustrate=found.illustrate
+                )
+
+            stream_lead.raw = tuple(completed(b) for b in stream_lead.raw)
+            if stream_lead.lead is not None:
+                streamed = stream_lead.lead
+                stream_lead.lead = replace(
+                    streamed, beats=tuple(completed(b) for b in streamed.beats)
+                )
+                if lead_state and lead_state[0] is streamed:
+                    lead_state[0] = stream_lead.lead
             delivered = {b.beat: b for b in stream_lead.raw}
             rendered_k.beats = sorted(
                 [*delivered.values(), *(b for b in rendered_k.beats if b.beat not in delivered)],
@@ -8296,12 +8327,14 @@ async def play(
                         check_kwargs["adopted"] = stream_lead.adopted
                     if k == 0 and stream_lead.fixed:
                         # #1175, #1176: the beats an early check settled keep its claims (never
-                        # extracted twice) while the render still holds them as it read them.
-                        by_number_k = {b.beat: b for b in rendered_k.beats}
+                        # extracted twice) while the render still holds them as it read them
+                        # (#1177: but for the render-level fields it read none of).
+                        by_number_k = {b.beat: _unrendered(b) for b in rendered_k.beats}
                         fixed_k = {
                             number: claims
                             for number, claims in stream_lead.fixed.items()
-                            if by_number_k.get(number) == stream_lead.fixed_beats.get(number)
+                            if by_number_k.get(number)
+                            == _unrendered(stream_lead.fixed_beats.get(number))
                         }
                         check_kwargs["fixed"] = fixed_k
                         check_kwargs["fixed_states"] = {

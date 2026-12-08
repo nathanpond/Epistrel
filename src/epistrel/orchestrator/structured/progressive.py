@@ -79,8 +79,9 @@ never extended: it commits at its first ``say`` or ``do``. When no beat streams 
 of the streamed render reads only its speaker's earlier thoughts (``cites``, decision 2). The
 turn behaves as ``lead`` throughout (``StreamState.streamed`` false) when the narrator renders
 first, a model-assisted output policy is active, the endpoint does not stream, the turn starts
-after a committed or held primary, the co-author player narrates, or the render's schema
-declares salience or illustration hints (render-level fields that come after the beats). The
+after a committed or held primary, or the co-author player narrates. A schema that declares
+salience or illustration hints streams too (#1177): those render-level fields come after the
+beats, and the render's end gives them to the delivered beats (``stream_reconciled``). The
 whole render's check takes the delivered lead's verification as its early check made it
 (``StreamState.adopted``) and verifies only the rest.
 

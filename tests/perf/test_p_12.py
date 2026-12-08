@@ -97,15 +97,13 @@ as ``p_12_haiku_scenarios_stream.{json,md}`` (the gala season ``p_12_haiku_strea
 - ``test_p_12__scenarios_dry_run`` (free; PR CI runs it): the paid scenarios run's harness on
   the stub at 0 s under ``stream``: the same seasons, document and page as the paid run
   (``_scenarios_document``, ``_scenarios_page``), recorded as
-  ``p_12_scenarios_dry_run_stream[_undeclared].{json,md}``. First as the Interactive preset
-  plays ``DRY_RUN_SCENARIOS`` (two ordinary scenes and the stress case): its renders declare
-  salience (ADR-233), whose render-level ``characters`` come after the beats, so no first render
-  is asked to stream (#1174) and every turn reports ``mode`` ``lead``, ``stream`` null and no
-  times. Then ``STREAMING_SCENARIOS`` with salience not declared (``UNDECLARED``, a story
-  override): every measured turn streamed (``mode`` ``stream``, ``stream`` ``used``) with its
-  first token no later than its first beat and its first beat no later than its first delivery;
-  the pooled stream figures exclude the stress case, and the page carries them. The complement:
-  the same harness under ``lead`` records no stream figures.
+  ``p_12_scenarios_dry_run_stream.{json,md}``, for ``DRY_RUN_SCENARIOS`` (two ordinary scenes,
+  the inn among them, and the stress case) as the Interactive preset plays them (its renders
+  declare salience). Asserted: every measured turn streamed (``mode`` ``stream``, ``stream``
+  ``used``) with its first token no later than its first beat and its first beat no later than
+  its first delivery; some delivered a streamed lead; the pooled stream figures exclude the
+  stress case, and the page carries them. The complement: the same harness under ``lead``
+  records no stream figures.
 """
 
 from __future__ import annotations
@@ -153,7 +151,7 @@ from tests.perf.scale_support import (
     server_info,
 )
 from tests.respond_support import body, respond, respond_client
-from tests.story_support import WRITE, override
+from tests.story_support import WRITE
 from tests.structured_turn_support import beat, turn_report
 
 TURNS_VAR = "EPISTREL_TEST_LATENCY_TURNS"
@@ -165,10 +163,6 @@ EARLY_VAR = "EPISTREL_TEST_P12_EARLY_DELIVERY"
 EARLY_VALUES = (progressive.LEAD, progressive.STREAM)
 DRY_RUN_SCENARIOS = ("inn", "camp", "gala")
 """#1177: the dry run's scenarios: two ordinary scenes and the stress case."""
-STREAMING_SCENARIOS = ("camp", "gala")
-"""#1177: the dry run's streamed pass (an ordinary scene and the stress case). Not the inn:
-with its render streamed, its turn fails ``ReadSetInconsistent`` (the whole render's check
-verifies the committed lead's possession claim again; ``test_m12_1177_inn_streamed``)."""
 STUB_LATENCY_S = 1.0
 """PR CI's stub latency (round 23: ≥ 1.0 s so the model wait dominates); P-12's own is 1.5."""
 P12_STUB_LATENCY_S = 1.5
@@ -1416,12 +1410,11 @@ async def _dry_run(
     early: str,
     *,
     keys: Sequence[str] = DRY_RUN_SCENARIOS,
-    overrides: dict[str, Any] | None = None,
     label: str = "",
 ) -> tuple[dict[str, Any], dict[str, Season]]:
     """The scenarios ``keys`` through the paid run's harness on the stub at 0 s under
-    ``early`` (each story given ``overrides`` of its preset's dials, when any): its document (as
-    recorded, ``p_12_scenarios_dry_run[_<early>][_<label>]``) and its seasons."""
+    ``early``: its document (as recorded, ``p_12_scenarios_dry_run[_<early>][_<label>]``) and
+    its seasons."""
     specs = tuple(s for s in p12.SCENARIOS if s.key in keys)
     seasons: dict[str, Season] = {}
     rows: list[dict[str, Any]] = []
@@ -1431,8 +1424,6 @@ async def _dry_run(
         with log.install(epistrel.models):
             for spec in specs:
                 scenario = await _spec_scenario(client, engine, spec, "progressive", early)
-                if overrides:
-                    await override(client, scenario.story_id, overrides)
                 season = await _season(
                     client,
                     engine,
@@ -1466,41 +1457,13 @@ async def _dry_run(
     return found, seasons
 
 
-UNDECLARED = {"commitment": {"salience": "rules_and_model"}}
-"""#1177's dry run: the Interactive preset with salience not declared by the render, a story
-override (its renders then have no render-level ``characters`` after the beats)."""
-
-
 @pytest.mark.part("M12", "NFR-PERF-9")
 async def test_p_12__scenarios_dry_run(
     estimate_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
 ) -> None:
     """See the module docstring."""
-    # As the Interactive preset plays it: its renders declare salience (ADR-233), whose
-    # render-level ``characters`` come after the beats, so the first render is not asked to
-    # stream (#1174) and every turn is ``lead``'s: no stream outcome, no times.
     found, seasons = await _dry_run(estimate_settings, engine, progressive.STREAM)
     assert found["setup"]["early_delivery"] == progressive.STREAM
-    for key, season in seasons.items():
-        assert season.first_ms, (key, season.problems)
-        assert season.streams == [None] * len(season.first_ms), (key, season.streams)
-        for trace in season.traces:
-            lead = trace.report["multi"]["lead"]
-            assert (lead["mode"], lead["stream"]) == (progressive.LEAD, None), lead
-            assert (lead["first_beat_ms"], lead["ttft_ms"]) == (None, None), lead
-    pooled = found["stream_pooled_excluding_stress"]
-    assert pooled["outcomes"] == {"none": pooled["turns"]}, pooled
-    assert (pooled["first_beat_ms"], pooled["ttft_ms"]) == (None, None), pooled
-
-    # With salience not declared, every first render streams.
-    found, seasons = await _dry_run(
-        estimate_settings,
-        engine,
-        progressive.STREAM,
-        keys=STREAMING_SCENARIOS,
-        overrides=UNDECLARED,
-        label="undeclared",
-    )
     for key, season in seasons.items():
         assert season.first_ms, (key, season.problems)
         assert set(season.streams) == {"used"}, (key, season.streams)
@@ -1512,12 +1475,15 @@ async def test_p_12__scenarios_dry_run(
         figures = season.stream_summary()
         assert figures is not None
         assert figures["first_beat_ms"]["turns"] == len(season.first_ms), figures
-    ordinary = [k for k in STREAMING_SCENARIOS if k != p12.GALA.key]
+    delivered = {k: s.leads.count(progressive.DELIVERED) for k, s in seasons.items()}
+    print(f"[p-12 dry run] streamed leads delivered: {delivered}", flush=True)
+    assert delivered["inn"], delivered
+    ordinary = [k for k in DRY_RUN_SCENARIOS if k != p12.GALA.key]
     pooled = found["stream_pooled_excluding_stress"]
     assert pooled["turns"] == sum(len(seasons[k].first_ms) for k in ordinary), pooled
     assert found["stream_pooled"]["turns"] == pooled["turns"] + len(seasons["gala"].first_ms)
     assert pooled["outcomes"] == {"used": pooled["turns"]}
-    page = (RESULT_DIR / "p_12_scenarios_dry_run_stream_undeclared.md").read_text()
+    page = (RESULT_DIR / "p_12_scenarios_dry_run_stream.md").read_text()
     assert "The streamed first render (#1177)" in page
     assert "**pooled, excluding stress**" in page
 

@@ -191,7 +191,12 @@ async def test_s_fork_snapshot__own_lease_renewal(
     first snapshot attempt and binds its key: the key's row is locked first, so a renewal waits
     for the copy instead of committing under the snapshot and failing the bind (a serialization
     failure on every attempt, then 503). Complement: the renewal ran again once the fork
-    committed (the lease moved past where it stood during the copy)."""
+    committed (the lease moved past where it stood during the copy).
+
+    #1182: a renewal already in flight when the copy takes its snapshot can still commit before
+    the copy locks the key's row, which costs the fork one retry by design; the regression this
+    guards (every attempt failing) raises ``DatabaseUnavailable`` from ``fork`` instead. So at
+    most one retry is allowed, and the fork must bind its key."""
     story = await new_story(engine)
     await play_turn(engine, story, "turn 1")
     monkeypatch.setattr(idempotency, "LEASE_S", 0.15)  # a renewal every 0.05 s
@@ -231,7 +236,7 @@ async def test_s_fork_snapshot__own_lease_renewal(
         leases.append((await key_row(engine, key)).lease_until)
     finally:
         await call.release()
-    assert attempts == [1]
+    assert 1 <= len(attempts) <= 2, attempts
     assert (await key_row(engine, key)).operation_id == done.operation_id
     assert leases[1] > leases[0]
 

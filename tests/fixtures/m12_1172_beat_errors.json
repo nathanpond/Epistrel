@@ -1,0 +1,278 @@
+{
+ "character_kind": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.kind: not a kind this render may return",
+  "public": "the object: Value error, beats.0.kind: not a kind this render may return",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "cites_on_say": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.cites: only a think cites a cause",
+  "public": "the object: Value error, beats.0.cites: only a think cites a cause",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "clock_and_other": {
+  "codes": [
+   "clock_effect"
+  ],
+  "problem": "the object: beats.0.effects.0.state: Do not change the world clock in a turn's effects; it moves only through the clock. Declare a time_advance instead.; beats.0.effects.1.state: not one of the story's States",
+  "public": "the object: beats.0.effects.0.state: Do not change the world clock in a turn's effects; it moves only through the clock. Declare a time_advance instead.; beats.0.effects.1.state: not one of the story's States",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "clock_effect": {
+  "codes": [
+   "clock_effect"
+  ],
+  "problem": "the object: beats.0.effects.0.state: Do not change the world clock in a turn's effects; it moves only through the clock. Declare a time_advance instead.",
+  "public": "the object: beats.0.effects.0.state: Do not change the world clock in a turn's effects; it moves only through the clock. Declare a time_advance instead.",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "effect_on_think": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.effects: a think changes nothing",
+  "public": "the object: Value error, beats.0.effects: a think changes nothing",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "effect_unknown_state": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.effects.0.state: not one of the story's States",
+  "public": "the object: Value error, beats.0.effects.0.state: not one of the story's States",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "empty_text": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.text: empty",
+  "public": "the object: Value error, beats.0.text: empty",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "first_of_two_failures": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.cites: only a think cites a cause",
+  "public": "the object: Value error, beats.0.cites: only a think cites a cause",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "foreign_actor": {
+  "codes": [
+   "foreign_actor"
+  ],
+  "problem": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "public": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "hidden_on_say": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.hidden: only a latent commits a hidden fact",
+  "public": "the object: Value error, beats.0.hidden: only a latent commits a hidden fact",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "hidden_unknown": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.hidden.noticers: an unknown character (name a cast member by id or full name: c-linda (Linda Ross), c-maren (Maren Hale), c-wren (Wren))",
+  "public": "the object: Value error, beats.0.hidden.noticers: an unknown character (name a cast member by id or full name: c-linda (Linda Ross), c-maren (Maren Hale), c-wren (Wren))",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "holder_not_canon": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's (a character's view is a belief)",
+  "public": "the object: Value error, beats.0.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's (a character's view is a belief)",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "holder_on_do": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.hidden: only a latent commits a hidden fact",
+  "public": "the object: Value error, beats.0.hidden: only a latent commits a hidden fact",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "intent_on_do": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.intent: only a say declares an intent",
+  "public": "the object: Value error, beats.0.intent: only a say declares an intent",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "narrator_actor": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.actor_character_id: not the rendering character",
+  "public": "the object: Value error, beats.0.actor_character_id: not the rendering character",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "narrator_kind": {
+  "codes": [
+   "narrator_kind"
+  ],
+  "problem": "the object: beats.1.kind: not a kind this render may return. The narrator's render returns only narration and latent beats; a character's say, do or think is that character's own render.",
+  "public": "the object: beats.1.kind: not a kind this render may return. The narrator's render returns only narration and latent beats; a character's say, do or think is that character's own render.",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "no_beats": {
+  "codes": [
+   "too_short"
+  ],
+  "problem": "beats: List should have at least 1 item after validation, not 0",
+  "public": "beats: List should have at least 1 item after validation, not 0",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "no_narration": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats: the narrator's render has a narration beat",
+  "public": "the object: Value error, beats: the narrator's render has a narration beat",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "no_say_or_do": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats: a character's render has a say or a do beat",
+  "public": "the object: Value error, beats: a character's render has a say or a do beat",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "player_actor": {
+  "codes": [
+   "foreign_actor"
+  ],
+  "problem": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "public": "the object: beats.0.actor_character_id: not the rendering character. A character's render returns only that character's own beats: another character's line, action or thought is that character's own render (leave actor_character_id out).",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "qualifier_aside_on_do": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.aside: not a qualifier a do declares",
+  "public": "the object: Value error, beats.0.aside: not a qualifier a do declares",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "qualifier_location_on_say": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.location: not a qualifier a say declares",
+  "public": "the object: Value error, beats.0.location: not a qualifier a say declares",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "second_beat_fails": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.1.intent: only a say declares an intent",
+  "public": "the object: Value error, beats.1.intent: only a say declares an intent",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "step_on_think": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.step: only a say or a do belongs to an act step (leave `step` out of a think)",
+  "public": "the object: Value error, beats.0.step: only a say or a do belongs to an act step (leave `step` out of a think)",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "steps_on_narrator": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, steps: only a character's render declares steps",
+  "public": "the object: Value error, steps: only a character's render declares steps",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "too_many_beats": {
+  "codes": [
+   "too_long"
+  ],
+  "problem": "beats: List should have at most 4 items after validation, not 5",
+  "public": "beats: List should have at most 4 items after validation, not 5",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "valid_character": {
+  "valid": true
+ },
+ "valid_narrator": {
+  "valid": true
+ },
+ "visibility_none_named": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.visibility: a characters scope names some",
+  "public": "the object: Value error, beats.0.visibility: a characters scope names some",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "visibility_objective_named": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.visibility: only a characters scope names some",
+  "public": "the object: Value error, beats.0.visibility: only a characters scope names some",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "visibility_on_say": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.visibility: only a latent declares a scope",
+  "public": "the object: Value error, beats.0.visibility: only a latent declares a scope",
+  "reason": "schema_error",
+  "valid": false
+ },
+ "visibility_unknown": {
+  "codes": [
+   "value_error"
+  ],
+  "problem": "the object: Value error, beats.0.visibility: an unknown character (name a cast member by id or full name: c-linda (Linda Ross), c-maren (Maren Hale), c-wren (Wren))",
+  "public": "the object: Value error, beats.0.visibility: an unknown character (name a cast member by id or full name: c-linda (Linda Ross), c-maren (Maren Hale), c-wren (Wren))",
+  "reason": "schema_error",
+  "valid": false
+ }
+}

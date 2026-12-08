@@ -1235,6 +1235,106 @@ def _resolve_beat(beat: Any, keys: Mapping[str, str | None]) -> tuple[Any, int]:
     return fixed, 1
 
 
+def beat_errors(beat: BeatDecl, n: int, schema: type[RenderedBeats]) -> list[ValueError]:
+    """#1172: the structural error of one beat, the ``n``-th (from 0) of a ``schema`` render
+    (``render_schema``: its kinds, actor, player, cast and States), as the whole render's
+    validation (``RenderedBeats._structure``) raises it; none when the beat is valid on its own.
+    The rules run in order and stop at the first that fails (a later rule assumes the earlier
+    ones hold), so the list holds one error at most. ``correct_once``'s errors
+    (``NARRATOR_KIND``, ``FOREIGN_ACTOR``, ``CLOCK_EFFECT``) are among them. A streamed beat
+    (``beat_stream``) is checked by it as it arrives; the rules over the whole render (at least
+    one ``say`` or ``do``, or ``narration``; the beat count; ``introduces``, ``steps`` and
+    ``reactions``) are ``_structure``'s alone."""
+    narrator = schema.actor_id is None
+    where = f"beats.{n}"
+    if beat.kind not in schema.allowed:
+        if narrator:
+            # #1059: corrected once, then dropped (``drop_narrator_kinds``).
+            return [
+                correct_once(
+                    NARRATOR_KIND,
+                    f"{where}.kind: not a kind this render may return. {NARRATOR_KIND_CORRECTION}",
+                )
+            ]
+        return [ValueError(f"{where}.kind: not a kind this render may return")]
+    if not beat.text.strip():
+        return [ValueError(f"{where}.text: empty")]
+    if beat.actor_character_id is not None and (
+        narrator
+        or beat.actor_character_id != schema.actor_id
+        or beat.actor_character_id == schema.player_id
+    ):
+        if not narrator:
+            # #1092: corrected once, then dropped (``drop_foreign_beats``).
+            return [
+                correct_once(
+                    FOREIGN_ACTOR,
+                    f"{where}.actor_character_id: not the rendering character."
+                    f" {FOREIGN_ACTOR_CORRECTION}",
+                )
+            ]
+        return [ValueError(f"{where}.actor_character_id: not the rendering character")]
+    if beat.intent is not None and beat.kind != "say":
+        return [ValueError(f"{where}.intent: only a say declares an intent")]
+    if beat.cites and beat.kind != "think":
+        return [ValueError(f"{where}.cites: only a think cites a cause")]
+    if beat.step is not None and beat.kind not in _ACTS:
+        return [
+            ValueError(
+                f"{where}.step: only a say or a do belongs to an act step"
+                f" (leave `step` out of a {beat.kind})"
+            )
+        ]
+    if beat.visibility is not None:
+        if beat.kind != "latent":
+            return [ValueError(f"{where}.visibility: only a latent declares a scope")]
+        scope = beat.visibility
+        if scope.scope == "characters":
+            if not scope.characters:
+                return [ValueError(f"{where}.visibility: a characters scope names some")]
+            if not set(scope.characters) <= schema.cast_ids:
+                return [
+                    ValueError(
+                        f"{where}.visibility: an unknown character{cast_remedy(schema.cast_names)}"
+                    )
+                ]
+        elif scope.characters:
+            return [ValueError(f"{where}.visibility: only a characters scope names some")]
+    if (beat.hidden is not None or beat.holder is not None) and beat.kind != "latent":
+        return [ValueError(f"{where}.hidden: only a latent commits a hidden fact")]
+    if beat.hidden is not None and not set(beat.hidden.noticers) <= schema.cast_ids:
+        return [
+            ValueError(
+                f"{where}.hidden.noticers: an unknown character{cast_remedy(schema.cast_names)}"
+            )
+        ]
+    if beat.holder is not None and beat.holder != "canon":
+        return [
+            ValueError(
+                f"{where}.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's "
+                "(a character's view is a belief)"
+            )
+        ]
+    found = effect_errors(
+        where,
+        beat.kind,
+        beat.effects,
+        narrator=narrator,
+        states=schema.states,
+        level=schema.states_level,
+        cast_ids=schema.cast_ids,
+        clock=schema.clock_level,
+        clock_fixed=schema.clock_fixed,
+        items=schema.items,
+    )
+    if found:
+        return [clock_refusal(found, beat.effects)]
+    for name in beat.qualifiers_declared():
+        if beat.kind not in _SAY_ONLY[name]:
+            return [ValueError(f"{where}.{name}: not a qualifier a {beat.kind} declares")]
+    return []
+
+
 class RenderedBeats(_Strict):
     """What one render returns (see the module docstring). Subclassed per render by
     ``render_schema``, which fixes the class variables below."""
@@ -1277,6 +1377,9 @@ class RenderedBeats(_Strict):
     declares_salience: ClassVar[bool] = False
     """#1108: whether the schema has the optional ``salient`` spans and ``characters`` (the
     story is ``commitment.salience = declared``)."""
+    beat_type: ClassVar[type[BeatDecl]] = BeatDecl
+    """#1172: the class of the schema's beats (``SalientBeatDecl`` when it declares salience),
+    which a streamed beat is validated as before ``beat_errors`` checks it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -1368,81 +1471,8 @@ class RenderedBeats(_Strict):
         if len(self.beats) > cls.limit:
             raise ValueError(f"at most {cls.limit} beats")
         for n, beat in enumerate(self.beats):
-            where = f"beats.{n}"
-            if beat.kind not in cls.allowed:
-                if narrator:
-                    # #1059: corrected once, then dropped (``drop_narrator_kinds``).
-                    raise correct_once(
-                        NARRATOR_KIND,
-                        f"{where}.kind: not a kind this render may return."
-                        f" {NARRATOR_KIND_CORRECTION}",
-                    )
-                raise ValueError(f"{where}.kind: not a kind this render may return")
-            if not beat.text.strip():
-                raise ValueError(f"{where}.text: empty")
-            if beat.actor_character_id is not None and (
-                narrator
-                or beat.actor_character_id != cls.actor_id
-                or beat.actor_character_id == cls.player_id
-            ):
-                if not narrator:
-                    # #1092: corrected once, then dropped (``drop_foreign_beats``).
-                    raise correct_once(
-                        FOREIGN_ACTOR,
-                        f"{where}.actor_character_id: not the rendering character."
-                        f" {FOREIGN_ACTOR_CORRECTION}",
-                    )
-                raise ValueError(f"{where}.actor_character_id: not the rendering character")
-            if beat.intent is not None and beat.kind != "say":
-                raise ValueError(f"{where}.intent: only a say declares an intent")
-            if beat.cites and beat.kind != "think":
-                raise ValueError(f"{where}.cites: only a think cites a cause")
-            if beat.step is not None and beat.kind not in _ACTS:
-                raise ValueError(
-                    f"{where}.step: only a say or a do belongs to an act step"
-                    f" (leave `step` out of a {beat.kind})"
-                )
-            if beat.visibility is not None:
-                if beat.kind != "latent":
-                    raise ValueError(f"{where}.visibility: only a latent declares a scope")
-                scope = beat.visibility
-                if scope.scope == "characters":
-                    if not scope.characters:
-                        raise ValueError(f"{where}.visibility: a characters scope names some")
-                    if not set(scope.characters) <= cls.cast_ids:
-                        raise ValueError(
-                            f"{where}.visibility: an unknown character{cast_remedy(cls.cast_names)}"
-                        )
-                elif scope.characters:
-                    raise ValueError(f"{where}.visibility: only a characters scope names some")
-            if (beat.hidden is not None or beat.holder is not None) and beat.kind != "latent":
-                raise ValueError(f"{where}.hidden: only a latent commits a hidden fact")
-            if beat.hidden is not None and not set(beat.hidden.noticers) <= cls.cast_ids:
-                raise ValueError(
-                    f"{where}.hidden.noticers: an unknown character{cast_remedy(cls.cast_names)}"
-                )
-            if beat.holder is not None and beat.holder != "canon":
-                raise ValueError(
-                    f"{where}.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's "
-                    "(a character's view is a belief)"
-                )
-            found = effect_errors(
-                where,
-                beat.kind,
-                beat.effects,
-                narrator=narrator,
-                states=cls.states,
-                level=cls.states_level,
-                cast_ids=cls.cast_ids,
-                clock=cls.clock_level,
-                clock_fixed=cls.clock_fixed,
-                items=cls.items,
-            )
-            if found:
-                raise clock_refusal(found, beat.effects)
-            for name in beat.qualifiers_declared():
-                if beat.kind not in _SAY_ONLY[name]:
-                    raise ValueError(f"{where}.{name}: not a qualifier a {beat.kind} declares")
+            for error in beat_errors(beat, n, cls):
+                raise error
         kinds = {b.kind for b in self.beats}
         if narrator and "narration" not in kinds:
             raise ValueError("beats: the narrator's render has a narration beat")
@@ -1523,6 +1553,7 @@ def render_schema(
     )
     model.illustrates = illustrate
     model.declares_salience = declare_salience
+    model.beat_type = beat_decl
     model.actor_id = actor_id
     model.player_id = player_id
     model.cast_ids = frozenset(cast_ids)

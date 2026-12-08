@@ -177,10 +177,6 @@ class Unnormalizable:
     touches_character: bool = False
     """#479: another argument resolved to a modeled character (or the player's) other than
     the speaker (#978: under any relation, weak or not)."""
-    minted_only: bool = False
-    """#1168: an ``unresolved_time`` on a claim whose entity arguments are ids this turn minted
-    and the speaker (at least one minted, no qualifiers): a fresh entity has no history, so no
-    time of it can contradict canon (``orchestrator.verify.extraction.surfaces``)."""
 
     @property
     def untracked_weak(self) -> bool:
@@ -197,6 +193,18 @@ class Unnormalizable:
             and found is not None
             and not found.candidates
             and _untracked(found.reason)
+        )
+
+    @property
+    def vague_time_weak(self) -> bool:
+        """#1168, #1156 (ADR-266): whether this is uncertain only because the time of a weak relation
+        does not resolve ("will see to the horse before supper"), with no other character
+        involved. FR-PROP-4 (c): a weak relation is contradicted only by the identical
+        proposition, which an unresolved time cannot form."""
+        return (
+            self.reason is VerdictReason.UNRESOLVED_TIME
+            and self.weak_relation
+            and not self.touches_character
         )
 
     @property
@@ -296,23 +304,6 @@ def _introduced(
     else:
         found = introduce.resolve(text, kind, detail, speaker)
     return failed if found is None else found
-
-
-def _minted_only(
-    sketch: ClaimSketch,
-    subject: str,
-    object_id: str | None,
-    speaker: str,
-    introduce: Introductions | None,
-) -> bool:
-    """#1168: whether a claim's entity arguments are ids this turn minted and the speaker, at
-    least one of them minted, with no qualifiers (which could name anyone)."""
-    if introduce is None or sketch.qualifiers:
-        return False
-    found = [subject] if object_id is None else [subject, object_id]
-    return any(i in introduce.minted for i in found) and all(
-        i in introduce.minted or i == speaker for i in found
-    )
 
 
 def _mints_untyped(sketch: ClaimSketch) -> bool:
@@ -599,11 +590,14 @@ def normalize(
         if placed is not None:
             valid_time: Interval | Instant = Instant.of(placed, Granularity.MINUTE)
         elif not isinstance(resolved, ResolvedTime):
-            return Unnormalizable(
-                VerdictReason.UNRESOLVED_TIME,
-                resolved.reason.code.value,
-                resolved,
-                minted_only=_minted_only(sketch, subject, object_id, speaker, introduce),
+            return _weak(
+                Unnormalizable(
+                    VerdictReason.UNRESOLVED_TIME, resolved.reason.code.value, resolved
+                ),
+                predicate,
+                (subject, object_id),
+                speaker,
+                context,
             )
         else:
             valid_time = resolved.valid_time

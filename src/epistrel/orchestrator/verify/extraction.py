@@ -910,11 +910,10 @@ def surfaces(claim: DetectedClaim) -> bool:
     ``contradicted`` by cardinality, exclusion, implication or containment, and a direct
     polarity conflict needs the identical proposition, which an untracked argument cannot
     form. So repairing the claim buys no consistency and only destroys scene texture
-    (FR-VERIFY-11). #1168 (ADR-266): so is a claim uncertain only because its time does not
-    resolve, whose entity arguments are ids this turn minted and the speaker
-    (``Unnormalizable.minted_only``, "has kept the inn about twenty years" with the inn new):
-    a fresh entity has no history for the time to contradict. Everything else keeps the safe
-    disposition."""
+    (FR-VERIFY-11). #1168, #1156 (ADR-266): so is a weak relation's claim uncertain only
+    because its time does not resolve, with no other character involved
+    (``Unnormalizable.vague_time_weak``: "has kept the inn about twenty years", "will see to the
+    horse before supper"), for the same reason. Everything else keeps the safe disposition."""
     found = claim.unnormalized
     return (
         claim.layer in SURFACED_LAYERS
@@ -923,7 +922,7 @@ def surfaces(claim: DetectedClaim) -> bool:
         and found is not None
         and (
             found.untracked_weak
-            or (found.reason is VerdictReason.UNRESOLVED_TIME and found.minted_only)
+            or found.vague_time_weak
         )
     )
 

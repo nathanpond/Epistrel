@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Literal
 
 import pytest
 
@@ -261,6 +262,84 @@ def test_an_unregistered_relation_with_a_mintable_object_registers() -> None:
     assert (found.relation, found.object_type) == ("left", "any")
     assert isinstance(norm("Bobby", "left", "the gala early", None), Unnormalizable)
     assert isinstance(norm("Bobby", "left", "the gala ended", Introductions()), Unnormalizable)
+
+
+# -- #1168, #1156 (ADR-266): a vague time on a weak relation surfaces ---------------------------
+
+
+def timed(
+    obj: str,
+    *,
+    relation: str = "left",
+    subject: str = "Bobby",
+    speaker: str = vs.BOBBY,
+    context: ResolutionContext = CONTEXT,
+    time: str = "about twenty years",
+) -> Normalized:
+    return normalize(
+        ClaimSketch(subject_text=subject, relation_text=relation, object_text=obj,
+                    time_text=time, declared=True),
+        speaker,
+        3,
+        registry=LEFT,
+        context=context,
+        basis=BASIS,
+        introduce=Introductions(),
+    )  # fmt: skip
+
+
+def claim_of(
+    found: Normalized, layer: Literal["declared", "detector", "extraction"] = "declared"
+) -> DetectedClaim:
+    assert isinstance(found, Unnormalizable), found
+    own = DetectedClaim(
+        span=(2, 0, 10),
+        layer="declared",
+        category="declared",
+        channel="say",
+        speaker=vs.BOBBY,
+        unnormalized=found,
+    )
+    if layer == "extraction":
+        return replace(own, layer="extraction", category="extracted")
+    if layer == "detector":
+        return replace(own, layer="detector", category="time")
+    return own
+
+
+def test_a_vague_time_on_a_weak_relation_surfaces() -> None:
+    """#1168: the speaker's own declared "left the gala about twenty years" (``left`` an
+    auto-registered, weak relation; the gala minted this turn, ADR-251), and #1156: the same with
+    a place the story holds. The time does not resolve, the claim is ``vague_time_weak`` and is
+    surfaced, so the beat stands instead of being repaired."""
+    for obj in ("the gala", "Ohio"):
+        found = timed(obj)
+        assert isinstance(found, Unnormalizable), found
+        assert found.reason is VerdictReason.UNRESOLVED_TIME
+        assert found.vague_time_weak
+        assert surfaces(claim_of(found))
+        assert surfaces(claim_of(found, layer="extraction"))
+
+
+def test_a_vague_time_elsewhere_keeps_the_safe_disposition() -> None:
+    """The complement: a core relation (``located_at``, which can contradict where the speaker
+    was), a weak relation naming another character, a detector's time finding, a claim merged
+    with one and protected content are not surfaced; a time that resolves is a proposition."""
+    core = timed("Ohio", relation="located_at")
+    assert isinstance(core, Unnormalizable), core
+    assert core.reason is VerdictReason.UNRESOLVED_TIME
+    assert not core.vague_time_weak
+    assert not surfaces(claim_of(core))
+    other = timed("Wren", subject="Maren", speaker=MAREN, context=CAST)
+    assert isinstance(other, Unnormalizable), other
+    assert other.reason is VerdictReason.UNRESOLVED_TIME
+    assert not other.vague_time_weak
+    assert not surfaces(claim_of(other))
+    weak = timed("the gala")
+    assert not surfaces(claim_of(weak, layer="detector"))
+    assert not surfaces(replace(claim_of(weak), merged=("detector",)))
+    assert not surfaces(replace(claim_of(weak), category="protected_content"))
+    assert isinstance(timed("the gala", time="yesterday"), Proposition)
 
 
 # -- #479's second part (ADR-163): what an unresolved weak-relation claim is marked ------------

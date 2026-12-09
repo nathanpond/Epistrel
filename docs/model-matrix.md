@@ -69,6 +69,10 @@ the turn renders, up to the profile's largest deadline of 600 s (#588), so
 a three-character row measured since #588 runs under 600 s.
 Whether the profile's deadline fits a tier is read from the p50 / p95 against it.
 
+**Time to first delivery (P-12, NFR-PERF-9).** The reference model's paid P-12 runs are
+reported in [perf.md](perf.md#time-to-first-delivery-p-12-1130) rather than as rows here: P-12
+plays its own scenarios under the Interactive preset, not these Lite and structured turns.
+
 ## Results
 
 | Tier | Policies | Protocol | `generation` | `guardrail_check` | `consolidation` | `lite_summary` | `importance_scoring` | `entailment` | `belief_adjudication` | `salience_detection` | `extraction_backstop` | `regeneration` | `time_estimation` | E-06 | Turns | p50 | p95 | Calls per turn |

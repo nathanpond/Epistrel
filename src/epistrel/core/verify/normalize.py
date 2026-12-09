@@ -196,6 +196,18 @@ class Unnormalizable:
         )
 
     @property
+    def vague_time_weak(self) -> bool:
+        """#1168, #1156 (ADR-266): whether this is uncertain only because the time of a weak
+        relation does not resolve ("will see to the horse before supper"), with no other
+        character involved. FR-PROP-4 (c): a weak relation is contradicted only by the identical
+        proposition, which an unresolved time cannot form."""
+        return (
+            self.reason is VerdictReason.UNRESOLVED_TIME
+            and self.weak_relation
+            and not self.touches_character
+        )
+
+    @property
     def untracked_mention(self) -> bool:
         """#978 (ADR-219): whether this is uncertain only because an argument's mention names
         nothing the story holds, under any relation, with no other character involved: the
@@ -578,8 +590,12 @@ def normalize(
         if placed is not None:
             valid_time: Interval | Instant = Instant.of(placed, Granularity.MINUTE)
         elif not isinstance(resolved, ResolvedTime):
-            return Unnormalizable(
-                VerdictReason.UNRESOLVED_TIME, resolved.reason.code.value, resolved
+            return _weak(
+                Unnormalizable(VerdictReason.UNRESOLVED_TIME, resolved.reason.code.value, resolved),
+                predicate,
+                (subject, object_id),
+                speaker,
+                context,
             )
         else:
             valid_time = resolved.valid_time

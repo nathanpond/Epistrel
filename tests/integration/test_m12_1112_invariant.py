@@ -3,11 +3,14 @@ are final when it settles.
 
 - ``test_m12_1112_invariant``: every structured scenario of the S-SEQUENTIAL suite
   (``tests/scenario/test_s_sequential.py``) and of I-12 (``tests/integration/test_i_12.py``) is
-  replayed with every turn forced progressive (``tests.progressive_support.forced_progressive``)
-  and must pass unchanged; on every turn it commits, the beats each primary had at its settle
-  are its beats in the committed turn, event for event. The scenarios whose turns are Lite or
-  ``simultaneous`` (``NEVER_PROGRESSIVE``) settle nothing progressively (complement: a
-  simultaneous turn always runs ``whole``).
+  replayed with every turn forced progressive (``tests.progressive_support.forced_progressive``) and
+  must pass unchanged, and so is every scenario of the toward-another-character
+  (``tests/integration/test_toward_other.py``, #979), scene and greeting (``test_m12_1060.py``) and
+  licence and echo (``test_m12_1060_licensed.py``) tests (#1147: those claims hold under progressive
+  delivery too, not only by construction); on every turn it commits, the beats each primary had at
+  its settle are its beats in the committed turn, event for event. The scenarios whose turns are
+  Lite or ``simultaneous``, or that play no turn (``NEVER_PROGRESSIVE``), settle nothing
+  progressively (complement: a simultaneous turn always runs ``whole``).
 - ``test_m12_1112_whole_is_unchanged``: the determinism comparator over a two-primary
   sequential replay (a contested key, a question and its answer, a regeneration): ``whole``
   (the default) replays identically and never settles a part progressively; complement: the
@@ -44,6 +47,9 @@ from tests.determinism.test_determinism import masked
 from tests.fixtures.key_room import KeyRoom, key_room
 from tests.idempotency_support import KEY
 from tests.integration import test_i_12 as i_12
+from tests.integration import test_m12_1060 as m12_1060
+from tests.integration import test_m12_1060_licensed as m12_1060_licensed
+from tests.integration import test_toward_other as toward_other
 from tests.progressive_support import Probe, forced_progressive
 from tests.respond_support import body, respond, respond_client
 from tests.scenario import test_s_sequential as s_sequential
@@ -57,7 +63,7 @@ FIXTURES = frozenset({"stub_settings", "engine", "drained_embedding_jobs", "capl
 
 def _scenarios() -> list[tuple[str, Callable[..., Any]]]:
     found: list[tuple[str, Callable[..., Any]]] = []
-    for module in (s_sequential, i_12):
+    for module in (s_sequential, i_12, toward_other, m12_1060, m12_1060_licensed):
         for name, fn in sorted(vars(module).items()):
             if not name.startswith("test_") or not inspect.iscoroutinefunction(fn):
                 continue
@@ -75,6 +81,8 @@ NEVER_PROGRESSIVE = frozenset(
         "test_i_12__m12_copied_lines_lite",  # a Lite story: no structured turn
         "test_i_12__m12_copied_lines_simultaneous",  # simultaneous turns run whole
         "test_i_12__m12_copied_lines_simultaneous_middle",
+        "test_no_present_set_without_an_anchor",  # #1147: reads the present set, plays no turn
+        "test_directive_support_is_a_story_setting",  # #1147: the setting only, plays no turn
     }
 )
 

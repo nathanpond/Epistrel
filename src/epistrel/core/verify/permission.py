@@ -340,6 +340,38 @@ OBSERVABLE_ACTION_VERBS: frozenset[str] = frozenset(
         "join",
         "face",
         "approach",
+        # ADR-267 (#1156): a character's own speech act toward another, or an act of serving,
+        # placing, bringing or guiding it does for them, as E-06's renders state them
+        "advise",
+        "suggest",
+        "report",
+        "warn",
+        "assure",
+        "promise",
+        "remind",
+        "urge",
+        "invite",
+        "permit",
+        "allow",
+        "agree",
+        "set",
+        "place",
+        "put",
+        "pull",
+        "hold",
+        "bring",
+        "fetch",
+        "carry",
+        "show",
+        "lead",
+        "guide",
+        "escort",
+        "help",
+        "provide",
+        "send",
+        "wrap",
+        "charge",
+        "waive",
     }
 )
 """#979 (owner, round three): the lemmatized first tokens of a free relation that is the
@@ -362,6 +394,11 @@ IRREGULAR_VERBS: Mapping[str, str] = {
     "told": "tell",
     "said": "say",
     "leant": "lean",
+    "held": "hold",
+    "brought": "bring",
+    "led": "lead",
+    "sent": "send",
+    "shown": "show",
 }
 """#979: the irregular forms ``action_verb`` maps to an ``OBSERVABLE_ACTION_VERBS`` lemma."""
 
@@ -696,12 +733,38 @@ def _bench_present(
     )
 
 
-_AUXILIARIES = frozenset({"is", "are", "was", "were", "am", "be", "being", "keeps", "kept"})
+_AUXILIARIES = frozenset(
+    {
+        "is",
+        "are",
+        "was",
+        "were",
+        "am",
+        "be",
+        "being",
+        "keeps",
+        "kept",
+        # ADR-267 (#1156): an offer or a promise ("will_serve"), and the perfect ("has_said")
+        "will",
+        "would",
+        "shall",
+        "should",
+        "can",
+        "could",
+        "may",
+        "might",
+        "must",
+        "has",
+        "have",
+        "had",
+    }
+)
 
 
 def action_verb(name: str) -> str | None:
     """#979: the ``OBSERVABLE_ACTION_VERBS`` lemma of a relation name's first token (split on
-    ``_`` and camelCase; ADR-253: after a leading auxiliary, "is_waiting"), or ``None``: the
+    ``_`` and camelCase; ADR-253: after a leading auxiliary, "is_waiting"; ADR-267: or a modal
+    or perfect one, "will_serve", "has_said"), or ``None``: the
     token itself, an irregular form (``IRREGULAR_VERBS``), or the token with ``-ing``, ``-ed``,
     ``-es`` or ``-s`` stripped (in that order), tried as is, with a doubled final consonant
     undone and with ``e`` added (glances → glance, nodded → nod, passes → pass)."""

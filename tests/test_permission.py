@@ -481,6 +481,65 @@ def test_action_verb() -> None:
         assert pm.action_verb(name) is None, name
 
 
+def test_action_verb__adr_267() -> None:
+    """#1156 (ADR-267): the speaker's own speech acts and acts of serving, placing, bringing or
+    guiding found in E-06's rejected regenerations, a modal offer or promise and the perfect.
+    Complement: knowing, hearing of, believing, having seen, loving or marrying someone are no
+    action, modal or not."""
+    for name, lemma in (
+        ("advises", "advise"),
+        ("reports_visitors_asked_for", "report"),
+        ("suggests", "suggest"),
+        ("invites_to_sit", "invite"),
+        ("invited_inside", "invite"),
+        ("permits", "permit"),
+        ("agrees_to_allow", "agree"),
+        ("sets_down_before", "set"),
+        ("is_setting", "set"),
+        ("placed_bowl_before", "place"),
+        ("pulls_stool_for", "pull"),
+        ("holds_out_to", "hold"),
+        ("sent", "send"),
+        ("waives_charge_for", "waive"),
+        ("will_serve", "serve"),
+        ("will_give", "give"),
+        ("will_bring", "bring"),
+        ("will_wrap_for", "wrap"),
+        ("will_charge_to_tab", "charge"),
+        ("would_escort", "escort"),
+        ("has_said_to_wren", "say"),
+    ):
+        assert pm.action_verb(name) == lemma, name
+    for name in (
+        "heard",
+        "heard_of",
+        "has_heard",
+        "has_seen",
+        "knows",
+        "believes",
+        "will_marry",
+        "would_love",
+        "is_willing_to_give",
+    ):
+        assert pm.action_verb(name) is None, name
+
+
+def test_a_modal_offer_toward_the_player_is_permitted() -> None:
+    """#1156 (ADR-267): Maren's "I'll serve you a bowl" and "I'll walk you over" (``will_serve``,
+    ``will_escort`` of Wren) on a ``say`` beat are her own action texture. Complement: the same
+    on a ``think`` beat, or about the player hearing of someone (``has_heard``), is still
+    ``player_character``; so is Wren as the subject."""
+    for relation in ("will_serve", "will_escort", "advises", "sets_down_before"):
+        found = toward(MAREN, relation, WREN, MAREN, free=True, channel="say")
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    thought = toward(MAREN, "will_serve", WREN, MAREN, free=True, channel="think")
+    assert thought == Denied(Reason.PLAYER_CHARACTER)
+    heard = toward(MAREN, "has_heard", WREN, MAREN, free=True, channel="say")
+    assert heard == Denied(Reason.PLAYER_CHARACTER)
+    acting = toward(WREN, "will_serve", MAREN, MAREN, free=True, channel="say")
+    assert acting == Denied(Reason.PLAYER_CHARACTER)
+
+
 def _at(when: Interval | Instant) -> Proposition:
     return Proposition(
         subject_id=MAREN, predicate_id=CORE_BY_NAME["spoke_to"].id, object_id=WREN, valid_time=when

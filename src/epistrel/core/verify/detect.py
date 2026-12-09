@@ -1863,6 +1863,9 @@ def _detect_beat(
         if tracked is not None:
             found_claims.append(_claim(index, beat, category, sketch, tracked))
             continue
+        if category == "quantity" and _singular_article(work.text, sketch):
+            work.noise += 1  # #1156 (ADR-267): "a loaf" is an indefinite noun, not an amount
+            continue
         found = _normalize_one(sketch, beat.speaker, position, env, context)
         if isinstance(found, Unnormalizable) and sketch.literal is None:
             work.noise += 1  # an unresolved common noun: noise, never a claim
@@ -1939,6 +1942,18 @@ def _detect_beat(
         flags=tuple(flags),
         elapsed=elapsed,
     )
+
+
+def _singular_article(text: str, sketch: ClaimSketch) -> bool:
+    """#1156 (ADR-267): whether a lone quantity is counted only by "a" or "an" ("wrap you a
+    loaf", "reaches for a cup", "stake a coin on"): an indefinite noun phrase, not an amount.
+    It is no claim, unless it states a State's balance (``_state_value``, decided first). A
+    quantity next to a possession, transfer or consumption verb is that claim's qualifier and
+    is unchanged, and "a dozen loaves" or "two cups" are still amounts."""
+    if sketch.span is None:
+        return False
+    words = text[sketch.span[0] : sketch.span[1]].casefold().split()
+    return len(words) == 2 and words[0] in ("a", "an")
 
 
 def _state_value(beat: _Beat, sketch: ClaimSketch, env: DetectionEnv) -> Proposition | None:

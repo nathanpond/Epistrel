@@ -17178,3 +17178,28 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
   - #1190: the strict mean-gap comparison is dropped and the timing is reported only. Speculation started/adopted is asserted instead. A margin wide enough to stay green would also pass a regression.
 - **Process lapse.** Plan comments went up before code only on the delegated issues and #1199. For #1194, #1195, #1198, #1201 and #1202, the approach is in the completion comments instead.
 - Affected: none beyond M12.
+
+## /n8-exec M12 round 41 — 2026-12-11 (#1206–#1213: verify round 18's findings)
+
+- **Scope.** Every round-18 finding: the six sev:high (#1206–#1211), the sev:medium #1212 and the low bundle #1213. #1203 item 8 is still the owner's call (accept the comment summaries, or re-run at revision 17, paid), so #1203 stays open. The other owner questions from verify round 18 gate none of these.
+- **Delegation.** Two helpers, each in its own worktree. Helper A took #1209 and #1211; helper B took #1210 and #1213 items 1 and 4–8. I cherry-picked their commits and re-ran each issue's mutant myself. I did the runtime fixes (#1206, #1207, #1208, #1212) and #1213 items 2–3.
+- **#1206/#1207 (ADR-272).**
+  - `set`/`put` count as participles after a be-auxiliary. An idiom's particle may come anywhere after the lemma.
+  - A `_by` ending is passive only after a participle whose lemma is not a position or movement verb (`_POSITION_LEMMAS`: sit, stand, wait, walk, step, lean). The past forms "stood_by" and "sat_by" stay actions, beyond the issue's present-tense list.
+  - Rejected: allowing the particle only after an `-ly` adverb. Refusing rare active forms ("reports_news_to") is the safe direction, and it is the issue's own fix direction.
+- **#1208.** `Verifier.verify` attaches the speaker's unknowable set to every verdict the permission did not decide. This replaces round 40's hidden-conflict-only line. A permission decision keeps its own set, since #649's fiat re-call clears it on purpose (a `decided` flag). The fix is in the verifier, not the ladder: the ladder has no protected index, and the verifier is not hashed source, so there is no revision bump.
+- **#1213 item 3.** The top-level ladder mask and the hidden-conflict wording are each pinned now: the #1208 test and an exact-text assertion. The `unpermitted` branch's own `about in unknowable` check is an equivalent mutant given the top-level mask. It is kept and documented in ADR-272, because removing it changes hashed `_constraint` source and would force a `MODEL_CALL_REVISION` bump with no prompt change.
+- **#1213 item 2.** ADR-272 records round 40's all-branch mask and hidden wording. ADR-263's "Other constraint kinds are unchanged" carries a superseded marker.
+- **#1212.**
+  - Joined subjects ("and"/"or", with "then" excluded) and an adverb before the verb. Adverbs come from a new `requests.adverbs` list or are `-ly` words.
+  - The possessive guard is rewritten so it is reachable: a token running past the mention's end. ADR-271's choice (a possessive is no zero relative) is pinned in `ASKED_OF`.
+  - No docs/03 marker for ADR-271: it amends no requirement's text, and neither ADR-260 nor any other detection ADR marks FR-VERIFY-13.
+- **docs/03.** FR-VERIFY-11 gains `[amended by ADR-272]`, pinned in `REQUIREMENT_MARKERS`.
+- **MODEL_CALL_REVISION stays 17.** No hashed source changed (guard test green).
+- **Full suite.** The local sequential suite projects to about 9 h (round 40 measured 7% in 40 min), so CI's sharded run on the PR head is the full-suite evidence. Each story's targeted tests and its mutation check ran locally. This carries forward round 40's decision, recorded until now only in PR #1205's record comment.
+- **Helper B's choices (#1210, #1213 items 1, 4–8).**
+  - #1210 reads the lock order directly, without staging a deadlock: `pg_stat_activity` shows the writer waiting, and a `NOWAIT` probe of the lower row gets `55P03`. Every wait is bounded at 10 s.
+  - Item 6: pinned, not called redundant. With the per-primary `settle_states` off, a progressive turn whose repaired beat no longer leaves room for the next beat is refused with 409. The turn-wide settle never sees a progressive primary's beats.
+  - Item 4: the comparator masks the stream timings, and `progressive_adopted`/`progressive_repaired` also run under `stream`. `test_m12_1113_rebase_speculating` fails under `stream` on speculation merge order, not on the timing keys the issue named. That is filed as #1214 (needs-triage) and not fixed here.
+  - Items 1 and 8 are comments or a docstring only. Item 8's comment sits in nested `lead_only`, which is not hashed; the guard stays green.
+- Affected: none beyond M12.

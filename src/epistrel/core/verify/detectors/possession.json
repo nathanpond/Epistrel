@@ -195,6 +195,7 @@
       "whenever",
       "while"
     ],
+    "prepositions": ["about", "after", "at", "by", "for", "from", "in", "into", "of", "off", "onto", "over", "to", "toward", "towards", "under", "with", "without"],
     "relatives": [
       "since",
       "which",

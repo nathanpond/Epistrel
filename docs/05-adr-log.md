@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -321,7 +321,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 257 | A request or offer is not a transfer or possession claim | Amended | 260 |
 | 258 | Early delivery: the first speaker's clean lead commits before its render is extracted | Amended | 259, 261, 265 |
 | 259 | The lead's render asks for a short, plain opener | Current | — |
-| 260 | A request's named helper and a hedged forecast are not claims to extract | Current | — |
+| 260 | A request's named helper and a hedged forecast are not claims to extract | Amended | 271 |
 | 261 | Streaming the first render: the first speaker's beats are checked as they complete | Amended | 264, 265, 270 |
 | 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
 | 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
@@ -332,6 +332,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 268 | Progressive turns: what a failed settlement keeps, and what a later primary reads of the scene | Current | — |
 | 269 | A passive or a standing relationship is not the speaker's own action | Current | — |
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
+| 271 | A relative clause with no relative word after a request's object is a statement | Current | — |
 
 ---
 
@@ -3524,6 +3525,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-260 — A request's named helper and a hedged forecast are not claims to extract
 
 **Status:** Accepted. Amends ADR-248, ADR-249 and ADR-257.
+**Amended by:** ADR-271 — a name or subject pronoun right after a request's object noun, with a verb after it ("the letter Mirela wrote"), is a statement beside the request.
 **Context:** #1137 (NFR-PERF-9). Under early delivery (ADR-258) a first beat flagged for gated extraction cannot lead, so its line waits for the `extraction_backstop` call (about 2 s on `claude-haiku-5-5`). A captured multi-scenario P-12 run on Haiku (ADR-256's scenarios, 2026-12-08) showed opening `say` beats flagged for words that state nothing to extract. Two classes were put to the owner with others:
 - **B: names in requests.** "Give Mirela a hand with the mainsheet, and keep an eye on the sky while you're at it.", "Juno, if you want something useful, go lend Tobin a hand below.", "Fetch the bread from the locker before Halvard eats the lot of it." Each speaker asks the player's character to help a person who is in the scene; the name raised `uncovered_mention` (#478, ADR-248), and "go lend" after the leading "if" clause also raised `transfer`, since ADR-257 read only an imperative that opens its sentence.
 - **C: hedged future time.** "Halvard reckons another hour, if the wind holds and the tide stays kind.", "Harbour? Halvard says an hour, give or take, so long as the wind holds.", "The spring's a half-day up the ridge, so we won't run dry.", "…we can eat there and still make the spring by mid-afternoon." Replayed against the detectors, none of the four raised a `time` flag: #139's grammar and the clock table read no "another hour", "an hour", "a half-day" or "mid-afternoon". What flagged was the hedge's own words ("give or take": a `transfer` and a `possession` hit; "so long as the wind holds": a `possession` hit with no item) and the names ("Halvard reckons", "Halvard says": `uncovered_mention`, a claim about what Halvard said). Time phrases the detector does read are flagged or claimed the same way when hedged: "We'll be there in an hour, give or take." flagged `time`, and "We'll reach the inn by dusk." claimed `time_is(the scene's place, dusk)`, a claim that it is dusk now.
@@ -3826,3 +3828,20 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 - A first render opening with a `do` that narrates another cast member delivers no streamed lead; its lead comes at the render's end, as under `lead`.
 - `MODEL_CALL_REVISION`: nothing either change does reaches a prompt.
 - Tests: `tests/integration/test_m12_1195_stream_reactions.py` (silent, reactive and off-scene cases under `whole`, `off`, `lead` and `stream`; the silent and reactive `stream` cases fail without the stop) and `tests/integration/test_repair_constraint_names.py` (#1024's test under the four deliveries, with the minted place written the same way under each; the introduced `stream` case fails without the shared names).
+
+
+### ADR-271 — A relative clause with no relative word after a request's object is a statement
+
+**Status:** Accepted. Amends ADR-260.
+**Context:** `/n8-verify M12` round 17 (#1202). ADR-260 reads a present person named inside a request to the hearer as no reference, and a `relatives` word or "that" before a subject ends the request ("Give Mirela the key that Halvard lost" flags `uncovered_mention`). A relative clause with no relative word did not: "Hand Tobin the letter Mirela wrote to her lover" and "Fetch Tobin the knife Halvard used on the captain" raised no flag, so under gated extraction the claim about Mirela or Halvard was never checked.
+**Decision:** applied by #1202 (FR-VERIFY-13; `core.verify.detect._zero_relative`, the possession table's `requests.prepositions`).
+- Inside a request's sentence, a name (not a possessive) or a `subjects` pronoun right after the noun of a noun phrase the request opened is a statement beside the request, as a relative word would make it. The noun phrase is the words from the request's last determiner after its verb up to the name, holding no preposition, coordinator, lead, subordinator or relative. A word of the same clause must follow the name, and it must not be such a function word.
+- "Give Mirela the key" (the name right after the verb), "Pass the salt to Mirela, please", "Give the map to Tobin and Mirela" and "Give Mirela a hand so long as Halvard is drunk" stay requests.
+
+**Alternatives considered:**
+- A part-of-speech tagger: a new runtime dependency for one rule; the detectors are table-driven.
+
+**Consequences:**
+- The four probed zero-relative sentences flag `uncovered_mention`; nothing else in the probe set changed.
+- `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
+- Tests: `tests/test_u_22.py::test_u_22__a_present_name_in_a_request_is_no_reference` (`ASKED_OF` and `NOT_ASKED_OF` gain the cases above; the rule is mutation-checked).

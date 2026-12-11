@@ -920,6 +920,10 @@ ASKED_OF = [
     "Give Mirela a hand and help Tobin with the casks.",
     "Halvard, give Tobin a hand.",
     'Linda says, "Give Mirela a hand."',
+    # #1202: no relative clause after the request's object
+    "Pass the salt to Mirela, please.",
+    "Give the map to Tobin and Mirela.",
+    "Give Mirela a hand so long as Halvard is drunk again.",
 ]
 
 NOT_ASKED_OF = [
@@ -939,6 +943,10 @@ NOT_ASKED_OF = [
     "Hand the key to Mirela who lost hers.",
     "Give Mirela a hand since Halvard left.",
     "Give Mirela the key that Halvard lost.",
+    # #1202 (ADR-271): a relative clause with no relative word after the request's object
+    "Give Mirela the ring Halvard stole.",
+    "Hand Tobin the letter Mirela wrote to her lover.",
+    "Fetch Tobin the knife Halvard used on the captain.",
     "Give Mirela a hand and we'll steer.",
     "Give Mirela a hand, and she'll steer.",
     # the name before the request, or in a statement of the next sentence

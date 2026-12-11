@@ -1027,6 +1027,43 @@ def _vocative_at(beat: _Beat, t: _Token) -> bool:
     )
 
 
+_FUNCTION_CUES = ("prepositions", "coordinators", "leads", "subordinators", "relatives")
+"""#1202: the ``requests`` word lists that are no part of a noun phrase."""
+
+
+def _zero_relative(beat: _Beat, i: int, verb: int, end: int) -> bool:
+    """#1202 (ADR-271): whether ``tokens[i]`` opens a relative clause with no relative word
+    after the request's object ("hand Tobin the letter Mirela wrote", "the knife he used"): a
+    name (not a possessive) or a ``subjects`` pronoun right after a noun of a noun phrase the
+    request opened (the words from its last determiner after the verb up to it hold no
+    preposition, coordinator, lead, subordinator or relative: "a hand so long as Halvard" is
+    not one), with a word of the clause after it that is no such function word."""
+    t = beat.tokens[i]
+    cues = _requests()
+    if i - 1 <= verb:
+        return False  # right after the verb: its indirect object ("give Mirela the key")
+    name = _name_starts(beat, t)
+    if not name and t.word not in cues.get("subjects", frozenset()):
+        return False
+    stop = i
+    if name:
+        while stop < end and not _name_ends(beat, beat.tokens[stop]):
+            stop += 1
+        if stop >= end or "'" in beat.tokens[stop].word:
+            return False  # "the bread Mirela's sister baked" reads Mirela's; a possessive
+    after = stop + 1
+    if after >= end or beat.tokens[after].clause != t.clause:
+        return False  # "pass the bread, Mirela" or a name ending the request
+    function = frozenset().union(*(cues.get(k, frozenset()) for k in _FUNCTION_CUES), _DETERMINERS)
+    if beat.tokens[after].word in function:
+        return False
+    opened = [k for k in range(verb + 1, i) if beat.tokens[k].word in _DETERMINERS]
+    if not opened:
+        return False
+    noun = [beat.tokens[k].word for k in range(opened[-1] + 1, i)]
+    return bool(noun) and not function.intersection(noun)
+
+
 def _asked_of(beat: _Beat, mention: Mention) -> bool:
     """ADR-260 (#1137): whether a present person named in a ``say`` beat is named inside a
     request to the hearer, not referred to by a statement: the mention follows a verb ADR-257
@@ -1060,6 +1097,8 @@ def _asked_of(beat: _Beat, mention: Mention) -> bool:
         if t.word in relatives or (t.word == "that" and nxt and _subject_word(beat, nxt)):
             return False  # "the key that Halvard lost": a statement about someone
         same = t.clause == beat.tokens[i - 1].clause
+        if same and _zero_relative(beat, i, min(verbs), end):
+            return False  # #1202: "the letter Mirela wrote", a statement about someone
         if same and t.word in coordinators and nxt and _subject_word(beat, nxt):
             listed = _name_ends(beat, beat.tokens[i - 1]) and _name_starts(beat, nxt)
             if not listed:  # "… and Halvard will steer"; a list "Mirela and Tobin" is not

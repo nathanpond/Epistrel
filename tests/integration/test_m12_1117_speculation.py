@@ -5,7 +5,9 @@ before it is checked, and keeps it only when its prompt, rebuilt once that prima
 byte-identical. Each replay runs on a fresh database under the stub, once with the setting off
 and once forced on (``_forced``), and the determinism comparator compares the two, the
 speculation's own traces aside (``unspeculated``: ``turn_report.multi.speculation``, the calls
-marked ``stage: speculation`` and their count in ``budget``):
+marked ``stage: speculation`` and their count in ``budget``) and wall-clock timings (``untimed``:
+``multi.lead``'s ``first_beat_ms`` and ``ttft_ms`` under ``early_delivery = stream``, #1213 item
+4):
 
 - ``test_m12_1117_adopted``: Bobby's beat is accepted as it is, so Jenni's speculative render is
   adopted (one render call for her, its prompt the one the sequential path sends) and the turn
@@ -24,6 +26,8 @@ marked ``stage: speculation`` and their count in ``budget``):
   player's input, with the first stage) then read from the working memory as well as ``## Just
   now``; the speculation read them so too, so it is adopted and the turn is identical to
   ``off``. ``test_m12_1117_progressive_repaired`` is its complement (a repaired line discards).
+  #1213 item 4 (#1117): both also run under ``early_delivery = stream`` (the Interactive
+  default, ADR-265), the first render streamed, with the same outcome.
 - ``test_m12_1117_progressive_deadline``: the deadline passing after Bobby's stage stops the turn
   (``progressive.Stopped``) with Jenni's speculative render in flight: it is cancelled, resolved
   as discarded with its calls counted as ``speculation``, and nothing renders after it.
@@ -154,6 +158,28 @@ def _without(found: Any, calls: list[dict[str, Any]]) -> Any:
     return out
 
 
+TIMINGS = ("first_beat_ms", "ttft_ms")
+"""#1177: ``multi.lead``'s wall-clock timings under ``early_delivery = stream``."""
+
+
+def untimed(found: Any) -> Any:
+    """#1213 item 4 (#1117): ``found`` with each ``multi.lead`` timing (``TIMINGS``) that is set
+    replaced by a mark, so two runs compare equal when their streams' clocks differ; a timing
+    that is null on one side and set on the other still differs."""
+    if isinstance(found, list):
+        return [untimed(item) for item in found]
+    if not isinstance(found, dict):
+        return found
+    out = {k: untimed(v) for k, v in found.items()}
+    multi = out.get("multi")
+    lead = multi.get("lead") if isinstance(multi, dict) else None
+    if isinstance(lead, dict):
+        for key in TIMINGS:
+            if lead.get(key) is not None:
+                lead[key] = "«ms»"
+    return out
+
+
 def _reports(found: Any, into: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Every ``multi.speculation`` in ``found``."""
     if isinstance(found, dict):
@@ -243,9 +269,17 @@ async def _compare(
         pg_url, monkeypatch, on=True, script=script, story=story, **room
     )
     assert SPECULATION not in off_report["multi"]
-    assert differences(unspeculated(off_answers), unspeculated(on_answers)) == []
+    if story is not None and story.get("early_delivery") == "stream":
+        # #1213 item 4: the first render streamed in both runs, so the timings were set.
+        for report in (off_report, on_report):
+            assert report["multi"]["lead"]["stream"] == "used", report["multi"]["lead"]
+            assert all(report["multi"]["lead"][key] is not None for key in TIMINGS)
+    assert differences(untimed(unspeculated(off_answers)), untimed(unspeculated(on_answers))) == []
     wasted = _speculative(on_answers, [])
-    assert differences(masked(off_state), masked(unspeculated(on_state, wasted))) == []
+    assert (
+        differences(masked(untimed(off_state)), masked(untimed(unspeculated(on_state, wasted))))
+        == []
+    )
     found = _reports(on_report, [])
     assert len(found) == 1, on_report["multi"]
     return found[0], off_calls, on_calls
@@ -374,6 +408,9 @@ async def test_m12_1117_settings(
 # -- with progressive delivery (#1113) -----------------------------------------------------------
 
 PROGRESSIVE = {"delivery": "progressive"}
+STREAMED = {**PROGRESSIVE, "early_delivery": "stream"}
+"""#1213 item 4: progressive with the first render streamed (the Interactive default)."""
+EARLY = pytest.mark.parametrize("story", [PROGRESSIVE, STREAMED], ids=["off", "stream"])
 
 
 def _section(prompt: str, title: str) -> str:
@@ -382,10 +419,13 @@ def _section(prompt: str, title: str) -> str:
     return rest.split("\n## ", 1)[0]
 
 
-async def test_m12_1117_progressive_adopted(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@EARLY
+async def test_m12_1117_progressive_adopted(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, story: dict[str, Any]
+) -> None:
     """See the module docstring."""
     adopted = sample("epistrel_speculation_total", outcome="adopted")
-    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted, PROGRESSIVE)
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted, story)
     assert found["started"] == 1
     assert found["adopted"] == 1
     assert found["discarded"] == 0
@@ -399,9 +439,12 @@ async def test_m12_1117_progressive_adopted(pg_url: str, monkeypatch: pytest.Mon
     assert ASKS in _section(prompt, "Just now")
 
 
-async def test_m12_1117_progressive_repaired(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@EARLY
+async def test_m12_1117_progressive_repaired(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, story: dict[str, Any]
+) -> None:
     """See the module docstring."""
-    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _contradicted, PROGRESSIVE)
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _contradicted, story)
     assert found["started"] == 1
     assert found["adopted"] == 0
     assert found["discarded"] == 1

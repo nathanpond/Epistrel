@@ -4207,6 +4207,15 @@ def repair_totals(checked: Checked) -> dict[str, int]:
     }
 
 
+def count_repairs(checked: Checked) -> None:
+    """``epistrel_repairs_total``: one count per repaired claim of the turn, at its report
+    (``write_report``, or a failed settlement's ``unsettled_report``, #1147)."""
+    for repaired in checked.repairs:
+        count_repair(
+            repaired.rung, repaired.repair_class.value, dropped=repaired.drop_cause is not None
+        )
+
+
 def repairs_report(checked: Checked) -> list[dict[str, Any]]:
     """``turn_report.repairs``: one entry per repaired claim (ids, codes and counts)."""
     return [entry for result in checked.repairs for entry in result.report()]
@@ -10037,10 +10046,7 @@ async def play(
             clock=clock,
         )
         extraction.record_metrics([*checked.outcomes, *message_outcomes], checked.checked)
-        for repaired in checked.repairs:
-            count_repair(
-                repaired.rung, repaired.repair_class.value, dropped=repaired.drop_cause is not None
-            )
+        count_repairs(checked)
         count_degradation(report["degradation"])  # #456
         if staged_turn[0] and illustration.queues and fixed.get("illustration"):
             # #265: a staged turn's accepted illustration points, queued at its completion.
@@ -10087,6 +10093,11 @@ async def play(
         steps = _degradation(gated[0] if gated else None, rendered, checked)
         report["degradation"] = list(dict.fromkeys(s.step for s in steps))
         report["degradation_details"] = [s.payload() for s in steps]
+        if checked.repairs:
+            # #1147: the delivered stages' repairs, as ``write_report`` records them.
+            report["repairs"] = repairs_report(checked)
+        if checked.repairs or checked.repair_renders:
+            report["repair"] = repair_totals(checked)
         return report
 
     async def settle() -> None:
@@ -10132,6 +10143,7 @@ async def play(
                 ) from None
             if not closed:
                 raise  # a discard abandoned the turn meanwhile: its error is the answer
+            count_repairs(checked_)  # #1147: the delivered stages' repairs
             count_degradation([SETTLEMENT_INCOMPLETE])
 
     # -- #212: a staged turn's later stages -------------------------------------------------

@@ -27,6 +27,13 @@ never polished).
   ``prior_settlement_incomplete``; complement: the turn after it (whose turn settled) does not.
   Complement: a ``belief_adjudication`` model fault is no settlement failure: the turn settles,
   degraded ``adjudication_unavailable``.
+- ``test_m12_1114_settlement_failure_repairs`` (#1147): a delivered stage whose claim ran the
+  repair ladder and was dropped (Jenni says she is seventy, against her canon 64, her
+  regeneration still fails, and her other line drops the fallback), then a failed settlement:
+  the turn report holds the stage's ``repairs`` entry and ``repair`` totals, and
+  ``epistrel_repairs_total`` counts it once.
+  Complement: the failed settlement of a turn with no repair records neither and counts
+  nothing.
 - ``test_m12_1114_queued_behind_settlement``: while the settlement runs (its adjudication
   held), the turn's completion is committed (history shows its message, not ``incomplete``),
   the slot is still held: under ``reject`` a second turn is 423 ``story_busy``; under ``queue``
@@ -57,12 +64,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
 import pytest
+from prometheus_client import REGISTRY
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
@@ -83,7 +92,7 @@ from tests.event_support import execute_in_tx, rows
 from tests.idempotency_support import KEY
 from tests.respond_support import body, respond, respond_client
 from tests.story_support import READ, WRITE
-from tests.structured_turn_support import beat, claim, render, turn_report
+from tests.structured_turn_support import age_fact, beat, claim, render, turn_report
 
 pytestmark = pytest.mark.integration
 
@@ -407,6 +416,84 @@ async def _summary(client: Any, story: str, turn: int) -> dict[str, Any]:
     assert response.status_code == 200, response.text
     (summary,) = [t for t in response.json()["turns"] if t["turn"] == turn]
     return dict(summary)
+
+
+SEVENTY = "I'm seventy, you know."
+
+
+def _repairs_total() -> float:
+    """``epistrel_repairs_total`` over every rung and class."""
+    return sum(
+        sample.value
+        for metric in REGISTRY.collect()
+        for sample in metric.samples
+        if sample.name == "epistrel_repairs_total"
+    )
+
+
+async def test_m12_1114_settlement_failure_repairs(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """See the module docstring."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await _setup(client, engine, "progressive")
+        await age_fact(engine, story, ids["Jenni"], 64)
+        stub.reset()
+        stub.when("Marcus (trust", ts.adjudicated("accept", 0.95), purpose="belief_adjudication")
+        stub.script("salience_detection", [ts.salient_say(2, ts.claim_line(ts.PARCEL), ts.PARCEL)])
+        stub.script(
+            "generation",
+            [
+                render(
+                    beat(
+                        "say",
+                        ts.claim_line(ts.PARCEL),
+                        intent="sincere",
+                        propositions=[claim("Olivia", "sent", ts.PARCEL)],
+                    ),
+                    beat("say", SEVENTY, intent="sincere", propositions=[claim("I", "age", "70")]),
+                )
+            ],
+        )
+        stub.when(
+            "seventy",
+            json.dumps({"text": "I'm 71.", "propositions": [claim("I", "age", "71")]}),
+            purpose="regeneration",
+        )
+        before = _repairs_total()
+        with _failing_adjudication(monkeypatch) as failed:
+            answer = await respond(client, story, body(ids["Wren"], "What happened?"), {KEY: "r-1"})
+        assert failed == [1]
+        assert answer.status_code == 200, answer.text
+        found = answer.json()
+        assert "settlement_incomplete" in found["degradation"]
+        assert "repair_dropped" in found["degradation"], found["degradation"]
+        assert SEVENTY not in found["message"]["text"]
+        op = await _turn_op(engine, story)
+        assert ("settlement", "failed") in _stages(op)
+        report = op.turn_report
+        assert report["repairs"], report
+        assert report["repair"]["dropped"] == 1, report["repair"]
+        assert report["repair"]["regenerations"] == 1, report["repair"]
+        assert _repairs_total() - before == len(report["repairs"]) == 1
+
+        # Complement: a failed settlement with no repair records and counts none.
+        story, ids = await _setup(client, engine, "progressive")
+        _script(stub)
+        before = _repairs_total()
+        with _failing_adjudication(monkeypatch) as failed:
+            answer = await respond(client, story, body(ids["Wren"], "What happened?"), {KEY: "r-2"})
+        assert failed == [1]
+        assert answer.status_code == 200, answer.text
+        op = await _turn_op(engine, story)
+        assert ("settlement", "failed") in _stages(op)
+        assert "repairs" not in op.turn_report
+        assert "repair" not in op.turn_report
+        assert _repairs_total() == before
 
 
 # -- the held slot ------------------------------------------------------------------------------

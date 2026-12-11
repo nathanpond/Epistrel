@@ -297,6 +297,20 @@ Note that `-k haiku` alone now selects both paid tests (the gala season and the 
 **The streamed variant (#1177, ADR-261).** `EPISTREL_TEST_P12_EARLY_DELIVERY=stream` sets `early_delivery: stream` on every progressive story of the paid runs, their estimates and the dry run; `lead`, the variable's default, sets `early_delivery: lead` (since ADR-265 the Interactive preset's own default is `stream`). Each season then records per measured turn `multi.lead.stream`, `first_beat_ms` and `ttft_ms` (from the request's acceptance, as the first delivery), the scenarios report pools them beside the first delivery (`stream_pooled`, `stream_pooled_excluding_stress`, and a "streamed first render" table on the page), the run prints one `[p-12 scenarios]` line with the pooled figures excluding the stress case, and the report is written as `build/perf/p_12_haiku_scenarios_stream.{json,md}` (the gala season `p_12_haiku_stream`), beside the `lead` run's. The spend cap is the same. Check it free first: `uv run pytest tests/perf/test_p_12.py -k scenarios_dry_run -s` plays the paid run's harness on the stub under `stream` (`build/perf/p_12_scenarios_dry_run_stream.{json,md}`). The Interactive preset's renders declare salience, and they stream like any other: the render-level `characters` and illustration hints come after the beats and are read at the render's end (#1177). The dry run plays the inn, the camp and the gala this way, and every measured turn streams (`stream` `used`), with streamed leads delivered in each.
 
 E-06 Full is not rebaselined for #1177: no eval suite sets `early_delivery: stream` (E-06 plays whole renders through the eval harness's routed adapter, which does not stream), so no E-06 call or verdict changes (as ADR-259 recorded for its own change).
+### Next-speaker speculation on the stub (#1117)
+
+`tests/perf/test_speculation_latency.py` plays the three-primary scenario under the Interactive preset and `delivery: progressive`, with `speculate: off` and then `on`. The gap is the time from one primary's settle to the next one's. Every speculation started was adopted in each run below.
+
+| Run | Stub per call | Turns | Mean gap, off (ms) | Mean gap, on (ms) | Change | Turn wall, off → on (ms) |
+|---|---|---|---|---|---|---|
+| `/n8-verify M12` round 16 (#1147 item 4), a loaded host | 1.5 s | 8 | 5,888 | 5,577 | −5 % | 18,600 → 21,100 |
+| 2026-12-07, local Mac | 1.0 s | 3 | 3,064 | 2,759 | −10 % | 10,270 → 11,267 |
+| 2026-12-10, CI `scenario-perf` (run 48677981509, #1190) | CI default | CI default | 2,607 | 2,701 | +4 % | not recorded |
+
+- On the stub, speculation narrows the gap by at most about 10 %, against the 1–1.5 s #1117 expected on a hit, and it lengthens the turn's wall time in both local runs. The speculated render runs alongside the earlier primary's extraction, and the stub sleeps on every call, so the overlap the stub can show is small.
+- The benchmark asserts only `on < off` on the mean gap. At these margins that comparison sits inside a shared runner's noise, and it failed once in 25 CI runs (#1190).
+- NFR-PERF-9 is judged by P-12 on the reference model, not by this benchmark. P-12's scenarios run with speculation off.
+
 <!-- stub-latency-baseline:end -->
 
 ## History

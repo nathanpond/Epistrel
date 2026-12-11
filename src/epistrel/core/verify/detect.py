@@ -1031,31 +1031,67 @@ _FUNCTION_CUES = ("prepositions", "coordinators", "leads", "subordinators", "rel
 """#1202: the ``requests`` word lists that are no part of a noun phrase."""
 
 
+def _subject_end(beat: _Beat, k: int, end: int) -> int | None:
+    """#1202 (ADR-271): the index of the last token of the name or ``subjects`` pronoun that
+    ``tokens[k]`` opens, or ``None`` when it opens neither or the name is a possessive ("the
+    bread Mirela's sister baked" reads Mirela's: the token runs on past the name)."""
+    t = beat.tokens[k]
+    if t.word in _requests().get("subjects", frozenset()):
+        return k
+    starts = [m for m in beat.mentions if _usable(m) and m.span[0] == t.start]
+    if not starts:
+        return None
+    stop = max(m.span[1] for m in starts)
+    for j in range(k, end):
+        if beat.tokens[j].end >= stop:
+            return j if beat.tokens[j].end == stop else None
+    return None
+
+
+def _adverb(word: str) -> bool:
+    """#1212 (ADR-272): an adverb between a zero relative's subject and its verb ("the letter
+    Mirela once wrote"): a ``requests`` ``adverbs`` word or an ``-ly`` word."""
+    return word in _requests().get("adverbs", frozenset()) or (
+        len(word) > 4 and word.endswith("ly")
+    )
+
+
 def _zero_relative(beat: _Beat, i: int, verb: int, end: int) -> bool:
     """#1202 (ADR-271): whether ``tokens[i]`` opens a relative clause with no relative word
     after the request's object ("hand Tobin the letter Mirela wrote", "the knife he used"): a
     name (not a possessive) or a ``subjects`` pronoun right after a noun of a noun phrase the
     request opened (the words from its last determiner after the verb up to it hold no
     preposition, coordinator, lead, subordinator or relative: "a hand so long as Halvard" is
-    not one), with a word of the clause after it that is no such function word."""
-    t = beat.tokens[i]
+    not one), with a word of the clause after it that is no such function word. ADR-272
+    (#1212): the subject may be several joined by "and"/"or" ("the letter Mirela and Halvard
+    wrote"), and an adverb may stand before that word ("the letter Mirela once wrote") when the
+    word after the adverb is no function word and opens no subject ("the bread Mirela once she
+    is back" is not one)."""
     cues = _requests()
     if i - 1 <= verb:
         return False  # right after the verb: its indirect object ("give Mirela the key")
-    name = _name_starts(beat, t)
-    if not name and t.word not in cues.get("subjects", frozenset()):
+    t = beat.tokens[i]
+    stop = _subject_end(beat, i, end)
+    if stop is None:
         return False
-    stop = i
-    if name:
-        while stop < end and not _name_ends(beat, beat.tokens[stop]):
-            stop += 1
-        if stop >= end or "'" in beat.tokens[stop].word:
-            return False  # "the bread Mirela's sister baked" reads Mirela's; a possessive
+    joins = cues.get("coordinators", frozenset()) - {"then"}
+    while (
+        stop + 2 < end
+        and beat.tokens[stop + 1].word in joins
+        and beat.tokens[stop + 1].clause == t.clause
+        and (joined := _subject_end(beat, stop + 2, end)) is not None
+    ):
+        stop = joined  # #1212: "Mirela and Halvard", "Mirela or Halvard"
     after = stop + 1
     if after >= end or beat.tokens[after].clause != t.clause:
         return False  # "pass the bread, Mirela" or a name ending the request
     function = frozenset().union(*(cues.get(k, frozenset()) for k in _FUNCTION_CUES), _DETERMINERS)
-    if beat.tokens[after].word in function:
+    word = beat.tokens[after].word
+    if _adverb(word) and after + 1 < end and beat.tokens[after + 1].clause == t.clause:
+        nxt = beat.tokens[after + 1]
+        if nxt.word not in function and not _subject_word(beat, nxt):
+            word = nxt.word  # #1212: "Mirela once wrote"
+    if word in function:
         return False
     opened = [k for k in range(verb + 1, i) if beat.tokens[k].word in _DETERMINERS]
     if not opened:

@@ -196,6 +196,7 @@
       "while"
     ],
     "prepositions": ["about", "after", "at", "by", "for", "from", "in", "into", "of", "off", "onto", "over", "to", "toward", "towards", "under", "with", "without"],
+    "adverbs": ["already", "also", "always", "ever", "first", "just", "last", "never", "often", "once", "still"],
     "relatives": [
       "since",
       "which",

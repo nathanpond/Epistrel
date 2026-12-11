@@ -1869,10 +1869,7 @@ class Verifier:
             and where.channel not in (SAY, *NEVER_CANONIZES)
         ):
             result = await self._hidden(result, claim, holder, position, mover)
-            if result.hidden_conflict and unknowable:
-                # #1198 (ADR-263): a hidden conflict's repair constraint names no entity the
-                # speaker cannot know either, though no permission was decided.
-                result = dataclasses.replace(result, unknowable=unknowable)
+        decided = False  # ``_permit`` decided the speaker's unknowable set (#649 may clear it)
         if asserter is not None and result.kind is VerdictKind.NOVEL:
             result = await self._permit(
                 result,
@@ -1885,6 +1882,7 @@ class Verifier:
                 channel=where.channel,
                 unknowable=unknowable,
             )
+            decided = True
         elif (
             asserter is not None
             and believer is None
@@ -1910,11 +1908,17 @@ class Verifier:
                 and denied.denied.reason is permissions.Reason.EXTERNAL_VALUE
             ):
                 result = denied
+                decided = True
         if believer is not None and self.beliefs is not None:
             narrated = asserter is not None and asserter.kind == CO_AUTHOR_ASSERTER
             result = await self._speech(
                 result, claim, believer, intent, cites, position, narrated=narrated
             )
+        if unknowable and not decided:
+            # #1198/#1208 (ADR-263, NFR-PRIV-4): a verdict no permission decided (a hidden
+            # conflict, a contradiction, a contested or unsupported claim) carries the speaker's
+            # unknowable set too, so no repair constraint on any branch names such an entity.
+            result = dataclasses.replace(result, unknowable=unknowable)
         if statement is not None:
             result = dataclasses.replace(result, schedule=statement)
         self.results.append((where, result))

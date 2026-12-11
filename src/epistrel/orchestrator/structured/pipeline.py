@@ -499,7 +499,6 @@ from epistrel.orchestrator.structured.render import (
     INVALID_STRUCTURE,
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
-    OPENER_INSTRUCTION,
     RENDER_INVALID_STRUCTURE,
     RENDER_UNAFFORDED,
     SALIENCE_INSTRUCTION,
@@ -516,6 +515,7 @@ from epistrel.orchestrator.structured.render import (
     hold_length,
     length_chars,
     length_line,
+    opener_for,
     render_beats,
     render_beats_stream,
     render_params,
@@ -6972,12 +6972,8 @@ async def play(
             sections = replace(
                 base,
                 constraints=(*constraints, *due_for(read_k.character.id), *steer),
-                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early
-                # (the turn's first primary under ``early_delivery = lead``, ADR-258, or
-                # ``stream``, ADR-261: the same prompt).
-                opener_instruction=OPENER_INSTRUCTION
-                if first and early in (progressive.LEAD, progressive.STREAM)
-                else "",
+                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early.
+                opener_instruction=opener_for(first, early),
             )
             extra: dict[str, Any] = {
                 "budget": budget_tokens,

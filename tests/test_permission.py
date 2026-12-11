@@ -284,6 +284,22 @@ def test_toward_the_player_is_permitted() -> None:
     assert _toward_ok(toward(MAREN, "spoke_to", WREN, MAREN, present=None), Basis.OWN)
 
 
+PASSIVE_RELATIONS = (
+    "is_followed_by",
+    "followed_by",
+    "was_helped_by",
+    "was_sent_by",
+    "is_led_by",
+    "is_watched_by",
+    "was_brought_by",
+    "has_been_warned_by",
+    "was_promised_to",
+    "reports_to",
+)
+"""#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
+relationship; each is about the other character."""
+
+
 def test_toward_the_player_stays_denied() -> None:
     """#979: what is about Wren himself stays ``player_character``: Wren as subject (tired,
     picking up the key, taking it from Maren), his relationships or backstory with Maren as
@@ -305,6 +321,9 @@ def test_toward_the_player_stays_denied() -> None:
     assert pm.permission(took, maren, pm.owner_of(took, given), given) == denied
     assert toward(MAREN, "sibling_of", WREN, MAREN) == denied
     for relation in ("is_sister_of", "loves", "remembers", "took_from"):
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+    # ADR-269 (#1199): a passive states Wren's action; a standing relationship is backstory.
+    for relation in PASSIVE_RELATIONS:
         assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
     assert toward(BOBBY_T, "slides_cup_to", WREN, MAREN, free=True) == denied
     assert toward(WREN, "holds", MUG, MAREN, giver=BOBBY_T) == denied
@@ -423,6 +442,10 @@ def test_toward_a_present_character_stays_denied() -> None:
     assert toward(MALIK, "sibling_of", ETHAN, MALIK) == secret
     assert toward(MALIK, "spoke_to", CARLOS, MALIK) == secret
     assert toward(MALIK, "nods_to", CARLOS, MALIK, free=True) == secret
+    # ADR-269 (#1199): a passive states Ethan's action; a standing relationship is backstory.
+    for relation in PASSIVE_RELATIONS:
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+    assert toward(MALIK, "follows", ETHAN, MALIK, free=True).ok  # the active form stays
     assert toward(MALIK, "spoke_to", ETHAN, MALIK, present=None) == secret
     three = ns.claim(MALIK, CORE_BY_NAME["spoke_to"].id, ETHAN).model_copy(
         update={"qualifiers": {"about": CARLOS}}
@@ -466,6 +489,11 @@ def test_action_verb() -> None:
         ("keeps_watching", "watch"),
         ("follows", "follow"),
         ("approached", "approach"),
+        # ADR-269 (#1199): active forms beside the passives refused below stay actions
+        ("is_helping", "help"),
+        ("promises_to", "promise"),
+        ("reports", "report"),
+        ("has_sent", "send"),
     ):
         assert pm.action_verb(name) == lemma, name
     for name in (
@@ -477,6 +505,16 @@ def test_action_verb() -> None:
         "trait",
         "present_with",
         "is",
+        # ADR-269 (#1199): a passive or a standing relationship is not the subject's own action
+        "is_followed_by",
+        "followed_by",
+        "was_helped_by",
+        "is_led_by",
+        "was_promised_to",
+        "was_sent_to",
+        "being_watched",
+        "reports_to",
+        "answers_to",
     ):
         assert pm.action_verb(name) is None, name
 

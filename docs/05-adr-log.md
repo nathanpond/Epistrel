@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -314,7 +314,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 250 | Silent speech and private thoughts do not hold a line for extraction | Current | — |
 | 251 | A declared claim's untracked object in an auto-registered relation is minted as `other` | Partly superseded | 255, 266 |
 | 252 | A handover with no recipient mints nothing, and money is never an item | Amended | 257 |
-| 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Amended | 267 |
+| 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Amended | 267, 269 |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
 | 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
 | 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
@@ -328,8 +328,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 264 | The streamed lead's details where ADR-261 is silent | Amended | 265 |
 | 265 | `stream` becomes the Interactive default | Current | — |
 | 266 | A weak relation's claim whose only fault is a vague time is surfaced, not repaired | Current | — |
-| 267 | An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service | Current | — |
+| 267 | An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service | Amended | 269 |
 | 268 | Progressive turns: what a failed settlement keeps, and what a later primary reads of the scene | Current | — |
+| 269 | A passive or a standing relationship is not the speaker's own action | Current | — |
 
 ---
 
@@ -3363,6 +3364,7 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 
 **Status:** Accepted. Amends ADR-218.
 **Amended by:** ADR-267 — the skipped lead also covers a modal or perfect auxiliary ("will_serve", "has_said").
+**Amended by:** ADR-269 — a passive ("is_followed_by", "was_promised_to") or a standing relationship ("reports_to") is no action, even after a skipped auxiliary.
 **Context:** #1137. A captured P-12 season on Haiku 5.5 (2026-12-07, local only) had two `other_character_secret` denials, both Corin's own behaviour toward Brann, who was present: "I'll wait to see what Brann's willing to share" declared `Corin | is_waiting | Brann` and `Corin | defers_speaking_to | Brann`. ADR-218's exception admits a free relation only when its first token lemmatizes to an `OBSERVABLE_ACTION_VERBS` entry, and `is` and `defer` are not ones. Each denial repaired the line and delayed the turn. The owner chose on 2026-12-07 to "add wait/defer + 'is_'".
 **Decision:** applied by #1137 (FR-VERIFY-11; `core.verify.permission`).
 - `OBSERVABLE_ACTION_VERBS` gains wait, defer, listen, watch, follow, join, face and approach.
@@ -3730,6 +3732,7 @@ Streaming meets the bound. So did `lead`, measured in the same session. The gain
 ### ADR-267 — An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-218 and ADR-253, and #148's quantity detector (FR-VERIFY-13).
+**Amended by:** ADR-269 — a passive ("is_followed_by", "was_promised_to") or a standing relationship ("reports_to") is no action, even after a skipped auxiliary.
 **Context:** #1156: regeneration acceptance on Haiku 5.5 fell from 55.6% (15 of 27 regenerations, a 100-case, single-seed run) to about 28–30%. An instrumented offline replay of E-06 Full at `da1ad83b` (the round-29 recorded draws, 3 seeds, 600 cases) found most rejected regenerations failing on the same checker false positive as the render they replaced. A rewrite says the same ordinary thing again; 17 of 71 rejected regenerations at round 29 repeated the original word for word. Besides ADR-266's vague times, two causes were deterministic:
 - **Lone singular quantities.** The quantity table counts the articles "a" and "an" as 1 (meant for "a dozen", "a couple of"). So "Let me wrap you a loaf", "reaches for a cup" and "nothing I'd stake a coin on" each became a lone quantity claim, one no predicate states. A detector's finding always takes the safe disposition. This hit 51 claims, and 26% of rejected regenerations.
 - **The speaker's own acts toward the player, outside ADR-218's verb list.** Examples: `advises`, `reports`, `suggests`, `invites_to_sit`, `sets_down_before`, `pulls_stool_for`, `holds_out_to`, `waives_charge_for`. Offers and promises led by a modal, such as `will_serve`, `will_bring`, `will_give` and `will_wrap_for`, also failed, because `action_verb` skipped only ADR-253's progressive auxiliaries. Together these were 55 `player_character` denials, in 33% of rejected regenerations.
@@ -3780,3 +3783,23 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 - A turn that ends `incomplete` (ADR-236, ADR-239: a failure after a committed speaker stage) still writes no turn report, so its stages' repairs are not counted. This is unchanged and recorded here.
 - Tests: `tests/integration/test_m12_1114_settlement.py::test_m12_1114_settlement_failure_repairs`, a dropped repair in a delivered stage, then a failed settlement: the report's `repairs` and `repair` totals, and one count in `epistrel_repairs_total`. Its complement is a failed settlement with no repair, which records and counts none.
 - `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
+
+
+### ADR-269 — A passive or a standing relationship is not the speaker's own action
+
+**Status:** Accepted. Amends FR-VERIFY-11, ADR-253 and ADR-267.
+**Context:** `/n8-verify M12` round 17 (#1199). ADR-253 made `action_verb` skip a leading auxiliary so "is_waiting" reads as "waiting". The skip also turned passives into actions: `is_followed_by`, `was_helped_by`, `was_sent_by`, `is_led_by`, `is_watched_by`, `was_brought_by` and `was_promised_to` were all permitted as `action_texture` toward the player's character or a present one. Each states what the *other* character does. ADR-267's speech-act lemmas did the same for the standing relationship `reports_to`. At `9b4609de`, before ADR-253, these were denied. Milestone outcome 3 says claims about the other character stay refused.
+**Decision:** applied by #1199 (FR-VERIFY-11; `core.verify.permission.action_verb`).
+- A relation name ending in `_by` (an agent phrase: "followed_by", "is_led_by") has no action verb.
+- A be-auxiliary (is, are, was, were, am, be, being) followed by a past participle (an `-ed` form or an irregular one, "was_promised_to", "was_sent_to") has no action verb: the subject is acted on.
+- A lemma followed by a standing-relationship particle has no action verb: "reports_to", "answers_to".
+- Active forms are unchanged: "is_helping", "follows", "promises_to", "reports", "has_sent", "will_serve".
+
+**Alternatives considered:**
+- Dropping `report` and `promise` from the verb list: that would refuse the speaker's own report or promise to the player, which ADR-267 admitted on E-06 evidence.
+- Reverting ADR-253's skip: "is_waiting" and "keeps_watching" would be denied again, the P-12 false positives ADR-253 fixed.
+
+**Consequences:**
+- Such claims are denied `player_character` or `other_character_secret` again and go to repair. No E-06 replay was run: the forms are rare in the recorded draws, and refusing them is the safe direction.
+- `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
+- Tests: `tests/test_permission.py::test_toward_the_player_stays_denied`, `test_toward_a_present_character_stays_denied` (`PASSIVE_RELATIONS`) and `test_action_verb` (passive and idiom refusals beside their active forms).

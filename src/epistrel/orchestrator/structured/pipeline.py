@@ -8508,6 +8508,9 @@ async def play(
                             merged.qualifier_rejected += checked_k.qualifier_rejected
                         # ADR-243 (FR-REPAIR-5): a held primary's fallback line leaves the turn
                         # when this primary brought its speaker a line; delivered beats never.
+                        # Defensive (#1140, #1203): equivalent today, since no later primary can
+                        # give a held fallback's speaker a line (deleting this pass fails no
+                        # test); it keeps the drop rule applied per primary if one ever could.
                         drop_fallbacks(merged, turn_stage, fixed=frozenset(committed_beats))
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)

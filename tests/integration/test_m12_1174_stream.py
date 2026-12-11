@@ -37,9 +37,10 @@ lead's stage had committed when the render's last chunk was sent.
   invariant holds on every turn. Their first renders stream, and since #1175 a flagged first
   beat is extracted on its own (19 of the 24 scenarios), so nine scenarios deliver a streamed
   lead. Every scenario passes its own assertions, as under ``lead``, except those in
-  ``STREAM_DIFFERS``, whose assertions are expected to fail for the documented reason (decision
-  1's extra extraction call). Every other test here checks the invariant on its own turns
-  (``_probed``).
+  ``STREAM_DIFFERS``, whose assertions fail for the documented reason (decision 1's extra
+  extraction call): each of those plays its turn with the outcome ``stream`` gives it asserted
+  instead (the copied line dropped, not regenerated). Every other test here checks the
+  invariant on its own turns (``_probed``).
 
 The documented differences from ``lead`` (ADR-261's consequences, as #1174 applies them): a
 delivered streamed lead ends at its first ``say`` or ``do`` (``multi.lead.stop`` ``none``,
@@ -66,8 +67,10 @@ from epistrel.core.events.operation import Operation
 from epistrel.orchestrator.models.metrics import sample
 from epistrel.orchestrator.structured import pipeline, progressive
 from tests import multi_support as ms
+from tests import reactive_support as rs
 from tests.auth_support import auth_settings
 from tests.idempotency_support import KEY
+from tests.integration import test_i_12 as i_12
 from tests.integration import test_m12_1112_invariant as invariant
 from tests.integration import test_m12_1164_lead as lead_suite
 from tests.progressive_support import Probe, forced_progressive, lead_codes
@@ -580,16 +583,60 @@ async def test_m12_1174_tail_repaired(
         }
 
 
-STREAM_DIFFERS = {
+async def _copied_lines_escalated_dropped(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """``test_i_12__m12_copied_lines_escalated``'s turn, played as it is, with the outcome
+    ``stream`` gives it: Ada's escalated copy of Bobby's line is flagged (``multi.copied`` 1)
+    but not regenerated; it is dropped (``repair_dropped``, one ``dropped`` copied line)."""
+    regenerated, dropped = i_12._copied("regenerated"), i_12._copied("dropped")
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        b = await rs.bar(client, engine)
+        stub.reset()
+        long = rs.reaction(
+            b["Ada"], '"I told you this would happen, Bobby, every time."', kind="interjection"
+        )
+        ms.renders_for(
+            stub,
+            "Bobby",
+            rs.render(beat("say", i_12.VOTE_LINE, intent="sincere"), reactions=[long]),
+        )
+        ms.renders_for(stub, "Ada", rs.render(beat("say", i_12.VOTE_LINE, intent="sincere")))
+        stub.script("regeneration", [i_12._regenerated(i_12.JARED_OWN)])
+        answer = await respond(
+            client,
+            b.story_id,
+            body(b["Cal"], "Let's vote first.", render_character_ids=[b["Bobby"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        assert rs.character_renders(stub) == ["Bobby", "Ada"]
+        assert played["roles"][b["Ada"]] == {"role": "primary", "source": "escalated"}
+        lines = i_12._lines(played, {"Bobby": b["Bobby"], "Ada": b["Ada"]})
+        assert lines["Bobby"] == [i_12.VOTE_LINE], lines
+        assert i_12.VOTE_LINE not in lines["Ada"], lines
+        assert i_12.JARED_OWN not in lines["Ada"], lines
+        assert i_12._regeneration_prompts(stub) == []
+        assert "repair_dropped" in played["degradation"]
+        report = await turn_report(engine, b.story_id)
+        assert report["multi"]["copied"] == 1
+        assert report["multi"]["lead"]["mode"] == "stream"
+    assert (i_12._copied("regenerated"), i_12._copied("dropped")) == (regenerated, dropped + 1)
+
+
+STREAM_DIFFERS: dict[str, tuple[str, Callable[..., Any]]] = {
     "test_i_12__m12_copied_lines_escalated": (
         "ADR-261 decision 1: Bobby's flagged first line is extracted on its own, one more "
         "extraction call; the turn's cap (9) then leaves Ada's escalated copied line one "
         "unreserved call, short of its one regeneration (two), so it is dropped "
-        "(repair_dropped, copied_line) where under lead it is regenerated"
+        "(repair_dropped, copied_line) where under lead it is regenerated",
+        _copied_lines_escalated_dropped,
     ),
 }
 """#1112's scenarios whose own assertions fail under ``stream`` by a documented difference
-from ``lead`` (the invariant still holds on their turns)."""
+from ``lead`` (the invariant still holds on their turns): the reason, and the same turn with
+the assertions of the outcome ``stream`` gives it, played in the scenario's place."""
 
 
 # -- #1112's invariant under ``stream`` ------------------------------------------------------------
@@ -614,13 +661,11 @@ async def test_m12_1174_invariant(
         "drained_embedding_jobs": drained_embedding_jobs,
         "caplog": caplog,
     }
+    if name in STREAM_DIFFERS:
+        scenario = STREAM_DIFFERS[name][1]
     wanted = inspect.signature(scenario).parameters
     with forced_progressive(monkeypatch, early=progressive.STREAM) as probe:
-        if name in STREAM_DIFFERS:
-            with pytest.raises(AssertionError):
-                await scenario(**{k: v for k, v in given.items() if k in wanted})
-        else:
-            await scenario(**{k: v for k, v in given.items() if k in wanted})
+        await scenario(**{k: v for k, v in given.items() if k in wanted})
     compared = await probe.check(engine)
     if name in invariant.NEVER_PROGRESSIVE:
         assert compared == 0, name

@@ -63,7 +63,7 @@ from typing import Any
 
 import pytest
 import yaml
-from perf.lite_smoke import RESULTS_DIR, Target, freshness, multi, report, structured
+from perf.lite_smoke import REPO_ROOT, RESULTS_DIR, Target, freshness, multi, report, structured
 from perf.lite_smoke import __main__ as smoke
 from perf.lite_smoke import seed as seed_module
 from perf.lite_smoke.seed import SEED_CONNECT_TIMEOUT_S, SEED_POOL_HEADROOM, StoryRef, seed_engine
@@ -674,14 +674,16 @@ def test_p_04__lost_or_duplicated_turns_fail_the_criterion(
 
 
 @pytest.mark.part("M5", "NFR-PERF-4")
-def test_p_04__multi() -> None:
+def test_p_04__multi(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A committed full-length multi-character report newer than 30 days (#182), with its host
     class, verdict and sidecar, the profile and version its turns ran under and the perception
     level of their beats, run with ``multi``'s claim mix (the compose file's JSON is the same
-    list).
+    list). #1203: ``freshness --scenario multi`` (what ``p04-expiry.yml`` runs for it) names
+    the same report.
 
     Complement asserted: the structured reports are not multi ones (each scenario's freshness
-    reads its own files), and a multi report with fewer seeded turns is not full-length."""
+    reads its own files), a multi report with fewer seeded turns is not full-length, and
+    ``--scenario structured`` over a directory with none of its reports names none, due."""
     rerun = (
         "no full-length multi-character P-04 report from the last 30 days in perf/results/: run "
         "`uv run python -m perf.lite_smoke --scenario multi --minutes 30 --host-class <class>` "
@@ -720,6 +722,18 @@ def test_p_04__multi() -> None:
     assert structured_now.report != current.report
     smaller = text.replace(f"- Stories: {newest.turns:,} turns", "- Stories: 500 turns", 1)
     assert not freshness.is_full(report.header(smaller))
+
+    assert freshness.main(["--scenario", "multi"]) == 0
+    (named,) = [x for x in capsys.readouterr().out.splitlines() if x.startswith("report=")]
+    assert named == f"report={current.report.resolve().relative_to(REPO_ROOT).as_posix()}"
+    assert freshness.main(["--scenario", "structured", "--results", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "report=",
+        "started=",
+        "expires=",
+        "due=true",
+        "expired=true",
+    ]
 
 
 def _multi_info(**changes: Any) -> report.RunInfo:

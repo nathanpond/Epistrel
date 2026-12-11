@@ -386,7 +386,10 @@ and budgets, with the two per-primary detection calls made conditional. Claim ex
 shadow sample) and salience is ``declared`` (ADR-233: the render declares its salient spans, and
 ``salience_detection`` is a backstop for a beat with an open reference that declared nothing).
 ``primary_selection`` is a story setting (ADR-232), not a profile dial, so a consumer chooses it
-per story. Progressive delivery and speculation are added as they land (#1101)."""
+per story. So are ``delivery``, ``early_delivery`` and ``speculate`` (ADR-240, ADR-258): what
+the preset changes there is a default, ``early_delivery`` unset resolving to ``stream`` under it
+with progressive delivery (ADR-265; ``progressive.early_delivery_of``), which
+``INTERACTIVE_DESCRIPTION`` states."""
 
 INTERACTIVE_DESCRIPTION = (
     "Experimental: #1109's paid gate on Haiku (2026-12-05, 3 seeds x 200 cases) measured a "
@@ -396,8 +399,12 @@ INTERACTIVE_DESCRIPTION = (
     "Full's modules and repair for chat consumers, with gated claim extraction and declared "
     "salience, so a primary's detection stage makes a model call only when a detector or an "
     "undeclared open reference asks for one. Choose `primary_selection = addressed` per story to "
-    "render only the characters the player addresses. Progressive delivery and speculation are "
-    "not in it yet; they are added as they land (#1101)."
+    "render only the characters the player addresses. With `delivery = progressive` (a story "
+    "setting) the first speaker's opening line streams by default: `early_delivery` unset is "
+    "`stream` under Interactive (ADR-265) and `off` under every other profile, so that line is "
+    "checked as it completes and may be delivered before the render ends; set `early_delivery = "
+    "lead` to wait for the whole render, or `off` for none. Speculation (`speculate = on`) is a "
+    "story setting, off unless set."
 )
 """What the guarantee table says Interactive is for (``docs/guarantees.md``). Profiles have no
 description column: this is its published description. #1109's paid gates mark it
@@ -418,7 +425,9 @@ INTERACTIVE_DIFFERENCES: tuple[tuple[str, Any, str], ...] = (
     ),
 )
 """Each setting Interactive changes from Full: its path, Interactive's value and how the
-difference is measured (the guarantee table publishes them)."""
+difference is measured (the guarantee table publishes them). Profile settings only: the story
+setting default it changes (``early_delivery`` unset is ``stream``, ADR-265) is stated in
+``INTERACTIVE_DESCRIPTION``, since the table checks each row against the profile's settings."""
 
 
 def interactive_settings() -> dict[str, Any]:

@@ -780,15 +780,27 @@ def test_p04_expiry_reminds_daily_and_files_one_issue() -> None:
     assert wf["permissions"] == {"contents": "read"}
     job = wf["jobs"]["remind"]
     assert job["permissions"] == {"contents": "read", "issues": "write"}
+    # #1203: one reminder per scenario, each judging its own reports and naming its own gate.
+    matrix = job["strategy"]["matrix"]["include"]
+    assert {(m["scenario"], m["gate"]) for m in matrix} == {
+        ("lite", "test_p_04"),
+        ("structured", "test_p_04__structured"),
+        ("multi", "test_p_04__multi"),
+    }
+    assert job["strategy"]["fail-fast"] is False
     check = next(s for s in _steps(wf, "remind") if s.get("id") == "freshness")
-    assert "python -m perf.lite_smoke.freshness" in check["run"]
+    assert 'python -m perf.lite_smoke.freshness --scenario "$SCENARIO"' in check["run"]
+    assert check["env"]["SCENARIO"] == "${{ matrix.scenario }}"
     assert '"$GITHUB_OUTPUT"' in check["run"]
     remind = next(s for s in _steps(wf, "remind") if s.get("name") == "Open the reminder")
     assert remind["if"] == "steps.freshness.outputs.due == 'true'"
+    assert remind["env"]["SCENARIO"] == "${{ matrix.scenario }}"
     script = remind["run"]
-    assert "--search 'in:title \"P-04 report expires\"'" in script
+    assert 'prefix="P-04 $SCENARIO report expires"' in script
+    assert '--search "in:title \\"$prefix\\""' in script
+    assert "startswith(env.PREFIX)" in script
     assert script.index("exit 0") < script.index("gh issue create")
-    assert "uv run python -m perf.lite_smoke --minutes 30 --host-class mac" in script
+    assert "uv run python -m perf.lite_smoke --scenario $SCENARIO --minutes 30" in script
     assert '--title "$title"' in script
 
 

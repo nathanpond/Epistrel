@@ -8120,6 +8120,9 @@ async def play(
                 if stage_.get(number) is not None:
                     stage_.drop(number)
             first = state_k.renders_done[0]
+            # #1213 item 8 (#1164): keeping the tail's beats in the trimmed render is
+            # unobservable today (no response, history or event payload carries them; the
+            # merged turn and the stage above drop them). Trimmed for consistency, not pinned.
             trimmed = replace(
                 first,
                 beats=[b for b in first.beats if b.beat not in tail],

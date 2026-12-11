@@ -313,6 +313,21 @@ def _reactor(ref: str, roles: TurnRoles) -> str:
     return next((c for c, n in roles.names.items() if n.casefold() == folded), ref)
 
 
+def _others(primary: str, roles: TurnRoles) -> dict[str, str]:
+    """#1019: every other cast member's name to its id (an off-scene one's reaction is dropped
+    ``not_present``)."""
+    return {roles.names[c]: c for c in roles.names if c != primary}
+
+
+def narrates_reaction(beat: TurnBeat, primary: str, roles: TurnRoles) -> bool:
+    """#1195 (ADR-270): whether primary ``primary``'s ``beat`` is a ``do`` whose prose narrates
+    another cast member's reaction, one ``collect`` would find: the reaction rules decide it at
+    the render's end, so a streamed lead stops before it."""
+    if beat.kind != "do" or beat.character_id != primary or beat.narrator:
+        return False
+    return bool(rules.prose_reactions(beat.text, _others(primary, roles), roles.state_terms))
+
+
 def collect(
     beats: Sequence[TurnBeat],
     declared: Sequence[Any],
@@ -338,8 +353,7 @@ def collect(
                 reacts_to=trigger,
             )
         )
-    # #1019: any cast member's name (an off-scene one's reaction is dropped ``not_present``).
-    others = {roles.names[c]: c for c in roles.names if c != primary}
+    others = _others(primary, roles)
     for beat in own:
         if beat.kind != "do":
             continue

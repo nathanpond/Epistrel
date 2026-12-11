@@ -652,16 +652,11 @@ def sdk_args(body: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
-async def _within[T](call: Awaitable[T], seconds: float, base_url: str) -> T:
-    """``call`` under a total deadline of ``seconds`` (#1120): the SDK's ``timeout`` is
-    httpx's per-read one, which a server that keeps trickling bytes never trips. Expiry raises
-    the SDK's ``APITimeoutError``, as its own timeout does."""
-    return await _until(call, asyncio.get_running_loop().time() + seconds, base_url)
-
-
 async def _until[T](call: Awaitable[T], when: float, base_url: str) -> T:
-    """``call`` under the total deadline ``when`` (the event loop's clock): ``_within``'s
-    bound, which a stream's request and each of its chunks share (#1171)."""
+    """``call`` under the total deadline ``when`` (the event loop's clock; #1120): the SDK's
+    ``timeout`` is httpx's per-read one, which a server that keeps trickling bytes never trips.
+    A stream's request and each of its chunks share one ``when`` (#1171). Expiry raises the
+    SDK's ``APITimeoutError``, as its own timeout does."""
     deadline = asyncio.timeout_at(when)
     try:
         async with deadline:

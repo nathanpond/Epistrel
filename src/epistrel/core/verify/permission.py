@@ -759,6 +759,14 @@ _AUXILIARIES = frozenset(
         "had",
     }
 )
+_BE = frozenset({"is", "are", "was", "were", "am", "be", "being"})
+"""#1199 (ADR-269): the auxiliaries that make a following past participle passive."""
+_RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
+    "report": frozenset({("to",)}),
+    "answer": frozenset({("to",)}),
+}
+"""#1199 (ADR-269): a lemma followed by these tokens names a standing relationship ("reports_to",
+"answers_to"), not an action."""
 
 
 def action_verb(name: str) -> str | None:
@@ -767,13 +775,29 @@ def action_verb(name: str) -> str | None:
     or perfect one, "will_serve", "has_said"), or ``None``: the
     token itself, an irregular form (``IRREGULAR_VERBS``), or the token with ``-ing``, ``-ed``,
     ``-es`` or ``-s`` stripped (in that order), tried as is, with a doubled final consonant
-    undone and with ``e`` added (glances → glance, nodded → nod, passes → pass)."""
-    tokens = [t for t in _TOKENS.split(name) if t]
-    if len(tokens) > 1 and tokens[0].casefold() in _AUXILIARIES:
-        tokens = tokens[1:]  # ADR-253: "is_waiting" is "waiting"
+    undone and with ``e`` added (glances → glance, nodded → nod, passes → pass). ADR-269
+    (#1199): a passive ("followed_by", "was_promised_to": a ``_by`` ending, or a be-auxiliary
+    with a past participle) or a standing-relationship idiom ("reports_to") is ``None``: it
+    states what the other character does or is, not the subject's own action."""
+    tokens = [t.casefold() for t in _TOKENS.split(name) if t]
+    if len(tokens) > 1 and tokens[-1] == "by":
+        return None  # #1199 (ADR-269): "followed_by" states the other's action
+    auxiliary = None
+    if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
+        auxiliary, tokens = tokens[0], tokens[1:]  # ADR-253: "is_waiting" is "waiting"
     if not tokens:
         return None
-    word = tokens[0].casefold()
+    word = tokens[0]
+    if auxiliary in _BE and (word.endswith("ed") or word in IRREGULAR_VERBS):
+        return None  # #1199 (ADR-269): the passive "was_promised_to" is done to the subject
+    lemma = _lemma(word)
+    if lemma is not None and tuple(tokens[1:2]) in _RELATIONSHIP_IDIOMS.get(lemma, ()):
+        return None  # #1199 (ADR-269): "reports_to" is a standing relationship
+    return lemma
+
+
+def _lemma(word: str) -> str | None:
+    """#979: ``word``'s ``OBSERVABLE_ACTION_VERBS`` lemma (see ``action_verb``), or ``None``."""
     if word in OBSERVABLE_ACTION_VERBS:
         return word
     if word in IRREGULAR_VERBS:

@@ -308,7 +308,7 @@ E-06 Full is not rebaselined for #1177: no eval suite sets `early_delivery: stre
 | 2026-12-10, CI `scenario-perf` (run 48677981509, #1190) | CI default | CI default | 2,607 | 2,701 | +4 % | not recorded |
 
 - On the stub, speculation narrows the gap by at most about 10 %, against the 1–1.5 s #1117 expected on a hit, and it lengthens the turn's wall time in both local runs. The speculated render runs alongside the earlier primary's extraction, and the stub sleeps on every call, so the overlap the stub can show is small.
-- The benchmark asserts only `on < off` on the mean gap. At these margins that comparison sits inside a shared runner's noise, and it failed once in 25 CI runs (#1190).
+- The benchmark asserted `on < off` on the mean gap until #1190. At these margins that comparison sits inside a shared runner's noise, and it failed once in 25 CI runs. It now reports the gaps and asserts the mechanism instead: under `on` every later primary's speculation is started and adopted in each turn, and the turns make the same render calls as under `off`.
 - NFR-PERF-9 is judged by P-12 on the reference model, not by this benchmark. P-12's scenarios run with speculation off.
 
 <!-- stub-latency-baseline:end -->

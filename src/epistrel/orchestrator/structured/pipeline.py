@@ -499,7 +499,6 @@ from epistrel.orchestrator.structured.render import (
     INVALID_STRUCTURE,
     LATENT_HOLDER_REPAIRED,
     NARRATOR_KIND_DROPPED,
-    OPENER_INSTRUCTION,
     RENDER_INVALID_STRUCTURE,
     RENDER_UNAFFORDED,
     SALIENCE_INSTRUCTION,
@@ -516,6 +515,7 @@ from epistrel.orchestrator.structured.render import (
     hold_length,
     length_chars,
     length_line,
+    opener_for,
     render_beats,
     render_beats_stream,
     render_params,
@@ -6972,12 +6972,8 @@ async def play(
             sections = replace(
                 base,
                 constraints=(*constraints, *due_for(read_k.character.id), *steer),
-                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early
-                # (the turn's first primary under ``early_delivery = lead``, ADR-258, or
-                # ``stream``, ADR-261: the same prompt).
-                opener_instruction=OPENER_INSTRUCTION
-                if first and early in (progressive.LEAD, progressive.STREAM)
-                else "",
+                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early.
+                opener_instruction=opener_for(first, early),
             )
             extra: dict[str, Any] = {
                 "budget": budget_tokens,
@@ -7153,11 +7149,18 @@ async def play(
             speaker = read_k.character.id
             if not (newest.kind in (SAY, DO) and newest.character_id == speaker):
                 return  # the run goes on: a lead holds a say or a do
+            if roles_state and roles_rt.narrates_reaction(newest, speaker, roles_state[0]):
+                # #1195 (ADR-270): a reaction narrated in the lead is the reaction rules' to
+                # decide (FR-MULTI-9), at the render's end, as under ``lead``.
+                stream_lead.stop()
+                return
             if deterministic_check("\n".join(b.text for b in made), policies).violations:
                 stream_lead.stop()  # the output gate would reject the run (FR-GUARD-2)
                 return
             prefix_rendered = replace(base_, beats=made, sketches=made_sketches)
-            minted = Introductions()
+            # #1194: one turn's minted names, shared by every early check and the whole render's
+            # check, so a fixed claim's minted id always has its name.
+            minted = stream_lead.introductions or Introductions()
             async with turn_check(
                 db,
                 models,
@@ -7198,6 +7201,9 @@ async def play(
                     stream_lead.extracted.update(states)
                     stream_lead.fixed.update(check.claims_of([newest.beat]))
                     stream_lead.fixed_beats[newest.beat] = newest
+                    # #1194: its claims are the whole render's, so are the names they minted,
+                    # whether or not the lead commits.
+                    stream_lead.introductions = minted
                 lead, lead_checked = await find_lead(check, speaker, read_k, prefix_rendered, False)
                 if check.verifier is not None:
                     stream_lead.verifiers.append(check.verifier)
@@ -8502,6 +8508,9 @@ async def play(
                             merged.qualifier_rejected += checked_k.qualifier_rejected
                         # ADR-243 (FR-REPAIR-5): a held primary's fallback line leaves the turn
                         # when this primary brought its speaker a line; delivered beats never.
+                        # Defensive (#1140, #1203): equivalent today, since no later primary can
+                        # give a held fallback's speaker a line (deleting this pass fails no
+                        # test); it keeps the drop rule applied per primary if one ever could.
                         drop_fallbacks(merged, turn_stage, fixed=frozenset(committed_beats))
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)

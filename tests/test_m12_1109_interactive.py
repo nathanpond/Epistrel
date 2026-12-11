@@ -11,8 +11,9 @@ without a database (``tests/integration/test_m12_1109_interactive.py`` reads the
   profile and constants, is not a certified preset, and E-05's declared variant, E-06 and E-10
   apply under it.
 - ``test_the_guarantee_table_states_the_differences``: ``docs/guarantees.md``'s Interactive
-  section names each difference with Full's value and its metric, and says progressive delivery
-  is not in it yet; a listed difference that does not hold refuses to render.
+  section names each difference with Full's value and its metric, and states the
+  ``early_delivery`` default it changes (``stream``, ADR-265; #1203: no longer "not in it yet");
+  a listed difference that does not hold refuses to render.
 """
 
 from __future__ import annotations
@@ -114,7 +115,8 @@ def test_the_guarantee_table_states_the_differences() -> None:
     page = guarantees.render()
     section = page[page.index("### Interactive") :]
     assert seeds.INTERACTIVE_DESCRIPTION in section
-    assert "Progressive delivery and speculation are not in it yet" in section
+    assert "`early_delivery` unset is `stream` under Interactive (ADR-265)" in section
+    assert "not in it yet" not in section
     assert "| `verification.extraction_mode` | `always` | `gated` | NFR-QUAL-10" in section
     assert "| `commitment.salience` | `rules_and_model` | `declared` | NFR-QUAL-4" in section
     full = page[page.index("### Full") : page.index("### Max")]

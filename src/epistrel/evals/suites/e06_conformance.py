@@ -158,6 +158,7 @@ _CONSTRAINT_CLASSES = (
     ("Do not claim to remember", "confabulation"),
     ("Do not assert what this beat could not support", "unsupported"),
     ("Do not settle that", "hidden"),
+    ("Do not settle anything about", "hidden"),  # #1198: the claim names an unknowable entity
     ("Do not introduce facts about", "unpermitted"),
     ("Do not assert that", "contradicted_or_undecided"),
 )

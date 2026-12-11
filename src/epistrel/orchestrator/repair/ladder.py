@@ -899,6 +899,10 @@ class RepairLadder:
     ) -> Constraint:
         claim = v.claim.proposition
         cites = tuple(v.result.evidence_ids()) if v.result is not None else ()
+        unknown = v.result.unknowable if v.result is not None else frozenset()
+        if unknown:
+            # #1198 (ADR-263): no branch names an entity the speaker cannot know.
+            names = {**names, **dict.fromkeys(unknown, UNKNOWABLE_SUBJECT)}
         if v.result is not None and v.result.copied_from is not None:
             # #1013: names the source speaker only; the rejected text already carries the line.
             source = self.cast_names.get(v.result.copied_from[1]) or COPY_SOURCE_FALLBACK
@@ -934,6 +938,16 @@ class RepairLadder:
             )
         if v.result is not None and v.result.hidden_conflict:
             # #169: hidden canon settles it; the constraint names nothing of the hidden value.
+            named = {claim.subject_id, claim.object_id, *(claim.object_set or ())}
+            named |= {q for q in claim.qualifiers.values() if isinstance(q, str)}
+            if not unknown.isdisjoint(named):
+                # #1198: nor the entity the speaker cannot know, which it only half-names.
+                return Constraint(
+                    "do_not_assert",
+                    f"Do not settle anything about {UNKNOWABLE_SUBJECT}: this speaker does not "
+                    "know it; leave it open.",
+                    cites,
+                )
             rendered = render_proposition(claim, registry, names)
             return Constraint(
                 "do_not_assert",

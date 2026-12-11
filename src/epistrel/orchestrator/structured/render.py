@@ -156,6 +156,7 @@ from pydantic import (
 
 from epistrel.core.enums import StateChangeKind, StateChangeSource
 from epistrel.core.errors import without_nul
+from epistrel.core.settings_schema import EARLY_DELIVERY_LEAD, EARLY_DELIVERY_STREAM
 from epistrel.core.states.model import WORLD_CLOCK, clock_change_permitted
 from epistrel.core.tables.characters import TRUE_AGE_MAX, TRUE_AGE_MIN
 from epistrel.core.turns.beats import (
@@ -957,6 +958,16 @@ OPENER_INSTRUCTION = (
 primary's render of a progressive turn whose ``early_delivery`` resolves to ``lead``, the one
 render whose clean leading beats commit before its extraction (ADR-258). Generation steering,
 not a check: the lead rule, detection and verification are unchanged."""
+
+
+def opener_for(first: bool, early: str | None) -> str:
+    """#1167 (ADR-259), #1201: the opener steer a primary's render takes: ``OPENER_INSTRUCTION``
+    only where a lead can be delivered early, the turn's first primary under ``early_delivery``
+    ``lead`` (ADR-258) or ``stream`` (ADR-261: the same prompt); else none. A named function so
+    ``MODEL_CALL_REVISION``'s guard hashes the gate with the steer."""
+    if first and early in (EARLY_DELIVERY_LEAD, EARLY_DELIVERY_STREAM):
+        return OPENER_INSTRUCTION
+    return ""
 
 
 StepKind = Literal["observe", "believe", "act", "time"]
@@ -2137,6 +2148,7 @@ __all__ = [
     "length_line",
     "match_ages",
     "name_words",
+    "opener_for",
     "render_beats",
     "render_beats_stream",
     "render_params",

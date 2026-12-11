@@ -17152,3 +17152,29 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
 - **Items 4, 7, 8 (notes):** item 4's stub speculation figures, with the #1190 CI run, are in `docs/perf.md` ("Next-speaker speculation on the stub"). Item 7 was already in `docs/perf.md` (−49 % on default renders). Item 8's batch-of-one is now stated in docs/04's E-04 line. Item 13 needs no change.
 - **P-04 (#1188):** run from a clean worktree at `main` `e78bf7fd`, host class `mac` (reported, not gated). The full test suite waited until it finished so the measurement ran on a quieter host. The first attempt seeded for 67 minutes (the cached seed predated migration 0157), and my 90-minute bound stopped it 23 minutes into the workload, before the report. The rerun restored the new cached seed and passed all 53 criteria (`perf/results/2026-12-11-0548-lite.md`: 100.0% of 1121 commits ≤ 250 ms, 0 failed requests, 0 lost or duplicated turns).
 - Affected: none beyond M12.
+
+## /n8-exec M12 round 40 — 2026-12-11 (#1192–#1203, #1190: verify round 17's findings)
+
+- **Scope.** All round-17 findings: the eight sev:high (#1192–#1199), the three sev:medium (#1200–#1202), the low bundle #1203 and the #1190 flake. The owner questions listed in verify round 17 (waivers for #1158/#1167, #1126, #1141/#1144, P-04 expiry) gate none of these and stay open.
+- **Delegation.** The test-only findings went to three helpers, each in its own worktree: #1192/#1197, #1196/#1200, and #1203 plus #1190. Their commits were cherry-picked, and each test was mutation-checked against its issue's mutant. I did the runtime fixes.
+- **#1199 (ADR-269).** `action_verb` refuses a `_by` agent phrase, a be-auxiliary with a past participle, and the idioms `reports_to`/`answers_to`. Active forms (`is_helping`, `promises_to`, `reports`) stay permitted, so ADR-267's E-06 gains are kept. No E-06 replay was run: the forms are rare in the draws, and refusing them is the safe direction.
+- **#1198 (NFR-PRIV-4).** The verifier carries the speaker's unknowable set onto a `hidden_conflict` result. The ladder masks unknowable entities on every branch, and a hidden conflict naming one says "Do not settle anything about <UNKNOWABLE_SUBJECT>"; E-06 classifies that wording as `hidden`. No ADR: this applies ADR-263's rule to a branch it missed.
+- **MODEL_CALL_REVISION 16 → 17.** #1198 changes `RepairLadder._constraint`, which the guard hashes, so it needs a real bump. Gaming it (moving the text into an unhashed helper) was rejected. The snapshot and `docs/evals/INDEX.md` are regenerated. Revision-16 eval reports go stale (releases are uncertified, ADR-208).
+- **#1194 and #1195 (ADR-270).**
+  - #1194: the streamed lead's early checks and the whole render's check now share one `Introductions`.
+  - #1195: a lead `do` that narrates another cast member stops the stream, and the render's end decides it, as under `lead`.
+  - Rejected for #1195: cutting the beat mid-stream. It would deliver text that differs from the received beat, and would need the escalated reactor's render first.
+- **#1202 (ADR-271).**
+  - A table-driven zero-relative rule: a name or subject pronoun right after a request's object noun, with a following word, is a statement. It adds a `prepositions` list to the possession table.
+  - Rejected: a POS tagger, which would be a new runtime dependency.
+  - A possessive ("Mirela's sister") is not treated as a relative. This is ambiguous and left untested.
+- **#1201.** The opener gate is now `render.opener_for`. It, `_Loop.request` and `_Loop.settle` join the guard's SOURCES; the additions ride on the revision-17 bump.
+- **#1193.** I filed SocialGambit#588 and Epistrel-Console#388 myself. #1164's AC planned these issues, both repos are the owner's, and round 37 set the precedent of filing consumer notes (#1147 item 10). Verify round 17 had listed this as an owner question; I judged the AC itself authorizes it.
+- **#1203 item 8 skipped.** The full paid reports for 73b1d6b7, fdc458c0 and b2aaea05 were never kept. Only issue-comment summaries and unlabeled replay JSONs in old scratchpads remain, so committing them as reports would misstate their provenance. They are also revision 16, stale after this round's bump. The issue comments stay the record.
+- **#1203 (helper C's choices).**
+  - Item 7: the docs/03 marker gate pins every marker as `(requirement, kind, ADR)`. Matching each ADR's "Amends" wording was rejected: that wording is inconsistent, and 18 markers have no such clause. Seven ADR "Amends" clauses have no docs/03 marker; they are filed as #1204 (needs-triage), not fixed here.
+  - Item 4: lite P-04 reminder titles become "P-04 lite report expires …"; none is open.
+  - Item 5: Interactive's `early_delivery: stream` default is stated in the description, not as an `INTERACTIVE_DIFFERENCES` row, because the row renderer reads profile settings only.
+  - #1190: the strict mean-gap comparison is dropped and the timing is reported only. Speculation started/adopted is asserted instead. A margin wide enough to stay green would also pass a regression.
+- **Process lapse.** Plan comments went up before code only on the delegated issues and #1199. For #1194, #1195, #1198, #1201 and #1202, the approach is in the completion comments instead.
+- Affected: none beyond M12.

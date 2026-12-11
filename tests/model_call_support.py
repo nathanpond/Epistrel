@@ -180,6 +180,9 @@ SOURCES = (
     "epistrel.orchestrator.structured.staged.lines",
     "epistrel.orchestrator.directives.fit_steers",  # #1145
     "epistrel.orchestrator.directives.cut_at_word",  # #1145
+    "epistrel.orchestrator.structured.render.opener_for",  # #1201
+    "epistrel.orchestrator.models.structured._Loop.request",  # #1201
+    "epistrel.orchestrator.models.structured._Loop.settle",  # #1201
 )
 
 

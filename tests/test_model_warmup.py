@@ -137,7 +137,10 @@ async def test_startup__one_strict_call_per_schema(
 async def test_not_strict_endpoint__no_call(
     strict_server: MockOpenAI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Any host but api.anthropic.com is never sent a warm-up."""
+    """Any host but api.anthropic.com is never sent a warm-up. The limit is lifted as under
+    ``as_anthropic`` (#1203), so ``RewriteParseResult`` has a strict wire form to warm and only
+    the host check (``is_anthropic``) keeps the call from being sent."""
+    monkeypatch.setattr(provider_schema, "UNION_LIMIT", 64)
     mal = layer(Configs(f"{strict_server.root}/v1"), monkeypatch)
     warmup = StrictWarmup(mal, enabled=True)
     try:

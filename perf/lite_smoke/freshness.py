@@ -1,12 +1,15 @@
 """How long a committed P-04 report counts, and when to warn that it is running out (#283).
 
 P-04's reference workload is run by hand (``python -m perf.lite_smoke``), so the gate
-(``tests/perf/test_p_04.py::test_p_04``) accepts its committed evidence for ``FRESH`` (30 days)
-from the run's start. The scheduled ``p04-expiry.yml`` workflow runs this module every day and
-opens a reminder issue once the newest full-length report is ``WARN`` (14 days) or less from
-expiring, so the rerun happens before the PR gate turns red.
+(``tests/perf/test_p_04.py::test_p_04``, and ``test_p_04__structured`` and
+``test_p_04__multi`` for the other scenarios) accepts its committed evidence for ``FRESH`` (30
+days) from the run's start. The scheduled ``p04-expiry.yml`` workflow runs this module every day
+for each scenario (``--scenario``: ``lite``, the default, ``structured`` and ``multi``; #1203)
+and opens a reminder issue once that scenario's newest full-length report is ``WARN`` (14 days)
+or less from expiring, so the rerun happens before the PR gate turns red.
 
-    uv run python -m perf.lite_smoke.freshness [--now 2026-10-27T00:00:00Z]
+    uv run python -m perf.lite_smoke.freshness [--scenario lite|structured|multi]
+        [--now 2026-10-27T00:00:00Z]
 
 prints ``key=value`` lines (``report``, ``started``, ``expires``, ``due``, ``expired``) for
 ``$GITHUB_OUTPUT``; it always exits 0, because deciding what to do is the workflow's job.
@@ -26,6 +29,7 @@ from perf.lite_smoke import (
     FULL_MINUTES,
     REPO_ROOT,
     RESULTS_DIR,
+    SCENARIOS,
     STRUCTURED_EVENTS,
     STRUCTURED_MEMORIES,
     report,
@@ -127,9 +131,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m perf.lite_smoke.freshness")
     parser.add_argument("--now", type=_now, default=None, help="ISO time to judge at (UTC)")
     parser.add_argument("--results", type=Path, default=RESULTS_DIR)
+    parser.add_argument("--scenario", choices=SCENARIOS, default="lite")
     args = parser.parse_args(argv)
     now: datetime = args.now or datetime.now(UTC)
-    for line in outputs(status(now, args.results)):
+    for line in outputs(status(now, args.results, args.scenario)):
         sys.stdout.write(line + "\n")
     return 0
 

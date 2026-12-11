@@ -517,8 +517,9 @@ class VerifyResult:
     repaired (``COPIED_LINE``), whatever the disposition."""
     unknowable: frozenset[str] = frozenset()
     """#1178, #1181 (ADR-263): the entities the claim's speaker cannot know, as the permission
-    that decided the claim was given them (empty after #649's fiat re-call). A repair's
-    constraint never names one of them."""
+    that decided the claim was given them (empty after #649's fiat re-call), or as a hidden
+    conflict's claim was checked with them (#1198). A repair's constraint never names one of
+    them."""
 
     @property
     def schedule_kind(self) -> str | None:
@@ -1868,6 +1869,10 @@ class Verifier:
             and where.channel not in (SAY, *NEVER_CANONIZES)
         ):
             result = await self._hidden(result, claim, holder, position, mover)
+            if result.hidden_conflict and unknowable:
+                # #1198 (ADR-263): a hidden conflict's repair constraint names no entity the
+                # speaker cannot know either, though no permission was decided.
+                result = dataclasses.replace(result, unknowable=unknowable)
         if asserter is not None and result.kind is VerdictKind.NOVEL:
             result = await self._permit(
                 result,

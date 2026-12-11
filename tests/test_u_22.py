@@ -924,6 +924,10 @@ ASKED_OF = [
     "Pass the salt to Mirela, please.",
     "Give the map to Tobin and Mirela.",
     "Give Mirela a hand so long as Halvard is drunk again.",
+    # #1212 (ADR-272): a subordinate clause after a name is no zero relative; ADR-271 leaves a
+    # possessive subject unread ("Mirela's sister" is the subject, not Mirela)
+    "Bring the cup Mirela once she's back.",
+    "Hand Tobin the bread Mirela's sister baked.",
 ]
 
 NOT_ASKED_OF = [
@@ -949,6 +953,12 @@ NOT_ASKED_OF = [
     "Fetch Tobin the knife Halvard used on the captain.",
     "Give Mirela a hand and we'll steer.",
     "Give Mirela a hand, and she'll steer.",
+    # #1212 (ADR-272): a joined subject, or an adverb before the clause's verb
+    "Hand Tobin the letter Mirela and Halvard wrote.",
+    "Hand Tobin the letter Mirela or Halvard wrote.",
+    "Fetch Tobin the knife Mirela and Halvard used on the captain.",
+    "Bring Tobin the ale Mirela and Halvard ordered.",
+    "Hand Tobin the letter Mirela once wrote.",
     # the name before the request, or in a statement of the next sentence
     "If Halvard asks, hand him the key.",
     "Give Tobin a hand. Tobin's been at it all night.",
@@ -1720,6 +1730,12 @@ async def test_u_22__m12_a_hidden_conflict_names_no_unknowable_entity(
     if channel == "do":
         assert result.hidden_conflict
         assert constraint_class("do_not_assert", text) == "do_not_assert:hidden"
+        # #1213 item 3: the hidden branch's own wording, not the masked rendering of the claim
+        # ("Do not settle that <UNKNOWABLE_SUBJECT> is not located at the cellar").
+        assert text == (
+            f"Do not settle anything about {UNKNOWABLE_SUBJECT}: this speaker does not know it; "
+            "leave it open."
+        ), text
     assert UNKNOWABLE_SUBJECT in text, text
     assert "spare key" not in text.casefold(), text
 
@@ -1736,6 +1752,64 @@ async def test_u_22__m12_a_hidden_conflict_names_no_unknowable_entity(
     result, text = await constraint(seen.story_id, seen.linda)
     assert not result.unknowable
     assert "the spare key" in text, text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+@pytest.mark.parametrize("channel", ["do", "say"])
+async def test_u_22__m12_a_contradiction_names_no_unknowable_entity(
+    engine: AsyncEngine, channel: str
+) -> None:
+    """#1208 (#1198, ADR-263, NFR-PRIV-4): "the hooded smuggler" is named only by a fact Marcus
+    alone may read, so Linda cannot know it. Her claim that the smuggler holds the key
+    contradicts the public fact that Marcus holds it: a ``contradicted`` verdict, where no
+    permission is decided. It still carries her unknowable set, and its repair constraint names
+    neither the smuggler nor any form of its name, on a ``do`` and on a ``say``. Complement: the
+    same claim about a smuggler a public fact names is named as before."""
+
+    async def constraint(story: Any, *, hidden: bool) -> tuple[VerifyResult, str]:
+        async with engine.begin() as conn:
+            smuggler = await store.add_entity(conn, story.story_id, "person", "the hooded smuggler")
+        options: dict[str, Any] = (
+            {"visibility": Visibility(scope="characters", characters=(story.marcus,))}
+            if hidden
+            else {}
+        )
+        await canon_support.commit(
+            engine, story.story_id,
+            Proposition(subject_id=smuggler, predicate_id=CORE_BY_NAME["located_at"].id,
+                        object_id=story.tavern, valid_time=Interval.of(0, None)),
+            **options,
+        )  # fmt: skip
+        claim = Proposition(
+            subject_id=smuggler, predicate_id=ds.HOLDS, object_id=story.key,
+            valid_time=Interval.of(0, None),
+        )  # fmt: skip
+        beat = DetectBeat(1, channel, "The smuggler's got it, I'd wager.", story.linda,
+                          (DeclaredClaim("d1", proposition=claim),))  # fmt: skip
+        found = await ds.detect_turn(engine, story.story_id, vs.stub_models(), [beat])
+        (checked,) = [x for x in found.checked if x.claim.layer == "declared"]
+        assert checked.result is not None
+        assert checked.result.kind is VerdictKind.CONTRADICTED, checked.result.kind
+        assert checked.result.denied is None  # no permission was decided
+        assert checked.result.needs_repair
+        async with engine.connect() as conn:
+            index = await load_index(conn, story.story_id)
+        names = {e.id: e.canonical_name for e in index.entries.values()}
+        ladder = object.__new__(RepairLadder)
+        ladder.cast_names = {story.linda: "Linda", story.marcus: "Marcus"}
+        made = await ladder._constraint(checked, cast(Any, vs.registry_of()), names, "Linda")
+        if hidden:
+            assert smuggler in checked.result.unknowable
+        else:
+            assert smuggler not in checked.result.unknowable
+        return checked.result, made.text
+
+    _, text = await constraint(await ds.tavern_story(engine, mode="gated"), hidden=True)
+    assert UNKNOWABLE_SUBJECT in text, text
+    assert "smuggler" not in text.casefold(), text
+
+    _, text = await constraint(await ds.tavern_story(engine, mode="gated"), hidden=False)
+    assert "the hooded smuggler" in text, text
 
 
 @pytest.mark.part("M12", "FR-VERIFY-13")

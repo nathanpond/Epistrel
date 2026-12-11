@@ -766,7 +766,17 @@ _RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
     "answer": frozenset({("to",)}),
 }
 """#1199 (ADR-269): a lemma followed by these tokens names a standing relationship ("reports_to",
-"answers_to"), not an action."""
+"answers_to"), not an action. #1206 (ADR-272): the tokens may come anywhere after the lemma
+("reports_directly_to")."""
+
+_BASE_PARTICIPLES = frozenset({"set", "put"})
+"""#1206 (ADR-272): ``OBSERVABLE_ACTION_VERBS`` whose past participle is the base form, so a
+be-auxiliary before them is passive ("is_set_against", "was_put_in_charge_of")."""
+
+_POSITION_LEMMAS = frozenset({"sit", "stand", "wait", "walk", "step", "lean"})
+"""#1207 (ADR-272): intransitive position and movement lemmas. Before a ``_by`` ending they are
+the subject's own position ("stood_by", "walked_by": beside or past the other), never a
+passive."""
 
 
 def action_verb(name: str) -> str | None:
@@ -778,21 +788,30 @@ def action_verb(name: str) -> str | None:
     undone and with ``e`` added (glances → glance, nodded → nod, passes → pass). ADR-269
     (#1199): a passive ("followed_by", "was_promised_to": a ``_by`` ending, or a be-auxiliary
     with a past participle) or a standing-relationship idiom ("reports_to") is ``None``: it
-    states what the other character does or is, not the subject's own action."""
+    states what the other character does or is, not the subject's own action. ADR-272 (#1206,
+    #1207): ``set`` and ``put`` are participles after a be-auxiliary too; the idiom's particle
+    may follow an adverb ("reports_directly_to"); and a ``_by`` ending is passive only after a
+    participle that is not a position or movement verb, so "stands_by", "is_standing_by" and
+    "stood_by" stay the subject's own position."""
     tokens = [t.casefold() for t in _TOKENS.split(name) if t]
-    if len(tokens) > 1 and tokens[-1] == "by":
-        return None  # #1199 (ADR-269): "followed_by" states the other's action
+    agent_phrase = len(tokens) > 1 and tokens[-1] == "by"
     auxiliary = None
     if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
         auxiliary, tokens = tokens[0], tokens[1:]  # ADR-253: "is_waiting" is "waiting"
     if not tokens:
         return None
     word = tokens[0]
-    if auxiliary in _BE and (word.endswith("ed") or word in IRREGULAR_VERBS):
-        return None  # #1199 (ADR-269): the passive "was_promised_to" is done to the subject
+    participle = word.endswith("ed") or word in IRREGULAR_VERBS or word in _BASE_PARTICIPLES
+    if auxiliary in _BE and participle:
+        return None  # #1199/#1206: the passive "was_promised_to", "is_set_against"
     lemma = _lemma(word)
-    if lemma is not None and tuple(tokens[1:2]) in _RELATIONSHIP_IDIOMS.get(lemma, ()):
-        return None  # #1199 (ADR-269): "reports_to" is a standing relationship
+    if agent_phrase and (lemma is None or (participle and lemma not in _POSITION_LEMMAS)):
+        return None  # #1199/#1207: "followed_by" states the other's action; "stands_by" not
+    idioms = _RELATIONSHIP_IDIOMS.get(lemma, ()) if lemma is not None else ()
+    rest = tokens[1:]
+    for idiom in idioms:
+        if any(tuple(rest[i : i + len(idiom)]) == idiom for i in range(len(rest))):
+            return None  # #1199/#1206: "reports_to", "reports_directly_to" are a relationship
     return lemma
 
 

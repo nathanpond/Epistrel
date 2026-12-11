@@ -23,6 +23,13 @@ are final when it settles.
 - ``test_m12_1112_unpolished``: a progressive turn makes no polish call, its message is the
   deterministic assembly (``mode: deterministic``) and ``turn_report.multi`` lists its parts;
   complement: the same turn under ``whole`` is polished.
+- ``test_m12_1112_settles_states_per_primary`` (#1213 item 6): a primary's State settlement
+  runs at its settle, not only over the turn: Mira's vague first beat is repaired to a
+  900-gold change, after which her second beat's 300 (checked before, when it fit) no longer
+  fits; her settle narrates it as refused and commits only the 900, so the turn is 200. The
+  turn-wide settlement never sees a progressive primary's beats (they are settled), so without
+  the per-primary one the effect that does not fit reaches the commit (409). Complement: under
+  ``whole`` the turn-wide settlement does the same, with the same beats and effects.
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ from epistrel.config import Settings
 from epistrel.core.db import make_engine
 from epistrel.orchestrator.structured import progressive
 from epistrel.testing.determinism import Normalizer, differences, state
+from tests import effect_support as es
 from tests import multi_support as ms
 from tests.auth_support import auth_settings
 from tests.conformance.conftest import migrated_database
@@ -53,7 +61,7 @@ from tests.integration import test_toward_other as toward_other
 from tests.progressive_support import Probe, forced_progressive
 from tests.respond_support import body, respond, respond_client
 from tests.scenario import test_s_sequential as s_sequential
-from tests.story_support import READ, WRITE
+from tests.story_support import READ, WRITE, override
 from tests.structured_turn_support import beat, claim, turn_report
 
 pytestmark = pytest.mark.integration
@@ -319,3 +327,53 @@ async def test_m12_1112_unpolished(
         assert len(whole_polish) == 1
         assert "delivery" not in whole_report["multi"]
         assert "parts" not in whole_report["multi"]
+
+
+VAGUE = "Mira wraps the cloak and takes most of his gold for it."
+BOOTS = "Mira hands over the boots and takes 300 gold for them."
+CLOAK = "Mira takes 900 gold for the cloak."
+
+
+def _gold(cal: str, delta: int) -> dict[str, Any]:
+    return {"kind": "change", "state": "gold", "scope_key": cal, "delta": delta, "reason": "a sale"}
+
+
+async def test_m12_1112_settles_states_per_primary(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    states_delivered: None,
+    drained_embedding_jobs: None,
+) -> None:
+    """See the module docstring."""
+    found: dict[str, tuple[Any, ...]] = {}
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        for delivery in ("progressive", "whole"):
+            story, ids = await es.shop(client, engine, es.gold(), gold_of_player=1000)
+            cal = ids["Cal"]
+            await override(client, story, {"budgets": {"model_calls": 20}})
+            assert (await _patch(client, story, delivery=delivery)).status_code == 200
+            stub.reset()
+            ms.renders_for(
+                stub,
+                "Mira",
+                es.render(beat("do", VAGUE), beat("do", BOOTS, effects=[_gold(cal, -300)])),
+            )
+            es.narrator(stub, es.render(beat("narration", "Rain taps the shutters.")))
+            concrete = json.dumps({"text": CLOAK, "effects": [_gold(cal, -900)]})
+            stub.script("regeneration", [concrete])
+            played = await respond(client, story, body(cal, None, do="takes the cloak"))
+            assert played.status_code == 200, played.text
+            answer = played.json()
+            found[delivery] = (
+                [b["text"] for b in answer["beats"]],
+                [(e["state"], e["old_value"], e["new_value"]) for e in answer["state_effects"]],
+                await es.gold_of(engine, story, cal),
+            )
+    texts, effects, gold = found["progressive"]
+    assert CLOAK in texts
+    assert BOOTS not in texts  # narrated as refused: not enough gold left
+    assert effects == [("gold", 1000, 100)]
+    assert gold == 100
+    # Complement: under whole the turn-wide settlement settles the same.
+    assert found["whole"] == (texts, effects, gold)

@@ -295,9 +295,46 @@ PASSIVE_RELATIONS = (
     "has_been_warned_by",
     "was_promised_to",
     "reports_to",
+    # #1206 (ADR-272): a base-form participle after a be-auxiliary, an adverbed idiom
+    "is_set_against",
+    "was_put_in_charge_of",
+    "were_set_upon",
+    "is_put_with",
+    "was_set_beside",
+    "reports_directly_to",
+    "answers_directly_to",
 )
 """#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
 relationship; each is about the other character."""
+
+ACTIVE_BY_RELATIONS = {
+    "stands_by": "stand",
+    "sits_by": "sit",
+    "waits_by": "wait",
+    "walks_by": "walk",
+    "is_standing_by": "stand",
+    "stood_by": "stand",
+}
+"""#1207 (ADR-272): the speaker's own position or movement ending in ``_by``; each stays an
+action toward the other character."""
+
+
+def test_active_by_relations_stay_permitted() -> None:
+    """#1207 (ADR-272): an active ``_by`` form gives its lemma and is ``action_texture`` toward
+    the player's character and toward another present character, while the passive ``_by``
+    forms beside it stay denied."""
+    for relation, lemma in ACTIVE_BY_RELATIONS.items():
+        assert pm.action_verb(relation) == lemma, relation
+        found = toward(MAREN, relation, WREN, MAREN, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+        found = toward(MALIK, relation, ETHAN, MALIK, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    for relation in ("is_followed_by", "was_helped_by", "followed_by", "set_by"):
+        assert pm.action_verb(relation) is None, relation
+        denied = Denied(Reason.PLAYER_CHARACTER)
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+        secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
 
 
 def test_toward_the_player_stays_denied() -> None:
@@ -515,6 +552,12 @@ def test_action_verb() -> None:
         "being_watched",
         "reports_to",
         "answers_to",
+        # #1206 (ADR-272): set/put are participles after be; the idiom's particle after an adverb
+        "is_set_against",
+        "was_put_in_charge_of",
+        "were_set_upon",
+        "reports_directly_to",
+        "answers_directly_to",
     ):
         assert pm.action_verb(name) is None, name
 

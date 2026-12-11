@@ -236,3 +236,38 @@ async def test_another_characters_place_at_a_fixture_is_checked_as_before(
         assert not any(v.get("disposition") == "pass" for v in report["verify"]["verdicts"])
         assert report["repairs"]
         assert played["message"]["text"] != f"*{text}*"
+
+
+async def test_a_say_at_a_fixture_is_checked_as_before(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1211 (#1127, ADR-234): the fixture rule is scoped to a ``do`` beat. Maren *saying*
+    "I'm over by the counter." with an extracted ``Maren located_at the counter`` is not
+    position texture: the claim is not passed, the entailment model's ``contradicted`` stands
+    and the beat is regenerated."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids, _ = await _placed(client, engine)
+        text = "I'm over by the counter."
+        played = await _turn(
+            client,
+            stub,
+            story,
+            ids["Wren"],
+            beat("say", text),
+            extracted("I'm over by the counter", "Maren", "the counter"),
+        )
+        report = await turn_report(engine, story)
+        located = _located(report)
+        assert located, report["verify"]["verdicts"]
+        assert not any(v.get("disposition") == "pass" for v in located), located
+        assert any(v["kind"] == "contradicted" for v in report["verify"]["verdicts"]), report[
+            "verify"
+        ]["verdicts"]
+        assert _calls(stub, "entailment")
+        assert _calls(stub, "regeneration")
+        assert report["repairs"]
+        assert text not in played["message"]["text"]
+        assert [r.canonical_name for r in await _placements(engine, story, ids["Maren"])] == [
+            "the common room"
+        ]

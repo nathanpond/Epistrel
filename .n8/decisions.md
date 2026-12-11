@@ -17139,3 +17139,16 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
   - item 3: a failed settlement forgets the turn (ADR-241). Accept it, or record memories outside the settlement?
   - item 9: acknowledge ADR-230's fixed line in place of the steps contract.
   - item 12: an ADR note on progressive scene reads.
+
+## /n8-exec M12 round 39 — 2026-12-10 (#1147, #1188)
+
+- **#1147 owner answers (2026-12-10, asked in session):**
+  - item 3 "Accept as designed": a failed settlement forgets the turn (ADR-241); recorded in ADR-268, no code change;
+  - item 9 "Acknowledge it": ADR-230's fixed line stays in place of #1107's steps contract; noted on #1107;
+  - item 12 "Document as-is": a later primary's context reads the scene the earlier stages left, while the present set and the environment stay the turn start's; recorded in ADR-268, no code change;
+  - #1188 "Next exec round": P-04 is re-run this round.
+- **#1147 item 2 (Rule 1, real bug):** a failed settlement's report had no `repairs`/`repair` and `epistrel_repairs_total` never counted the delivered stages' repairs. `unsettled_report` now records them and the close counts them once (`count_repairs`, shared with `write_report`). Test: `test_m12_1114_settlement_failure_repairs`, with its no-repair complement. ADR-268 amends ADR-241's report contents.
+- **Decision (item 2 scope):** a turn that ends `incomplete` (ADR-236/239, a failure between speaker stages) still writes no turn report, so its stages' repairs stay uncounted. Changing that means building a report for a turn with no settlement context, which is a larger change for a low-severity metric. Recorded in ADR-268's consequences; not changed.
+- **Items 4, 7, 8 (notes):** item 4's stub speculation figures, with the #1190 CI run, are in `docs/perf.md` ("Next-speaker speculation on the stub"). Item 7 was already in `docs/perf.md` (−49 % on default renders). Item 8's batch-of-one is now stated in docs/04's E-04 line. Item 13 needs no change.
+- **P-04 (#1188):** run from a clean worktree at `main` `e78bf7fd`, host class `mac` (reported, not gated). The full test suite waited until it finished so the measurement ran on a quieter host. The first attempt seeded for 67 minutes (the cached seed predated migration 0157), and my 90-minute bound stopped it 23 minutes into the workload, before the report. The rerun restored the new cached seed and passed all 53 criteria (`perf/results/2026-12-11-0548-lite.md`: 100.0% of 1121 commits ≤ 250 ms, 0 failed requests, 0 lost or duplicated turns).
+- Affected: none beyond M12.

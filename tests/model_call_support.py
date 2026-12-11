@@ -73,6 +73,14 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   ``structured.pipeline``. The probes in ``models.capability`` and ``models.openai_compatible``
   are excluded on purpose.
 
+  #1213 item 1 (#1201): not covered either, the arguments an inline call site passes to a
+  guarded function. A function's source is hashed, not its callers: ``structured.render``'s
+  ``opener_for`` (the opener steer's gate) is guarded, but which ``first`` the pipeline passes
+  it is decided inline in ``structured.pipeline``'s ``character_prompt``
+  (``opener_for(first, early)``), so ``opener_for(True, early)`` (the opener on every primary
+  under ``lead``/``stream``) passes this guard; ``tests/integration/test_m12_1167_opener.py``
+  catches it. The same holds for every other call of a guarded function from unhashed code.
+
 It does not cover behaviour reached only through data, such as a model-config row, a stored
 guardrail policy or a story's settings; those are the deployment's, or in the fingerprint
 already. It over-covers rather than under-covers: a constant in a guarded module that no call

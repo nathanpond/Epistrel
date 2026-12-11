@@ -17130,3 +17130,12 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
   - item 11: progressive invariant coverage for licence, echo and toward claims.
   Items 3, 9 and 12 wait on the owner.
 - Affected: none beyond M12.
+
+## /n8-exec M12 round 38 — 2026-12-10 (#1156 leak check, #1148, #1147)
+
+- **#1156 deferred leak check.** The owner's 2026-12-08 note was "rerun it later". `/n8-exec M12` after `/n8-stat` named that rerun as the next step, so I took the command as the go-ahead. The check is `priv_think_leak` and `q04` at 1 seed on Haiku 5.5, at `main` `fdc458c0`, with a $2 guard and a 4-hour time limit. The scratchpad cost guard now treats a killed (zombie) run as ended, because round 37's guard hung on one.
+- **#1148 item 2 (Rule 1, test only).** `test_c_08__override_starts_no_container`'s child bound goes from 120 s to 600 s. It is a hang guard; a child takes about 15 s on an idle host.
+- **Blocker: #1147 items 3, 9 and 12** need the owner, so the issue is labelled `blocked` and `needs-owner-action`:
+  - item 3: a failed settlement forgets the turn (ADR-241). Accept it, or record memories outside the settlement?
+  - item 9: acknowledge ADR-230's fixed line in place of the steps contract.
+  - item 12: an ADR note on progressive scene reads.

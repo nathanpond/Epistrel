@@ -57,7 +57,9 @@ OVERRIDE_VAR = "EPISTREL_TEST_DATABASE_URL"
 OVERRIDE_TARGET = "tests/integration/test_two_stage.py"
 """A module whose tests need only ``pg_url`` (and ``scratch_database``), no other container."""
 NO_DOCKER_HOST = "unix:///nonexistent/docker.sock"
-OVERRIDE_TIMEOUT_S = 120
+OVERRIDE_TIMEOUT_S = 600
+"""Each override child's bound: a hang guard, not a speed check. A child takes about 15 s on an
+idle host. 120 s timed out at load average ~330 (#1148), so the bound is wide."""
 
 ENUM = re.compile(r"^[a-z_]+$")
 ULID = re.compile(ULID_PATTERN)

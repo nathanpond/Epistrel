@@ -69,6 +69,7 @@ REQUIREMENT_MARKERS: tuple[tuple[str, str, str], ...] = (
     ("FR-VERIFY-11", "amended", "220"),
     ("FR-VERIFY-11", "amended", "267"),
     ("FR-VERIFY-11", "amended", "269"),
+    ("FR-VERIFY-11", "amended", "272"),
     ("FR-VERIFY-16", "added", "255"),
     ("FR-VERIFY-8", "amended", "219"),
     ("FR-VERIFY-8", "amended", "222"),

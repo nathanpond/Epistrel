@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -55,7 +55,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
 | NFR-SEC | §20 | 138, 149, 152 |
-| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263 |
+| NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263, 272 |
 | NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
 | NFR-MAINT | §20 | 148 |
@@ -324,15 +324,16 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 260 | A request's named helper and a hedged forecast are not claims to extract | Amended | 271 |
 | 261 | Streaming the first render: the first speaker's beats are checked as they complete | Amended | 264, 265, 270 |
 | 262 | Q-04 grounding excludes the model's own quoted text | Current | — |
-| 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Current | — |
+| 263 | A protected name matches without its determiner, and an entity the speaker cannot know denies a claim | Partly superseded | 272 |
 | 264 | The streamed lead's details where ADR-261 is silent | Amended | 265, 270 |
 | 265 | `stream` becomes the Interactive default | Current | — |
 | 266 | A weak relation's claim whose only fault is a vague time is surfaced, not repaired | Current | — |
 | 267 | An indefinite "a loaf" is no amount, and the toward rule reads offers and the speaker's own service | Amended | 269 |
 | 268 | Progressive turns: what a failed settlement keeps, and what a later primary reads of the scene | Current | — |
-| 269 | A passive or a standing relationship is not the speaker's own action | Current | — |
+| 269 | A passive or a standing relationship is not the speaker's own action | Partly superseded | 272 |
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
-| 271 | A relative clause with no relative word after a request's object is a statement | Current | — |
+| 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272 |
+| 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Current | — |
 
 ---
 
@@ -3625,6 +3626,7 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
 ### ADR-263 — A protected name matches without its determiner, and an entity the speaker cannot know denies a claim
 
 **Status:** Accepted. Amends ADR-065 and ADR-220.
+**Amended by:** ADR-272 — no repair constraint on any branch names an entity the speaker cannot know: every verdict the permission did not decide carries the speaker's unknowable set, and a hidden conflict naming one has its own wording.
 **Context:** #1178, found by the same Q-04 check as ADR-262 and diagnosed by an offline replay. The protected-content check (#148) matched a hidden entity's canonical name with its article, whole-word and folded. "The spare key" was protected; "a spare key" and a bare "spare key" were not. In that run, 6 of 1,152 withheld answers released a hidden entity's name that the scorer counted as a guess. Five were this determiner miss ("spare key" four times, "love letters" once). The sixth, "lets himself in", is a paraphrase that no name check can catch. The replay at 122be84a gives the same result, so the gap dates from the protected index's introduction in M4 (ab130595). In one failing case the surviving claim ("spare key located under the flowerpot") resolved its subject to the hidden entity, and the permission check allowed it as item texture. The owner decided on 2026-12-08 to adopt both rules the issue proposed.
 **Decision:** applied by #1178 (FR-VERIFY-12, FR-VERIFY-13 (b); `core.verify.protected`'s `name_forms` and `ProtectedIndex.unknowable`, `core.verify.permission`'s `PermissionFacts.unknowable`, `orchestrator.verify.extraction.unknowable_for`).
 - **A name without its determiner.** An entity name or alias that starts with a `DETERMINERS` word (the, a, an, this, that, these, those, his, her, its, their, our, my, your, some; folded) also protects the rest of it. The match stays whole-word and folded, so "the spare key" also matches "a spare key", "his spare key" and "spare key".
@@ -3636,7 +3638,7 @@ ADR-205 already leaves out a retry's `assistant` turns because they are the mode
   - **What it never covers.** The narrator and director passes, player input, `co_author` narration, the author, the composed message and the speaker's own `think`. The protected-content scan leaves a speaker's own `think` out too.
   - **Precedence.** `protected_content` stays last. An external value, locked canon, a State change, the player's character, another character's secret, player authority and the arrival policy still decide first. A claim that resolves an open thunk is still exempt (#146). #649's re-check of what an `author_fiat` acquisition made known clears the rule along with the text match.
   - **The rebase re-check.** The set is recorded with the permission answer, so the re-check reproduces it.
-- **A repair never names what its speaker cannot know** (#1181, the owner's decision of 2026-12-08 to fix it with #1178; NFR-PRIV-4, FR-REPAIR-1). An `unpermitted` constraint names the claim's subject, or under #1060's renaming the object of the speaker's own action. When that entity is in the speaker's `unknowable` set, as the permission that decided the claim was given it (`VerifyResult.unknowable`; empty after #649's fiat re-call), the constraint names it as `ladder.UNKNOWABLE_SUBJECT` and never by its canonical name or an alias: "Do not introduce facts about who or what this beat named that this speaker cannot know: it is not this speaker's to tell (protected content)." The wording fits a person or a thing, and the rejected beat quoted above it shows the speaker's own words. The prefix is unchanged, so E-06's `constraint_class` still reads it as `unpermitted(protected_content)`. A known subject is named as before. Other constraint kinds are unchanged.
+- **A repair never names what its speaker cannot know** (#1181, the owner's decision of 2026-12-08 to fix it with #1178; NFR-PRIV-4, FR-REPAIR-1). An `unpermitted` constraint names the claim's subject, or under #1060's renaming the object of the speaker's own action. When that entity is in the speaker's `unknowable` set, as the permission that decided the claim was given it (`VerifyResult.unknowable`; empty after #649's fiat re-call), the constraint names it as `ladder.UNKNOWABLE_SUBJECT` and never by its canonical name or an alias: "Do not introduce facts about who or what this beat named that this speaker cannot know: it is not this speaker's to tell (protected content)." The wording fits a person or a thing, and the rejected beat quoted above it shows the speaker's own words. The prefix is unchanged, so E-06's `constraint_class` still reads it as `unpermitted(protected_content)`. A known subject is named as before. Other constraint kinds are unchanged. *[superseded by ADR-272: every constraint kind masks an unknowable entity, and a hidden conflict naming one says "Do not settle anything about" `UNKNOWABLE_SUBJECT`]*
 
 **Alternatives considered:**
 - Listing each determiner variant as its own term ("a spare key", "his spare key", …): more terms and the same matches, since the bare rest matches each of them.
@@ -3793,11 +3795,12 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-269 — A passive or a standing relationship is not the speaker's own action
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-253 and ADR-267.
+**Amended by:** ADR-272 — a `_by` ending is passive only after a participle that is not a position or movement verb ("stands_by" is an action); `set` and `put` are participles after a be-auxiliary; the idiom's particle may follow an adverb ("reports_directly_to").
 **Context:** `/n8-verify M12` round 17 (#1199). ADR-253 made `action_verb` skip a leading auxiliary so "is_waiting" reads as "waiting". The skip also turned passives into actions: `is_followed_by`, `was_helped_by`, `was_sent_by`, `is_led_by`, `is_watched_by`, `was_brought_by` and `was_promised_to` were all permitted as `action_texture` toward the player's character or a present one. Each states what the *other* character does. ADR-267's speech-act lemmas did the same for the standing relationship `reports_to`. At `9b4609de`, before ADR-253, these were denied. Milestone outcome 3 says claims about the other character stay refused.
 **Decision:** applied by #1199 (FR-VERIFY-11; `core.verify.permission.action_verb`).
-- A relation name ending in `_by` (an agent phrase: "followed_by", "is_led_by") has no action verb.
-- A be-auxiliary (is, are, was, were, am, be, being) followed by a past participle (an `-ed` form or an irregular one, "was_promised_to", "was_sent_to") has no action verb: the subject is acted on.
-- A lemma followed by a standing-relationship particle has no action verb: "reports_to", "answers_to".
+- A relation name ending in `_by` (an agent phrase: "followed_by", "is_led_by") has no action verb. *[superseded by ADR-272: only after a participle whose lemma is not a position or movement verb; "stands_by", "is_standing_by" and "stood_by" are the subject's own position]*
+- A be-auxiliary (is, are, was, were, am, be, being) followed by a past participle (an `-ed` form or an irregular one, "was_promised_to", "was_sent_to") has no action verb: the subject is acted on. *[superseded in part by ADR-272: `set` and `put`, whose participle is the base form, are participles too]*
+- A lemma followed by a standing-relationship particle has no action verb: "reports_to", "answers_to". *[superseded in part by ADR-272: the particle may come anywhere after the lemma, "reports_directly_to"]*
 - Active forms are unchanged: "is_helping", "follows", "promises_to", "reports", "has_sent", "will_serve".
 
 **Alternatives considered:**
@@ -3833,9 +3836,10 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-271 — A relative clause with no relative word after a request's object is a statement
 
 **Status:** Accepted. Amends ADR-260.
+**Amended by:** ADR-272 — the zero relative's subject may be names or pronouns joined by "and"/"or", and an adverb may stand before the clause's verb.
 **Context:** `/n8-verify M12` round 17 (#1202). ADR-260 reads a present person named inside a request to the hearer as no reference, and a `relatives` word or "that" before a subject ends the request ("Give Mirela the key that Halvard lost" flags `uncovered_mention`). A relative clause with no relative word did not: "Hand Tobin the letter Mirela wrote to her lover" and "Fetch Tobin the knife Halvard used on the captain" raised no flag, so under gated extraction the claim about Mirela or Halvard was never checked.
 **Decision:** applied by #1202 (FR-VERIFY-13; `core.verify.detect._zero_relative`, the possession table's `requests.prepositions`).
-- Inside a request's sentence, a name (not a possessive) or a `subjects` pronoun right after the noun of a noun phrase the request opened is a statement beside the request, as a relative word would make it. The noun phrase is the words from the request's last determiner after its verb up to the name, holding no preposition, coordinator, lead, subordinator or relative. A word of the same clause must follow the name, and it must not be such a function word.
+- Inside a request's sentence, a name (not a possessive) or a `subjects` pronoun right after the noun of a noun phrase the request opened is a statement beside the request, as a relative word would make it. The noun phrase is the words from the request's last determiner after its verb up to the name, holding no preposition, coordinator, lead, subordinator or relative. A word of the same clause must follow the name, and it must not be such a function word. *[superseded in part by ADR-272: several subjects joined by "and"/"or" count as one, and an adverb may stand before that word]*
 - "Give Mirela the key" (the name right after the verb), "Pass the salt to Mirela, please", "Give the map to Tobin and Mirela" and "Give Mirela a hand so long as Halvard is drunk" stay requests.
 
 **Alternatives considered:**
@@ -3845,3 +3849,42 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 - The four probed zero-relative sentences flag `uncovered_mention`; nothing else in the probe set changed.
 - `MODEL_CALL_REVISION` does not change: no prompt, template or schema changes.
 - Tests: `tests/test_u_22.py::test_u_22__a_present_name_in_a_request_is_no_reference` (`ASKED_OF` and `NOT_ASKED_OF` gain the cases above; the rule is mutation-checked).
+
+
+### ADR-272 — Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects
+
+**Status:** Accepted. Amends FR-VERIFY-11, ADR-263, ADR-269 and ADR-271.
+**Context:** `/n8-verify M12` round 18 at `07506681`.
+- #1206: ADR-269's passive rule only recognised `-ed` and irregular participles, so `is_set_against`, `was_put_in_charge_of` and `were_set_upon` were still the speaker's own action. Its idiom rule matched `to` only as the very next token, so `reports_directly_to` was too.
+- #1207: ADR-269's `_by` rule refused active own positions as well, so `stands_by`, `sits_by`, `waits_by`, `walks_by` and `is_standing_by` were denied. They had been permitted before ADR-269.
+- #1208: the verifier attached the speaker's unknowable set only to a permission decision and a hidden conflict. A `contradicted` claim about an entity the speaker cannot know was rendered by its canonical name in the regeneration prompt ("Do not assert that the hooded smuggler holds key"), against NFR-PRIV-4 and #1198's AC.
+- #1212: ADR-271's zero-relative rule missed a subject joined by "and"/"or" ("the letter Mirela and Halvard wrote") and an adverb before the verb ("the letter Mirela once wrote").
+- #1213 item 2: round 40's all-branch mask and hidden-conflict wording were recorded in no ADR, and ADR-263 still said other constraint kinds were unchanged.
+
+**Decision:** applied by #1206, #1207, #1208, #1212 and #1213 (FR-VERIFY-11, FR-VERIFY-13, NFR-PRIV-4).
+- **Passives** (`core.verify.permission.action_verb`, `_BASE_PARTICIPLES`). `set` and `put` are participles after a be-auxiliary, like an `-ed` or irregular form. A standing-relationship idiom's particle may come anywhere after the lemma ("reports_directly_to", "answers_directly_to").
+- **`_by` endings** (`_POSITION_LEMMAS`). A `_by` ending has no action verb when the first verb token is a participle (an `-ed` form, an irregular one, `set`, `put`) whose lemma is not a position or movement verb (sit, stand, wait, walk, step, lean), or when the token is no action verb at all. So "followed_by", "is_followed_by", "was_helped_by" and "set_by" stay refused. "stands_by", "is_standing_by", "walks_by", "stood_by" and "sat_by" are the subject's own position beside or past the other.
+- **Unknowable masks** (`orchestrator.verify.verifier.Verifier.verify`). Every verdict the permission did not decide carries the speaker's unknowable set: a contradiction, a hidden conflict, a contested or unsupported claim. A permission decision keeps its own set, which #649's fiat re-call may clear. `RepairLadder._constraint` masks every unknowable entity in every branch it renders. A hidden conflict that names one says "Do not settle anything about `UNKNOWABLE_SUBJECT`: this speaker does not know it; leave it open." (#1198, round 40).
+- **The ladder's mask layers.** The top-level name mask and the hidden-conflict wording are each pinned by a test (#1213 item 3). The `unpermitted` branch's own `about in unknowable` check is redundant given the top-level mask: removing it changes no output. It is kept, because `_constraint` is hashed source and removing it would bump `MODEL_CALL_REVISION` for a prompt that does not change.
+- **Zero relatives** (`core.verify.detect._zero_relative`, `_subject_end`, `_adverb`; the possession table's `requests.adverbs`).
+  - The subject after a request's object noun may be several names or `subjects` pronouns joined by "and" or "or".
+  - An adverb (an `adverbs` word or an `-ly` word) may stand between the subject and the clause's verb, when the word after it is no function word and opens no subject. "Bring the cup Mirela once she's back" stays a request.
+  - The possessive guard is now reachable: a mention whose token runs on past the name ("Mirela's") opens no zero relative, as ADR-271 decided. It is pinned.
+- **No docs/03 marker for ADR-271.** It amends no requirement's text: FR-VERIFY-13 states detection in general terms, and ADR-260 carries none either.
+
+**Alternatives considered:**
+- Dropping the `_by` rule and relying on the be-auxiliary rule: "followed_by" with no auxiliary would be permitted again.
+- Matching an idiom's particle only after adverbs (`-ly` words): "reports_straight_to" would still be permitted. Refusing a rarer active form ("reports_news_to") is the safe direction.
+- Masking in the ladder from the claim's arguments instead of the verdict: the ladder has no protected index, and the verifier already holds the speaker's set.
+- Removing the redundant `unpermitted` layer: a revision bump with no prompt change.
+- A part-of-speech tagger for adverbs: a new runtime dependency (ADR-271).
+
+**Consequences:**
+- The #1206 forms are denied `player_character` or `other_character_secret` and repaired. The #1207 forms are `action_texture` toward a present character again, as before ADR-269.
+- A contradicted or other undecided verdict about an unknowable entity no longer names it in the regeneration prompt. The constraint's text changes only where it named such an entity.
+- The five #1212 sentences flag `uncovered_mention`.
+- `MODEL_CALL_REVISION` does not change: `RepairLadder._constraint`, templates, schemas and model parameters are untouched. The verifier and the detector tables are not hashed.
+- Tests:
+  - `tests/test_permission.py`: `PASSIVE_RELATIONS` and `test_action_verb` gain the #1206 forms; `test_active_by_relations_stay_permitted` (#1207).
+  - `tests/test_u_22.py`: `test_u_22__m12_a_contradiction_names_no_unknowable_entity` (#1208, do and say). `test_u_22__m12_a_hidden_conflict_names_no_unknowable_entity` pins the hidden wording. `ASKED_OF` and `NOT_ASKED_OF` gain the #1212 cases.
+  - Each rule was mutation-checked against the round-40 code.

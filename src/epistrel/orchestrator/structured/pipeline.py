@@ -7153,11 +7153,18 @@ async def play(
             speaker = read_k.character.id
             if not (newest.kind in (SAY, DO) and newest.character_id == speaker):
                 return  # the run goes on: a lead holds a say or a do
+            if roles_state and roles_rt.narrates_reaction(newest, speaker, roles_state[0]):
+                # #1195 (ADR-270): a reaction narrated in the lead is the reaction rules' to
+                # decide (FR-MULTI-9), at the render's end, as under ``lead``.
+                stream_lead.stop()
+                return
             if deterministic_check("\n".join(b.text for b in made), policies).violations:
                 stream_lead.stop()  # the output gate would reject the run (FR-GUARD-2)
                 return
             prefix_rendered = replace(base_, beats=made, sketches=made_sketches)
-            minted = Introductions()
+            # #1194: one turn's minted names, shared by every early check and the whole render's
+            # check, so a fixed claim's minted id always has its name.
+            minted = stream_lead.introductions or Introductions()
             async with turn_check(
                 db,
                 models,
@@ -7198,6 +7205,9 @@ async def play(
                     stream_lead.extracted.update(states)
                     stream_lead.fixed.update(check.claims_of([newest.beat]))
                     stream_lead.fixed_beats[newest.beat] = newest
+                    # #1194: its claims are the whole render's, so are the names they minted,
+                    # whether or not the lead commits.
+                    stream_lead.introductions = minted
                 lead, lead_checked = await find_lead(check, speaker, read_k, prefix_rendered, False)
                 if check.verifier is not None:
                     stream_lead.verifiers.append(check.verifier)

@@ -18,9 +18,14 @@ local run asks for more:
     EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \\
         uv run pytest tests/perf/test_speculation_latency.py -s
 
-The comparison is relative (the same host and stub), never a wall-clock bound. Asserted: under
-``on`` every speculation started is adopted, the mean gap is below ``off``'s, and the turns
-make the same render calls (complement: ``off`` starts no speculation).
+The gaps are reported, not asserted (#1190): on the stub speculation narrows the mean gap by
+about 5-10 % (``docs/perf.md``), inside a shared runner's run-to-run noise (one CI run measured
+one speaker's gap 900 ms wider under ``on``), so a strict ``on < off``, a median over a few
+turns or a margin either flakes or admits a regression. What is asserted is the mechanism,
+which load does not change: under ``on`` each turn starts a speculation for every later primary
+and adopts every one, the earlier checks make the model call it overlaps, and the turns make
+the same render calls (complement: ``off`` starts no speculation). NFR-PERF-9 is judged by P-12
+on the reference model, not here.
 """
 
 from __future__ import annotations
@@ -166,4 +171,4 @@ async def test_speculation_narrows_the_gap_between_speakers(
     assert on["renders_per_turn"] == off["renders_per_turn"] == PRIMARIES
     # The premise: every earlier primary's check makes a model call the next render can overlap.
     assert min(off["extractions"] + on["extractions"]) >= PRIMARIES - 1, (off, on)
-    assert on["gap_ms"]["mean"] < off["gap_ms"]["mean"], (off["gap_ms"], on["gap_ms"])
+    # #1190: the gaps are in the report only (see the module docstring).

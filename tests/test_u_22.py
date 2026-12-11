@@ -1666,6 +1666,71 @@ async def test_u_22__m12_an_unknowable_subject_is_not_named() -> None:
 
 
 @pytest.mark.part("M12", "FR-VERIFY-13")
+@pytest.mark.parametrize("channel", ["do", "say"])
+async def test_u_22__m12_a_hidden_conflict_names_no_unknowable_entity(
+    engine: AsyncEngine, channel: str
+) -> None:
+    """#1198 (ADR-263): Linda cannot know the spare key (only Marcus sees that it is in the
+    cellar). A ``do`` claim that the key is not in the cellar takes #169's ``hidden_conflict``
+    path, where no permission is decided; it still carries the speaker's unknowable set, and its
+    repair constraint names neither the key nor its alias. A ``say`` claim takes the
+    protected-content path; its constraint is masked too. Complement: the same ``do`` claim
+    about a key Linda can see names it as before."""
+    t = await ds.tavern_story(engine, mode="gated")
+    located_at = CORE_BY_NAME["located_at"].id
+    async with engine.begin() as conn:
+        spare = await store.add_entity(conn, t.story_id, "item", "the spare key")
+        cellar = await store.add_entity(conn, t.story_id, "place", "the cellar")
+    await canon_support.commit(
+        engine, t.story_id,
+        Proposition(subject_id=spare, predicate_id=located_at, object_id=cellar,
+                    valid_time=Interval.of(0, None)),
+        visibility=Visibility(scope="characters", characters=(t.marcus,)),
+    )  # fmt: skip
+    claim = Proposition(
+        subject_id=spare, predicate_id=located_at, object_id=cellar,
+        polarity=Polarity.NEGATED, valid_time=Interval.of(0, None),
+    )  # fmt: skip
+
+    async def constraint(story: str, speaker: str) -> tuple[VerifyResult, str]:
+        beat = DetectBeat(1, channel, "Linda sets the thing down here.", speaker,
+                          (DeclaredClaim("d1", proposition=claim),))  # fmt: skip
+        found = await ds.detect_turn(engine, story, vs.stub_models(), [beat])
+        (checked,) = [x for x in found.checked if x.claim.layer == "declared"]
+        assert checked.result is not None
+        assert checked.result.needs_repair
+        async with engine.connect() as conn:
+            index = await load_index(conn, story)
+        names = {e.id: e.canonical_name for e in index.entries.values()}
+        ladder = object.__new__(RepairLadder)
+        ladder.cast_names = {t.linda: "Linda", t.marcus: "Marcus"}
+        made = await ladder._constraint(checked, cast(Any, vs.registry_of()), names, "Linda")
+        return checked.result, made.text
+
+    result, text = await constraint(t.story_id, t.linda)
+    assert result.unknowable >= {spare}
+    if channel == "do":
+        assert result.hidden_conflict
+        assert constraint_class("do_not_assert", text) == "do_not_assert:hidden"
+    assert UNKNOWABLE_SUBJECT in text, text
+    assert "spare key" not in text.casefold(), text
+
+    seen = await ds.tavern_story(engine, mode="gated")
+    async with engine.begin() as conn:
+        key = await store.add_entity(conn, seen.story_id, "item", "the spare key")
+        vault = await store.add_entity(conn, seen.story_id, "place", "the cellar")
+    await canon_support.commit(
+        engine, seen.story_id,
+        Proposition(subject_id=key, predicate_id=located_at, object_id=vault,
+                    valid_time=Interval.of(0, None)),
+    )  # fmt: skip
+    claim = claim.model_copy(update={"subject_id": key, "object_id": vault})
+    result, text = await constraint(seen.story_id, seen.linda)
+    assert not result.unknowable
+    assert "the spare key" in text, text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
 def test_u_22__m12_a_joke_about_the_unknowable_stands() -> None:
     """#1178 (ADR-263; the owner's decision of 2026-12-08, "Let jokes stand"): a joking claim
     about an entity its speaker cannot know is denied as protected content but stands (#166):

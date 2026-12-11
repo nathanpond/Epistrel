@@ -321,3 +321,65 @@ async def test_write_consolidated_locks_its_covered_rows_in_id_order(engine: Asy
             first: [output],
             second: [output],
         }
+
+
+async def test_set_importance_locks_its_batch_in_id_order(engine: AsyncEngine) -> None:
+    """#1210 (#1124): the real ``set_importance`` writes a batch row by row in id order, the
+    order consolidation's ``lock_in_id_order`` takes. With another transaction holding the
+    higher id, the batch writes the lower row and then waits on the higher one, so the lower
+    row is locked while it waits (a ``NOWAIT`` probe on it fails); in the reverse order it
+    would wait on the higher row holding nothing, and a writer holding the lower id that then
+    wants the higher (consolidation's order) would deadlock against it. Complement: once the
+    holder lets go the batch writes both rows. The order is read from the lock itself, not
+    from timing, and every wait is bounded."""
+    story, first, second = await _two_memories(engine)
+    async with engine.connect() as conn:
+        unscored = await conn.scalar(
+            text(
+                "SELECT count(*) FROM memories WHERE story_id = :s AND id IN (:a, :b) "
+                "AND importance IS NULL"
+            ),
+            {"s": story, "a": first, "b": second},
+        )
+    assert unscored == 2  # both rows are writable, so the batch locks both
+    async with engine.connect() as holder, engine.connect() as setter:
+        await holder.begin()
+        await setter.begin()
+        await setter.execute(text("SET LOCAL lock_timeout = '10s'"))
+        pid = int(await setter.scalar(text("SELECT pg_backend_pid()")) or 0)
+        # The holder locks the higher id without scoring it.
+        await holder.execute(
+            text("SELECT id FROM memories WHERE story_id = :s AND id = :m FOR UPDATE"),
+            {"s": story, "m": second},
+        )
+        setting = asyncio.create_task(
+            records.set_importance(setter, story, {second: 0.9, first: 0.4})
+        )
+        try:
+            await _waiting_on_a_lock(engine, pid)
+            # It waits on the higher id holding the lower: the first row is locked.
+            async with engine.connect() as probe:
+                with pytest.raises(DBAPIError) as caught:
+                    await probe.execute(
+                        text(
+                            "SELECT id FROM memories WHERE story_id = :s AND id = :m "
+                            "FOR UPDATE NOWAIT"
+                        ),
+                        {"s": story, "m": first},
+                    )
+                assert sqlstate(caught.value) == "55P03"
+                await probe.rollback()
+        finally:
+            await holder.rollback()
+            written = await asyncio.wait_for(setting, timeout=10)
+        await setter.commit()
+    assert written == 2
+    async with engine.connect() as conn:
+        scored = await conn.execute(
+            text("SELECT id, importance FROM memories WHERE story_id = :s AND id IN (:a, :b)"),
+            {"s": story, "a": first, "b": second},
+        )
+        assert {str(r.id).strip(): r.importance for r in scored} == {
+            first: pytest.approx(0.4),
+            second: pytest.approx(0.9),
+        }

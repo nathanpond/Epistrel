@@ -17203,3 +17203,28 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
   - Item 4: the comparator masks the stream timings, and `progressive_adopted`/`progressive_repaired` also run under `stream`. `test_m12_1113_rebase_speculating` fails under `stream` on speculation merge order, not on the timing keys the issue named. That is filed as #1214 (needs-triage) and not fixed here.
   - Items 1 and 8 are comments or a docstring only. Item 8's comment sits in nested `lead_only`, which is not hashed; the guard stays green.
 - Affected: none beyond M12.
+
+## /n8-exec M12 round 42 — 2026-12-11 (#1216–#1218: verify round 19's findings)
+
+- **Scope.** Both round-19 sev:high findings (#1216, #1217) and the low bundle #1218. #1203 item 8 is still the owner's call, so #1203 stays open. #1214 (needs-triage) is untouched.
+- **#1216 (ADR-273).**
+  - A `by` token anywhere after the first verb token is the agent phrase; ADR-272's participle and position conditions are unchanged.
+  - Accepted side effect: a non-position participle with a later `by` ("nodded_by_the_fire") is refused. This is the safe direction, and the issue's own fix wording.
+  - Rejected: requiring only adverbs after the `by`. It needs an adverb table or a tagger (ADR-271).
+- **#1217: option 2 (unreachable), clause removed.**
+  - `_beats_of` gives every beat of a character render the rendering character's id. A character render returns no narration, and a foreign beat is corrected, then dropped (#1092).
+  - `find_lead` runs only on the turn's first render, and `copies.find` compares only beats of different speakers. So the lead's copy check could never fire.
+  - Under `combined` renders the turn resolves exactly one render character, so option 1's played test would not exercise the clause either.
+  - Rejected: keeping it as a recorded equivalent mutant, since untested code reads as a live guarantee. `find_lead` is not hashed source, so there is no revision bump.
+  - A premise test was added (`tests/test_foreign_beats.py`), and an amendment note was added to #1164's AC.
+- **#1218.**
+  - Item 1: `put` → "in charge" joins `_RELATIONSHIP_IDIOMS`.
+  - Item 2: pinned the `untracked_weak` candidates check (its mutant fails).
+  - Item 3: `replies_to`/`replied_to` are kept Denied. An `-ies/-ied → y` rule would also give `carries` (a tracked possession relation) the lemma `carry`, widening the exception.
+  - Item 4: `passed_by` is kept Denied; the reduced passive reading wins.
+  - Items 3–4 are pinned and recorded in ADR-273.
+  - Item 5: the guard docstring names `OBSERVABLE_ACTION_VERBS` and `GREETING_VERBS` as verifier data no call sends.
+- **docs/03.** FR-VERIFY-11 gains `[amended by ADR-273]`, pinned in `REQUIREMENT_MARKERS`. ADR-258 and ADR-272 gain Amended-by lines and inline markers.
+- **MODEL_CALL_REVISION stays 17** (guard green; no hashed source changed).
+- **Full suite.** As in rounds 40–41, CI's sharded run on the PR head is the full-suite evidence; the local sequential run projects to about 9 h. Locally: the targeted set (309 passed: the lead, stream, invariant, two-phase, copied-lines and i_12 tests plus the touched test files), the CI lint job's checks, and mypy are all green.
+- Affected: none beyond M12.

@@ -478,11 +478,18 @@ async def _lapsed_now(engine: AsyncEngine, story: str) -> frozenset[str]:
 
 
 async def _thread(
-    engine: AsyncEngine, story: str, tray: str, *, salient: bool, as_subject: bool
+    engine: AsyncEngine,
+    story: str,
+    tray: str,
+    *,
+    salient: bool,
+    as_subject: bool,
+    kind: OperationKind = OperationKind.CONTROL,
 ) -> tuple[Any, Any]:
     """#1221: an open thunk naming ``tray`` (its object, or its subject), on the tray's own
-    predicate, introduced by a position-less operation; answers the thunk and the tray's fact
-    (``id``, ``operation_id``) a resolution can cite."""
+    predicate, introduced by a position-less operation (or, with ``kind=TURN``, by a turn of its
+    own, #1227); answers the thunk and the tray's fact (``id``, ``operation_id``) a resolution
+    can cite."""
     (fact,) = await rows(
         engine,
         "SELECT f.id, f.operation_id, f.predicate_id FROM facts f "
@@ -511,7 +518,7 @@ async def _thread(
     async def owe(conn: Any, op: Any) -> Any:
         return await lifecycle.introduce(conn, op, sketch, valid_time=0, salient=salient, on=True)
 
-    _, thunk = await canon_support.run(engine, story, owe, kind=OperationKind.CONTROL)
+    _, thunk = await canon_support.run(engine, story, owe, kind=kind)
     assert thunk is not None
     return thunk, fact
 
@@ -554,6 +561,51 @@ async def test_a_background_thunk_keeps_nothing(
         await _window(client, story, 10)
         await _thread(engine, story, tray, salient=False, as_subject=False)
         await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
+        assert tray in await _lapsed_now(engine, story)
+
+
+async def test_a_rewound_plot_thread_keeps_nothing(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1227 (ADR-275; #1160's invariant-6 AC): past the window, a salient open thunk naming the
+    tray keeps it; once the turn that raised the thunk is truncated away, the thunk is out of the
+    timeline and the tray lapses. Fails when ``_threaded`` drops ``open_clause``'s timeline
+    half (``active_only``)."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        tray = await _minted_tray(client, engine, epistrel.models.stub, story, ids["Wren"])
+        await _window(client, story, 10)
+        await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
+        kept = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                               s=story))[0].n) - 1  # fmt: skip
+        await _thread(
+            engine, story, tray, salient=True, as_subject=False, kind=OperationKind.TURN
+        )
+        assert tray not in await _lapsed_now(engine, story)
+        cut = await client.post(f"/stories/{story}/truncate", json={"to_turn": kept}, headers=WRITE)
+        assert cut.status_code == 200, cut.text
+        (state,) = await rows(engine, "SELECT membership FROM thunks WHERE story_id = :s", s=story)
+        assert state.membership != "active"
+        assert tray in await _lapsed_now(engine, story)
+
+
+async def test_an_expired_plot_thread_keeps_nothing(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1227 (ADR-274's "resolves or expires"): past the window, once the salient thunk naming
+    the tray has expired, the tray lapses. Fails when ``_threaded`` drops ``open_clause``'s
+    expiry half (``state != expired``)."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        tray = await _minted_tray(client, engine, epistrel.models.stub, story, ids["Wren"])
+        await _window(client, story, 10)
+        thunk, _ = await _thread(engine, story, tray, salient=True, as_subject=False)
+        await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
+        assert tray not in await _lapsed_now(engine, story)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE thunks SET state = 'expired' WHERE id = :id"), {"id": thunk.id}
+            )
         assert tray in await _lapsed_now(engine, story)
 
 

@@ -303,6 +303,13 @@ PASSIVE_RELATIONS = (
     "was_set_beside",
     "reports_directly_to",
     "answers_directly_to",
+    # #1216 (ADR-273): a ``_by`` passive followed by an adverb, with no auxiliary
+    "followed_by_closely",
+    "watched_by_from_afar",
+    "helped_by_again",
+    "is_followed_by_closely",
+    # #1218 item 1 (ADR-273): a standing relationship with no auxiliary
+    "put_in_charge_of",
 )
 """#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
 relationship; each is about the other character."""
@@ -314,6 +321,10 @@ ACTIVE_BY_RELATIONS = {
     "walks_by": "walk",
     "is_standing_by": "stand",
     "stood_by": "stand",
+    # #1216 (ADR-273): words after the ``by`` leave a position or movement the subject's own
+    "stands_by_quietly": "stand",
+    "waits_by_the_door": "wait",
+    "walked_by_slowly": "walk",
 }
 """#1207 (ADR-272): the speaker's own position or movement ending in ``_by``; each stays an
 action toward the other character."""
@@ -558,6 +569,17 @@ def test_action_verb() -> None:
         "were_set_upon",
         "reports_directly_to",
         "answers_directly_to",
+        # #1216 (ADR-273): a ``by`` anywhere after a non-position participle
+        "followed_by_closely",
+        "watched_by_from_afar",
+        "helped_by_again",
+        # #1218 (ADR-273): "put_in_charge_of" is a relationship; "replies_to" and "passed_by"
+        # stay without a lemma (fail safe: Denied), by decision
+        "put_in_charge_of",
+        "puts_in_charge_of",
+        "replies_to",
+        "replied_to",
+        "passed_by",
     ):
         assert pm.action_verb(name) is None, name
 

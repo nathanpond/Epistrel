@@ -3,11 +3,14 @@ are final when it settles.
 
 - ``test_m12_1112_invariant``: every structured scenario of the S-SEQUENTIAL suite
   (``tests/scenario/test_s_sequential.py``) and of I-12 (``tests/integration/test_i_12.py``) is
-  replayed with every turn forced progressive (``tests.progressive_support.forced_progressive``)
-  and must pass unchanged; on every turn it commits, the beats each primary had at its settle
-  are its beats in the committed turn, event for event. The scenarios whose turns are Lite or
-  ``simultaneous`` (``NEVER_PROGRESSIVE``) settle nothing progressively (complement: a
-  simultaneous turn always runs ``whole``).
+  replayed with every turn forced progressive (``tests.progressive_support.forced_progressive``) and
+  must pass unchanged, and so is every scenario of the toward-another-character
+  (``tests/integration/test_toward_other.py``, #979), scene and greeting (``test_m12_1060.py``) and
+  licence and echo (``test_m12_1060_licensed.py``) tests (#1147: those claims hold under progressive
+  delivery too, not only by construction); on every turn it commits, the beats each primary had at
+  its settle are its beats in the committed turn, event for event. The scenarios whose turns are
+  Lite or ``simultaneous``, or that play no turn (``NEVER_PROGRESSIVE``), settle nothing
+  progressively (complement: a simultaneous turn always runs ``whole``).
 - ``test_m12_1112_whole_is_unchanged``: the determinism comparator over a two-primary
   sequential replay (a contested key, a question and its answer, a regeneration): ``whole``
   (the default) replays identically and never settles a part progressively; complement: the
@@ -20,6 +23,13 @@ are final when it settles.
 - ``test_m12_1112_unpolished``: a progressive turn makes no polish call, its message is the
   deterministic assembly (``mode: deterministic``) and ``turn_report.multi`` lists its parts;
   complement: the same turn under ``whole`` is polished.
+- ``test_m12_1112_settles_states_per_primary`` (#1213 item 6): a primary's State settlement
+  runs at its settle, not only over the turn: Mira's vague first beat is repaired to a
+  900-gold change, after which her second beat's 300 (checked before, when it fit) no longer
+  fits; her settle narrates it as refused and commits only the 900, so the turn is 200. The
+  turn-wide settlement never sees a progressive primary's beats (they are settled), so without
+  the per-primary one the effect that does not fit reaches the commit (409). Complement: under
+  ``whole`` the turn-wide settlement does the same, with the same beats and effects.
 """
 
 from __future__ import annotations
@@ -37,6 +47,7 @@ from epistrel.config import Settings
 from epistrel.core.db import make_engine
 from epistrel.orchestrator.structured import progressive
 from epistrel.testing.determinism import Normalizer, differences, state
+from tests import effect_support as es
 from tests import multi_support as ms
 from tests.auth_support import auth_settings
 from tests.conformance.conftest import migrated_database
@@ -44,10 +55,13 @@ from tests.determinism.test_determinism import masked
 from tests.fixtures.key_room import KeyRoom, key_room
 from tests.idempotency_support import KEY
 from tests.integration import test_i_12 as i_12
+from tests.integration import test_m12_1060 as m12_1060
+from tests.integration import test_m12_1060_licensed as m12_1060_licensed
+from tests.integration import test_toward_other as toward_other
 from tests.progressive_support import Probe, forced_progressive
 from tests.respond_support import body, respond, respond_client
 from tests.scenario import test_s_sequential as s_sequential
-from tests.story_support import READ, WRITE
+from tests.story_support import READ, WRITE, override
 from tests.structured_turn_support import beat, claim, turn_report
 
 pytestmark = pytest.mark.integration
@@ -57,7 +71,7 @@ FIXTURES = frozenset({"stub_settings", "engine", "drained_embedding_jobs", "capl
 
 def _scenarios() -> list[tuple[str, Callable[..., Any]]]:
     found: list[tuple[str, Callable[..., Any]]] = []
-    for module in (s_sequential, i_12):
+    for module in (s_sequential, i_12, toward_other, m12_1060, m12_1060_licensed):
         for name, fn in sorted(vars(module).items()):
             if not name.startswith("test_") or not inspect.iscoroutinefunction(fn):
                 continue
@@ -75,6 +89,8 @@ NEVER_PROGRESSIVE = frozenset(
         "test_i_12__m12_copied_lines_lite",  # a Lite story: no structured turn
         "test_i_12__m12_copied_lines_simultaneous",  # simultaneous turns run whole
         "test_i_12__m12_copied_lines_simultaneous_middle",
+        "test_no_present_set_without_an_anchor",  # #1147: reads the present set, plays no turn
+        "test_directive_support_is_a_story_setting",  # #1147: the setting only, plays no turn
     }
 )
 
@@ -311,3 +327,53 @@ async def test_m12_1112_unpolished(
         assert len(whole_polish) == 1
         assert "delivery" not in whole_report["multi"]
         assert "parts" not in whole_report["multi"]
+
+
+VAGUE = "Mira wraps the cloak and takes most of his gold for it."
+BOOTS = "Mira hands over the boots and takes 300 gold for them."
+CLOAK = "Mira takes 900 gold for the cloak."
+
+
+def _gold(cal: str, delta: int) -> dict[str, Any]:
+    return {"kind": "change", "state": "gold", "scope_key": cal, "delta": delta, "reason": "a sale"}
+
+
+async def test_m12_1112_settles_states_per_primary(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    states_delivered: None,
+    drained_embedding_jobs: None,
+) -> None:
+    """See the module docstring."""
+    found: dict[str, tuple[Any, ...]] = {}
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        for delivery in ("progressive", "whole"):
+            story, ids = await es.shop(client, engine, es.gold(), gold_of_player=1000)
+            cal = ids["Cal"]
+            await override(client, story, {"budgets": {"model_calls": 20}})
+            assert (await _patch(client, story, delivery=delivery)).status_code == 200
+            stub.reset()
+            ms.renders_for(
+                stub,
+                "Mira",
+                es.render(beat("do", VAGUE), beat("do", BOOTS, effects=[_gold(cal, -300)])),
+            )
+            es.narrator(stub, es.render(beat("narration", "Rain taps the shutters.")))
+            concrete = json.dumps({"text": CLOAK, "effects": [_gold(cal, -900)]})
+            stub.script("regeneration", [concrete])
+            played = await respond(client, story, body(cal, None, do="takes the cloak"))
+            assert played.status_code == 200, played.text
+            answer = played.json()
+            found[delivery] = (
+                [b["text"] for b in answer["beats"]],
+                [(e["state"], e["old_value"], e["new_value"]) for e in answer["state_effects"]],
+                await es.gold_of(engine, story, cal),
+            )
+    texts, effects, gold = found["progressive"]
+    assert CLOAK in texts
+    assert BOOTS not in texts  # narrated as refused: not enough gold left
+    assert effects == [("gold", 1000, 100)]
+    assert gold == 100
+    # Complement: under whole the turn-wide settlement settles the same.
+    assert found["whole"] == (texts, effects, gold)

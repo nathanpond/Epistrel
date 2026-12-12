@@ -11,7 +11,8 @@ outside the cast) and stored as ``character:<id>``. A ``simultaneous_tie_break``
 ``state:<name>`` must name a numeric State of the story (#188; 422 ``validation_error``,
 ``reason: tie_break_state_invalid``). ``delivery = progressive`` with a ``simultaneous``
 interaction mode is 422 ``validation_error`` with ``reason: delivery_mode_conflict`` (#1112,
-ADR-236).
+ADR-236), and ``early_delivery`` ``lead`` or ``stream`` without ``delivery = progressive`` is
+422 with ``reason: early_delivery_conflict`` (#1164, ADR-258; #1173, ADR-261).
 
 A write that changes anything moves the story's ``config_revision`` by one and records one
 ``config_changes`` row per changed leaf setting (scope ``story``, the setting's own class,
@@ -40,6 +41,7 @@ from epistrel.core.errors import InvalidRequest, StoryArchived, StoryNotFound
 from epistrel.core.settings_schema import (
     COLUMN_SETTINGS,
     DELIVERY_MODE_CONFLICT,
+    EARLY_DELIVERY_CONFLICT,
     SUPERSEDED_STORY_SETTINGS,
     StorySettings,
     flatten,
@@ -56,6 +58,7 @@ from epistrel.core.viewpoint import validate_default_viewpoint
 VIEWPOINT = "default_output_viewpoint"
 TIE_BREAK = "simultaneous_tie_break"
 DELIVERY = "delivery"
+EARLY_DELIVERY = "early_delivery"
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +96,16 @@ def _validated(document: Mapping[str, Any]) -> StorySettings:
             raise InvalidRequest(
                 found.message,
                 {**found.details, "field": f"body.{DELIVERY}", "reason": DELIVERY_MODE_CONFLICT},
+            ) from None
+        if any(e.get("type") == EARLY_DELIVERY_CONFLICT for e in exc.errors()):
+            # #1164 (ADR-258): early delivery without progressive delivery.
+            raise InvalidRequest(
+                found.message,
+                {
+                    **found.details,
+                    "field": f"body.{EARLY_DELIVERY}",
+                    "reason": EARLY_DELIVERY_CONFLICT,
+                },
             ) from None
         raise found from None
 

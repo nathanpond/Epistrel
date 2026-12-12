@@ -250,6 +250,11 @@ speaker has a real line in the turn (``SPEAKER_HAS_LINE``) or already keeps one 
 SPEAKER_HAS_LINE = "speaker_has_line"
 DUPLICATE_FALLBACK = "duplicate_fallback"
 COPY_CONSTRAINT = "Do not repeat what {name} just said; respond in your own words."
+UNKNOWABLE_SUBJECT = "who or what this beat named that this speaker cannot know"
+"""#1181 (ADR-263): an ``unpermitted`` constraint's subject when it is an entity the speaker
+cannot know (``VerifyResult.unknowable``, #1178's rule): never its name or an alias, which the
+speaker's prompt must not carry. The rejected beat quoted above it shows the speaker's own
+words."""
 """#1013: the ``no_copy`` constraint of a copied line's regeneration."""
 COPY_SOURCE_FALLBACK = "the other character"
 """#1013: how ``COPY_CONSTRAINT`` names a source speaker the render's cast does not name."""
@@ -894,6 +899,10 @@ class RepairLadder:
     ) -> Constraint:
         claim = v.claim.proposition
         cites = tuple(v.result.evidence_ids()) if v.result is not None else ()
+        unknown = v.result.unknowable if v.result is not None else frozenset()
+        if unknown:
+            # #1198 (ADR-263): no branch names an entity the speaker cannot know.
+            names = {**names, **dict.fromkeys(unknown, UNKNOWABLE_SUBJECT)}
         if v.result is not None and v.result.copied_from is not None:
             # #1013: names the source speaker only; the rejected text already carries the line.
             source = self.cast_names.get(v.result.copied_from[1]) or COPY_SOURCE_FALLBACK
@@ -929,6 +938,16 @@ class RepairLadder:
             )
         if v.result is not None and v.result.hidden_conflict:
             # #169: hidden canon settles it; the constraint names nothing of the hidden value.
+            named = {claim.subject_id, claim.object_id, *(claim.object_set or ())}
+            named |= {q for q in claim.qualifiers.values() if isinstance(q, str)}
+            if not unknown.isdisjoint(named):
+                # #1198: nor the entity the speaker cannot know, which it only half-names.
+                return Constraint(
+                    "do_not_assert",
+                    f"Do not settle anything about {UNKNOWABLE_SUBJECT}: this speaker does not "
+                    "know it; leave it open.",
+                    cites,
+                )
             rendered = render_proposition(claim, registry, names)
             return Constraint(
                 "do_not_assert",
@@ -938,12 +957,17 @@ class RepairLadder:
         if v.result is not None and v.result.repair_tag == UNPERMITTED:
             denied = v.result.denied
             reason = "" if denied is None else f" ({denied.reason.value.replace('_', ' ')})"
-            subject = names.get(claim.subject_id, claim.subject_id)
+            about = claim.subject_id
+            subject = names.get(about, about)
             toward = denied is not None and denied.reason.value in TOWARD_DENIALS
             if toward and speaker is not None and subject == speaker and claim.object_id:
                 # #1060: the speaker's own action toward another character: name whose facts
                 # they are (a locked-canon denial of the speaker's own fact still names it).
-                subject = names.get(claim.object_id, claim.object_id)
+                about = claim.object_id
+                subject = names.get(about, about)
+            if about in v.result.unknowable:
+                # #1181: an entity the speaker cannot know is not named in its prompt.
+                subject = UNKNOWABLE_SUBJECT
             return Constraint(
                 "do_not_assert",
                 f"Do not introduce facts about {subject}: it is not this speaker's to tell"
@@ -1542,6 +1566,7 @@ __all__ = [
     "SPEAKER_HAS_LINE",
     "STATE_SETTLED",
     "UNCHECKED",
+    "UNKNOWABLE_SUBJECT",
     "Context",
     "InputsOf",
     "OutputCheck",

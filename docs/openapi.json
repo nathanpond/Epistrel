@@ -7726,6 +7726,24 @@
             "title": "Directive Support",
             "type": "string"
           },
+          "early_delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "lead",
+                  "stream"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Early delivery of a progressive turn's first speaker (#1164, ADR-258; NFR-PERF-9): under\n``lead`` the first primary's clean leading beats (checked on detection layers (a) and (b),\nnone flagged for extraction, no effects, reschedules, clock effects or skips, and unchanged\nby the State, due-event and perception settlement) commit and are delivered as soon as\ntheir checks pass; the rest of its render is extracted, checked, repaired and settled with\nthem fixed, and commits as a second speaker stage of the same primary (its\n``speaker_delivered`` carries ``continues: true``). ``stream`` (#1158, ADR-261) streams the\nfirst primary's render to the engine and checks each beat as it completes, so a clean\nfirst line can commit before the render ends; consumers still get only checked, committed\nparts. Until #1174 lands ``stream`` behaves exactly as ``lead``. ``off`` commits the first\nprimary as one stage. ``None`` (the default): the story's profile decides, ``lead`` under\nthe Interactive preset with ``delivery = progressive`` and ``off`` otherwise. An explicit\n``lead`` or ``stream`` needs ``delivery = progressive`` (else 422 ``validation_error``,\n``reason: early_delivery_conflict``). No effect under Lite. Prospective.",
+            "title": "Early Delivery"
+          },
           "illustration_mode": {
             "default": "on_request",
             "description": "Automatic illustration (FR-IMG-6; #265): ``on_request`` (the default) makes a story image\nonly when the consumer asks; ``auto`` also queues one image job per illustration point a\nturn's render marks (a new location, a first appearance, a turning point; Lite included,\nat no extra model call), up to ``max_auto_images_per_turn``, in the turn's own commit. Each\njob is the turn's output viewpoint's, framed ``third_person``, with ``system`` as its\nprincipal; it builds its prompt, runs the checks and reserves inside the job. Accepted\nwhatever the image adapter or the limits; with no adapter nothing is queued. Prospective:\nread at the turn's start.",
@@ -7790,6 +7808,14 @@
             "default": null,
             "description": "The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the\ndefault): every selected one. Applied after ``primary_selection``, keeping the earliest in\nrequest order; the rest react. A fixed ``primary`` or a request's ``primary`` role\noverride is never cut. No effect under ``combined`` renders or Lite. Prospective.",
             "title": "Max Primaries"
+          },
+          "object_lapse_minutes": {
+            "default": 60,
+            "description": "How long a small object a turn minted stays tracked (FR-VERIFY-16; #1160, ADR-255), in\nstory minutes on the world clock since its last mention, 1 to 10,080, default 60. A minted\n``item`` or ``other`` that nothing makes important (a name, an owner, a protected or\nsecret fact, an author's directive) lapses once this window passes or once nobody present\nis at the place where it was last mentioned: it drops out of the turn's name index and\nrender context, so a later mention mints a fresh object. Nothing is deleted. No effect\nunder Lite. Genesis copies the scenario's ``story_settings_defaults.object_lapse_minutes``.\nInterpretive: a structured turn's name resolution depends on it (re-checked at commit).",
+            "maximum": 10080,
+            "minimum": 1,
+            "title": "Object Lapse Minutes",
+            "type": "integer"
           },
           "player_authority": {
             "default": "own_character",
@@ -8223,6 +8249,12 @@
               }
             ],
             "title": "Character Id"
+          },
+          "continues": {
+            "default": false,
+            "description": "#1164 (ADR-258): true on a first speaker's second part, sent after its early-delivered lead (`early_delivery: lead` or `stream`): the same primary continuing, not a new speaker.",
+            "title": "Continues",
+            "type": "boolean"
           },
           "message_part": {
             "title": "Message Part",
@@ -23167,7 +23199,7 @@
           },
           "probe": {
             "default": false,
-            "description": "`true` on a `response_format` probe the endpoint rejected with a 400 (ADR-180, #764): the call was sent and failed, but it decided nothing, so the turn budget refunds it and the call is asked again in the prompt as its first attempt. `turn_report.budget.used` equals the number of `model_calls` entries without it. Absent on every other call.",
+            "description": "`true` on a `response_format` probe the endpoint rejected with a 400 (ADR-180, #764): the call was sent and failed, but it decided nothing, so the turn budget refunds it and the call is asked again in the prompt as its first attempt; also on a streamed call the endpoint refused with a 400 naming `stream` (ADR-261, #1171), which is then sent whole from the same debit. `turn_report.budget.used` equals the number of `model_calls` entries without it. Absent on every other call.",
             "title": "Probe",
             "type": "boolean"
           },
@@ -51229,6 +51261,9 @@
               "null"
             ]
           },
+          "minted": {
+            "type": "boolean"
+          },
           "story_id": {
             "pattern": "^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$",
             "type": "string"
@@ -56370,6 +56405,22 @@
             ],
             "title": "Directive Support"
           },
+          "early_delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "lead",
+                  "stream"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Early Delivery"
+          },
           "illustration_mode": {
             "anyOf": [
               {
@@ -56425,6 +56476,19 @@
               }
             ],
             "title": "Max Primaries"
+          },
+          "object_lapse_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Lapse Minutes"
           },
           "player_authority": {
             "anyOf": [
@@ -56697,6 +56761,24 @@
             "description": "What a pending ephemeral directive (FR-DIRECT-2) licenses in a structured turn's\nverification (#1060; the owner's decision 2026-11-28, default ``support``): under\n``support`` a claim of the actor's rendered beat that shares a content word with a directive\nthe turn carries passes when it is only uncertain (nothing in canon supports or contradicts\nit); under ``selfonly`` only such a claim about the actor itself (its own action or\nposition) does. A contradicted, denied or hallucinated claim is repaired under both, and the\ndirective's content never becomes canon. Read as the turn starts (prospective). No effect\nunder Lite or with verification off. Genesis copies the scenario's\n``story_settings_defaults.directive_support``.",
             "title": "Directive Support"
           },
+          "early_delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "lead",
+                  "stream"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Early delivery of a progressive turn's first speaker (#1164, ADR-258; NFR-PERF-9): under\n``lead`` the first primary's clean leading beats (checked on detection layers (a) and (b),\nnone flagged for extraction, no effects, reschedules, clock effects or skips, and unchanged\nby the State, due-event and perception settlement) commit and are delivered as soon as\ntheir checks pass; the rest of its render is extracted, checked, repaired and settled with\nthem fixed, and commits as a second speaker stage of the same primary (its\n``speaker_delivered`` carries ``continues: true``). ``stream`` (#1158, ADR-261) streams the\nfirst primary's render to the engine and checks each beat as it completes, so a clean\nfirst line can commit before the render ends; consumers still get only checked, committed\nparts. Until #1174 lands ``stream`` behaves exactly as ``lead``. ``off`` commits the first\nprimary as one stage. ``None`` (the default): the story's profile decides, ``lead`` under\nthe Interactive preset with ``delivery = progressive`` and ``off`` otherwise. An explicit\n``lead`` or ``stream`` needs ``delivery = progressive`` (else 422 ``validation_error``,\n``reason: early_delivery_conflict``). No effect under Lite. Prospective.",
+            "title": "Early Delivery"
+          },
           "illustration_mode": {
             "anyOf": [
               {
@@ -56775,6 +56857,21 @@
             "default": null,
             "description": "The most primaries a per-character turn renders (#1110, ADR-232), 1 to 6; ``None`` (the\ndefault): every selected one. Applied after ``primary_selection``, keeping the earliest in\nrequest order; the rest react. A fixed ``primary`` or a request's ``primary`` role\noverride is never cut. No effect under ``combined`` renders or Lite. Prospective.",
             "title": "Max Primaries"
+          },
+          "object_lapse_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How long a small object a turn minted stays tracked (FR-VERIFY-16; #1160, ADR-255), in\nstory minutes on the world clock since its last mention, 1 to 10,080, default 60. A minted\n``item`` or ``other`` that nothing makes important (a name, an owner, a protected or\nsecret fact, an author's directive) lapses once this window passes or once nobody present\nis at the place where it was last mentioned: it drops out of the turn's name index and\nrender context, so a later mention mints a fresh object. Nothing is deleted. No effect\nunder Lite. Genesis copies the scenario's ``story_settings_defaults.object_lapse_minutes``.\nInterpretive: a structured turn's name resolution depends on it (re-checked at commit).",
+            "title": "Object Lapse Minutes"
           },
           "player_authority": {
             "anyOf": [
@@ -85171,7 +85268,7 @@
     },
     "/operations/{operation_id}": {
       "get": {
-        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` (a speaker stage's beats for the read's viewpoint, or the turn's own output viewpoint when the read names none; the follow-up narrator's part, once the turn completed, has `character_id` null), the same parts `GET /operations/{id}/stream` sends. With `wait` (1 to 30 seconds) the read is a long poll: it answers as soon as the turn delivers a part after the `since_delivered`-th (default: as many as when the read began) or ends, or when the wait ends, with `delivered` set for any turn (`[]` for a `whole` turn). 422 `validation_error` for a `wait` outside the range; 503 `too_many_waiters` when this process already holds 200 long polls and streams.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
+        "description": "An operation's kind, status (`in_flight`, `committed`, `abandoned` or `failed`), position (`narrative_turn`, `turn_variant`), the story's `timeline_revision` once it committed, the requesting principal, its timestamps, revalidation `attempts`, `config_revisions`, `origin` (`generated` or `ingested`) and, for an ingested batch, `batch_operation_ids`. A committed Lite turn reports `queued_ms` (its wait in the story's turn queue, null when it was not queued) and `first_call_offset_ms` (from reaching the front to its first model call). A story's `genesis` operation from a scenario carries its full `creation_report` (every entry, deferred item and inactive setting) to a read with `?viewpoint=omniscient` only; otherwise it is null.\n\nA long-running operation names what it was for in `label` and lists its `stages`, each `{name, status, at}` with `status` one of `pending`, `running`, `done`, `failed`, `skipped` (or `partial`, for an erasure's summary regeneration that rewrote only some windows) and `at` null while pending: a story's `genesis` (`validated`, `snapshotted`, `skipped` for a blank story, `materialized`); a rating change's `rating_check` or an edit's `reactivation_check` (`checking`, then `applied`/`reactivated` or `refused`); an `offboarding` (one stage per entity type, in processing order); and an `erasure` (`redacted`, `ledger_written`, `regenerated`, `rebuilt`; a catalog erasure skips the last two). A staged turn (a turn with an effect on a `synchronous` write-capable provider, FR-EXT-16) carries `staged: true` and the label `staged_turn`, with the stages `intent`, `claim`, `outcome`, `completion` and `response`, each also carrying the story's `revision` once it committed; the stage after the last recorded one is `running` while the turn is incomplete, and a turn a discard abandoned shows the rest `skipped`. A progressive turn (`delivery: progressive`) shows one `speaker` stage per primary, then `completion` (the last delivery), `settlement` (its deferred epistemic work, after which the story's slot is free; `failed` when the turn ended `settlement_incomplete`) and `response`. Every other operation has a null `label` and no stages.\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, `budget` and `elapsed_ms` once its report is written (a progressive turn's after its settlement); they are null before that and for every other operation. A progressive turn whose settlement was interrupted (its process stopped) reports `degradation` with `settlement_incomplete`, and its `model_calls`, `budget` and `elapsed_ms` stay null: they were never stored.\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query keys a structured turn's verdict, precondition and blocker lookups recorded, empty results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context only) and, with `?viewpoint=omniscient` only, the `keys` themselves (`subject`, `predicate`, `object`, `holder`, `window`, `result_hash`); otherwise `keys` is null. `read_set` is null for an operation with no read set.\n\nA committed structured turn reports `eval_hooks` to a read with `?viewpoint=omniscient` only (FR-OBS-2): `raw_render_event_ids`, the verification `verdicts`, the `repair_rungs`, `model_calls_by_purpose` and `latency_ms_by_stage`; otherwise it is null.\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` (a speaker stage's beats for the read's viewpoint, or a character turn's own output viewpoint when the read names none; the follow-up narrator's part, once the turn completed, has `character_id` null), the same parts `GET /operations/{id}/stream` sends. An omniscient turn's parts go only to a read naming `?viewpoint=omniscient` (FR-RESP-12: omniscient output is never a default); a read naming no viewpoint gets `delivered: []`, as it gets `result` null. With `wait` (1 to 30 seconds) the read is a long poll: it answers as soon as the turn delivers a part after the `since_delivered`-th (default: as many as when the read began) or ends, or when the wait ends, with `delivered` set for any turn (`[]` for a `whole` turn). 422 `validation_error` for a `wait` outside the range; 503 `too_many_waiters` when this process already holds 200 long polls and streams.\n\nWithin the idempotency result window (default 24 hours) `result` holds the stored response (`status`, `body`) of the operation's `Idempotency-Key`. A result produced for an output viewpoint (a turn) is returned only when `?viewpoint=` names that viewpoint; another named character viewpoint is 409 `idempotency_conflict`. A read naming no viewpoint, or naming `omniscient` for a result produced for a character, gets the operation with `result` null; the omniscient read still gets `eval_hooks` and `read_set.keys`. After the window `result` is absent: the operation is the reference a retry receives. Unknown ids are 404.",
         "operationId": "get_operation",
         "parameters": [
           {
@@ -85330,7 +85427,7 @@
     },
     "/operations/{operation_id}/stream": {
       "get": {
-        "description": "#1115 (ADR-236, ADR-242): a turn's delivery as server-sent events (`text/event-stream`). A progressive turn (`delivery: progressive`) commits each primary as a speaker stage, and each one is sent as it commits: `event: speaker_delivered`, its data a `DeliveredPartBody` (`{character_id, beats, message_part, timeline_revision}`: the stage's beats filtered for the viewpoint, FR-RESP-13, forward-only, so a later beat never re-filters an earlier part). Once the turn completed, the follow-up narrator's beats, if any, are one more part with `character_id` null. Then one ending, after which the stream closes: `event: turn_settled` (a `TurnSettledEvent`: the final `degradation`, `model_calls`, `budget`, `elapsed_ms` and `time_to_first_delivery_ms`, once the turn's slot was given back) or `event: turn_incomplete` (a `TurnIncompleteEvent`: `{reason, delivered}`, for a turn that ended without completing, or an operation that failed). A `whole` turn sends only its ending.\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. A part the viewpoint perceived nothing of is not sent.\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every event is read from committed storage, so reconnecting with `Last-Event-ID` sends the events after that id and then continues live, and a stream opened after the turn ended sends every event and closes. A comment line (`: keep-alive`) is sent after 15 quiet seconds; a stream closes after 600 seconds (reconnect with `Last-Event-ID`). It needs the service credential (invariant 4). 404 for an unknown operation; 503 `too_many_waiters` when this process already holds 200 streams and long polls.",
+        "description": "#1115 (ADR-236, ADR-242): a turn's delivery as server-sent events (`text/event-stream`). A progressive turn (`delivery: progressive`) commits each primary as a speaker stage, and each one is sent as it commits: `event: speaker_delivered`, its data a `DeliveredPartBody` (`{character_id, beats, message_part, timeline_revision}`: the stage's beats filtered for the viewpoint, FR-RESP-13, forward-only, so a later beat never re-filters an earlier part). Once the turn completed, the follow-up narrator's beats, if any, are one more part with `character_id` null. Then one ending, after which the stream closes: `event: turn_settled` (a `TurnSettledEvent`: the final `degradation`, `model_calls`, `budget`, `elapsed_ms` and `time_to_first_delivery_ms`, once the turn's slot was given back) or `event: turn_incomplete` (a `TurnIncompleteEvent`: `{reason, delivered}`, for a turn that ended without completing, or an operation that failed). A `whole` turn sends only its ending.\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's cast; 422 `viewpoint_unresolved` otherwise), else a character turn's own output viewpoint. An omniscient turn's parts are sent only when the read names `?viewpoint=omniscient` (FR-RESP-12: omniscient output is never a default); without a viewpoint its stream sends only its ending, as `GET /operations/{id}` returns `result` null to a read naming none. A part the viewpoint perceived nothing of is not sent.\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every event is read from committed storage, so reconnecting with `Last-Event-ID` sends the events after that id and then continues live, and a stream opened after the turn ended sends every event and closes. A comment line (`: keep-alive`) is sent after 15 quiet seconds; a stream closes after 600 seconds (reconnect with `Last-Event-ID`). It needs the service credential (invariant 4). 404 for an unknown operation; 503 `too_many_waiters` when this process already holds 200 streams and long polls.",
         "operationId": "stream_operation",
         "parameters": [
           {
@@ -92115,6 +92212,7 @@
                           "default_output_viewpoint",
                           "delivery",
                           "directive_support",
+                          "early_delivery",
                           "engine_profile_id",
                           "engine_profile_version_pin",
                           "generation_settings",
@@ -92130,6 +92228,7 @@
                           "max_auto_images_per_turn",
                           "max_model_calls_per_turn",
                           "max_primaries",
+                          "object_lapse_minutes",
                           "player_authority",
                           "player_view",
                           "primary_selection",
@@ -105118,7 +105217,7 @@
         ]
       },
       "patch": {
-        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `primary_selection` (`requested` | `addressed`: under per-character renders, whether every requested character renders, the default, or only those the player's input names or addresses, plus the turn actor, the first requested one when it addresses none; the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn renders, the rest reacting), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), `delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final when it settles, a later beat conflicting with a settled one is the one repaired, the audience filter is forward-only and the message is the unpolished assembly of the parts; default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, `reason: delivery_mode_conflict`), `speculate` (`off` | `on`: under `on` a sequential turn starts the next primary's render while the one before it is checked, and keeps it only when its prompt, rebuilt once that primary settles, is byte-identical; default `off`), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority` and `co_author_knowledge` is prospective: it applies to requests that arrive after the write, never to a turn already running; those four are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
+        "description": "Change the story's settings with a JSON merge patch (RFC 7396): a key present sets that setting and `null` resets it to its default. A story's settings describe the story: `turn_concurrency` (`reject` | `queue`), `turn_queue_max` (1-50; `null`: the deployment's default, 5), `default_output_viewpoint` (`character:<id>` of the cast, never `omniscient`), `regenerate_retry_budget` (0-10), `lite_summary_chunk` (2-200 rows per summary segment), `audit_retention_days` (1-3650; `null`: the deployment's) and `allow_new_arrivals` (whether a director pass, or a render as scene texture, may introduce new arrivals; default `true`), `interaction_mode` (`sequential` | `simultaneous`: how a turn with several primaries renders them; `null`: the scenario's, else `sequential`), `sequence_order` (`request` | `director`: who orders a sequential turn's primaries; `null`: `request`) and `simultaneous_tie_break` (`request_order` | `director` | `state:<name>`: how a simultaneous turn settles conflicting actions; `null`: `request_order`; `state:<name>` names a number State of the story, else 422 `tie_break_state_invalid`), `reactive_interjections` (whether reactive narration may give a reactive character a brief interjection; default `false`), `primary_selection` (`requested` | `addressed`: under per-character renders, whether every requested character renders, the default, or only those the player's input names or addresses, plus the turn actor, the first requested one when it addresses none; the rest react) and `max_primaries` (1-6; `null`: unbounded: the most primaries a turn renders, the rest reacting), `player_view` (`character` | `story`: whether a character viewpoint's output holds only what that character perceived, the audience filter, or every beat; default `character`; a no-op where perception is `none`) and `player_authority` (`own_character` | `co_author`: whether player input describing another character is a request that character resolves or narration of its observable actions, checked against its viewpoint and never its thoughts; default `own_character`; a Lite story gets it as a prompt instruction only) and `co_author_knowledge` (`confirm` | `free`: under `co_author` with per-character partitions, narration presupposing what its character could not know is accepted, with an `implausible_knowledge` notice under `confirm`, the default; no effect otherwise), `directive_support` (`support` | `selfonly`: what a pending ephemeral directive licenses in a structured turn's verification: under `support`, the default, an actor's claim that the directive's words bear on passes when nothing in canon supports or contradicts it; under `selfonly` only such a claim about the actor itself; a contradicted or denied claim is repaired under both, and the directive never becomes canon), `delivery` (`whole` | `progressive`: under `progressive` each primary's beats are final when it settles, a later beat conflicting with a settled one is the one repaired, the audience filter is forward-only and the message is the unpolished assembly of the parts; default `whole`; with `interaction_mode` `simultaneous` it is 422 `validation_error`, `reason: delivery_mode_conflict`), `speculate` (`off` | `on`: under `on` a sequential turn starts the next primary's render while the one before it is checked, and keeps it only when its prompt, rebuilt once that primary settles, is byte-identical; default `off`), `early_delivery` (`off` | `lead` | `stream`: under `lead` a progressive turn's first speaker delivers its clean leading beats as soon as their checks pass, and the rest of its render, once checked, as a second part whose `speaker_delivered` carries `continues: true`; `stream` streams that render to the engine and checks each beat as it completes, so a clean first line can be delivered before the render ends (consumers still get only checked, committed parts); null, the default, is `stream` under the Interactive preset with progressive delivery and `off` otherwise; `lead` or `stream` without `delivery` `progressive` is 422 `validation_error`, `reason: early_delivery_conflict`), `object_lapse_minutes` (an integer from 1 to 10080, default 60: how many story minutes after its last mention a small object a structured turn introduced stops binding, unless it is named, owned, secret, protected or the author's; it also lapses once the scene has moved elsewhere, and a later mention introduces a fresh one), and `ambiguous_retcon_timing` (`include_if_possible` | `ask_author`: how a history rewrite places a correction whose absolute time the clock's anchor cannot decide, included and flagged `timing_uncertain` by default or asked of the author; read when a rewrite is planned), and `backfill_conflict_policy` (`last_mention` | `first_mention` | `ask`: how a backfill settles old text that contradicts itself, the latest or earliest statement canon, or the conflicts listed for the author while the story stays paused; read when a backfill starts), and `prune_policy` (`null`, the default, or `{older_than_days}` from 1 to 3650: the daily pruning run deletes the story's dormant continuations and discarded tails older than that; setting it deletes nothing by itself), and `illustration_mode` (`on_request` | `auto`: under `auto`, each turn queues an image job per illustration point its render marks, Lite included, listed in the respond response's `pending_images`; default `on_request`) with `max_auto_images_per_turn` (an integer from 0 to 4, default 1: how many of a turn's points are queued). An unknown key is 422. The engine's dials are the story's engine profile's, overridden per story with `PATCH /stories/{id}/profile-overrides` (FR-PROF-5): a key that moved there (`generation_settings`, `lite_window_messages`, `lite_summary_max_tokens`, `max_model_calls_per_turn`, `turn_deadline`, `guardrail_retry_budget`) is 422 with `details.reason: superseded` and the profile setting that replaced it in `details.replacement`. `policies` (optional) upserts the story's own policies; an item that would relax a policy refuses the whole request with 422 `cannot_relax` before anything is written.\n\nEvery setting but `default_output_viewpoint`, `allow_new_arrivals`, `player_authority`, `co_author_knowledge` and `object_lapse_minutes` is prospective: it applies to requests that arrive after the write, never to a turn already running; those five are interpretive (a turn in flight is checked against them when it commits). A write that changes something moves the story's `config_revision`. The answer carries the budget the story's next turn plans with (`effective_budget`).",
         "operationId": "update_story_settings",
         "parameters": [
           {

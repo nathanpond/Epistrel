@@ -20,8 +20,9 @@ described this character doing, as requests to comply with or refuse), then ``##
 character keeps its own beliefs; #168, ``steps_contract.j2``), ``## Time`` (#194: time
 advances, ``time`` steps and ``flashback``, when the story runs the world clock;
 ``clock_contract.j2``), ``## What you may state`` (#1106, ADR-230: the standing epistemic
-steer, ``epistemic_steering.j2``; never the narrator's), the beat contract (with automatic illustration, #265, its one fixed
-illustrate instruction), the requested length as a target in words (#464) and, on a guardrail
+steer, ``epistemic_steering.j2``; never the narrator's), the beat contract (with, in the first
+primary's render of a progressive turn under ``early_delivery: lead``, the opener steer, #1167,
+ADR-259; with automatic illustration, #265, its one fixed illustrate instruction), the requested length as a target in words (#464) and, on a guardrail
 regeneration, one constraint line per violated output
 policy (#68). The director's notes never appear here (FR-SCN-11: the narrator's alone). The
 ``user`` block is the player input as the character perceived it (#572: the words it perceived,
@@ -97,6 +98,9 @@ Present but not taking part: {{ present_benched | join(", ") }}; never give them
 {% endif %}
 Answer with typed beats in order: `say` (speech, with its intent: sincere, deceptive, joking or unspecified), `think` (a private thought), `do` (an observable action) and `latent` (a fact of the world that is true but not shown; who may know it goes in its `visibility`, by cast id, and its `holder` is left out: a latent's truth is the world's, not a character's).
 Give at least one `say` or `do`. Declare each factual claim a beat makes as a proposition (subject, relation, object). Name every new character a beat introduces in `introduces`, with an age in whole years.
+{% if opener_instruction %}
+{{ opener_instruction }}
+{% endif %}
 {% if illustrate_instruction %}
 {{ illustrate_instruction }}
 {% endif %}

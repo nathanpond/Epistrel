@@ -5,7 +5,9 @@ before it is checked, and keeps it only when its prompt, rebuilt once that prima
 byte-identical. Each replay runs on a fresh database under the stub, once with the setting off
 and once forced on (``_forced``), and the determinism comparator compares the two, the
 speculation's own traces aside (``unspeculated``: ``turn_report.multi.speculation``, the calls
-marked ``stage: speculation`` and their count in ``budget``):
+marked ``stage: speculation`` and their count in ``budget``) and wall-clock timings (``untimed``:
+``multi.lead``'s ``first_beat_ms`` and ``ttft_ms`` under ``early_delivery = stream``, #1213 item
+4):
 
 - ``test_m12_1117_adopted``: Bobby's beat is accepted as it is, so Jenni's speculative render is
   adopted (one render call for her, its prompt the one the sequential path sends) and the turn
@@ -24,11 +26,29 @@ marked ``stage: speculation`` and their count in ``budget``):
   player's input, with the first stage) then read from the working memory as well as ``## Just
   now``; the speculation read them so too, so it is adopted and the turn is identical to
   ``off``. ``test_m12_1117_progressive_repaired`` is its complement (a repaired line discards).
+  #1213 item 4 (#1117): both also run under ``early_delivery = stream`` (the Interactive
+  default, ADR-265), the first render streamed, with the same outcome.
 - ``test_m12_1117_progressive_deadline``: the deadline passing after Bobby's stage stops the turn
   (``progressive.Stopped``) with Jenni's speculative render in flight: it is cancelled, resolved
   as discarded with its calls counted as ``speculation``, and nothing renders after it.
 - ``test_m12_1117_settings``: ``speculate`` reads, writes and resets through ``PATCH
   /settings``; an unknown value is 422.
+- ``test_m12_1117_guard_changed`` (#1150): Jenni's prompt is unchanged but the guard context her
+  speculative output check read is not the settled one on what the gate reads (a cast member's
+  presence or age, in the context it gated with or in its draft's): ``same_guard`` refuses it,
+  the speculation is discarded and the turn is identical to ``off``. Complement: a change the
+  gate does not read (``elapsed_minutes`` short of a year, as a progressive stage's clock
+  advance makes) is adopted.
+- ``test_m12_1117_read_set_changed`` (#1150): Jenni's prompt is unchanged but a key her
+  speculative context read answers otherwise than the same key in the turn's read set:
+  ``consistent`` refuses it, the speculation is discarded and the turn is identical to ``off``.
+
+Both #1150 tests skew the speculation's own reads through a ``Speculation`` subclass
+(``_skewed``) rather than a story: a stage that changes what the gate or a read-set key reads
+also reaches Jenni's prompt in every story the stub can script (presence and location show in
+the scene, an age only moves with the clock, a key's rows are the context's), so the prompt hash
+already discards it. The skew leaves the prompt byte-identical, so only the check under test
+can refuse the speculation; adoption itself runs as in the turn.
 """
 
 from __future__ import annotations
@@ -37,6 +57,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -45,8 +66,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from epistrel.config import Settings
 from epistrel.core.db import make_engine
 from epistrel.core.events.operation import Operation
+from epistrel.core.readset import QueryKey, StructuredReadSet
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.metrics import sample
+from epistrel.orchestrator.policies.age import CastMember
+from epistrel.orchestrator.policies.store import GuardContext
 from epistrel.orchestrator.structured import speculation
 from epistrel.testing.determinism import Normalizer, differences, state
 from tests import multi_support as ms
@@ -131,6 +155,28 @@ def _without(found: Any, calls: list[dict[str, Any]]) -> Any:
             budget["used"] -= by_kind.pop(SPECULATION, 0)
         else:
             budget["used"] -= sum(1 for c in calls if c["purpose"] != "embedding")
+    return out
+
+
+TIMINGS = ("first_beat_ms", "ttft_ms")
+"""#1177: ``multi.lead``'s wall-clock timings under ``early_delivery = stream``."""
+
+
+def untimed(found: Any) -> Any:
+    """#1213 item 4 (#1117): ``found`` with each ``multi.lead`` timing (``TIMINGS``) that is set
+    replaced by a mark, so two runs compare equal when their streams' clocks differ; a timing
+    that is null on one side and set on the other still differs."""
+    if isinstance(found, list):
+        return [untimed(item) for item in found]
+    if not isinstance(found, dict):
+        return found
+    out = {k: untimed(v) for k, v in found.items()}
+    multi = out.get("multi")
+    lead = multi.get("lead") if isinstance(multi, dict) else None
+    if isinstance(lead, dict):
+        for key in TIMINGS:
+            if lead.get(key) is not None:
+                lead[key] = "«ms»"
     return out
 
 
@@ -223,9 +269,17 @@ async def _compare(
         pg_url, monkeypatch, on=True, script=script, story=story, **room
     )
     assert SPECULATION not in off_report["multi"]
-    assert differences(unspeculated(off_answers), unspeculated(on_answers)) == []
+    if story is not None and story.get("early_delivery") == "stream":
+        # #1213 item 4: the first render streamed in both runs, so the timings were set.
+        for report in (off_report, on_report):
+            assert report["multi"]["lead"]["stream"] == "used", report["multi"]["lead"]
+            assert all(report["multi"]["lead"][key] is not None for key in TIMINGS)
+    assert differences(untimed(unspeculated(off_answers)), untimed(unspeculated(on_answers))) == []
     wasted = _speculative(on_answers, [])
-    assert differences(masked(off_state), masked(unspeculated(on_state, wasted))) == []
+    assert (
+        differences(masked(untimed(off_state)), masked(untimed(unspeculated(on_state, wasted))))
+        == []
+    )
     found = _reports(on_report, [])
     assert len(found) == 1, on_report["multi"]
     return found[0], off_calls, on_calls
@@ -354,6 +408,9 @@ async def test_m12_1117_settings(
 # -- with progressive delivery (#1113) -----------------------------------------------------------
 
 PROGRESSIVE = {"delivery": "progressive"}
+STREAMED = {**PROGRESSIVE, "early_delivery": "stream"}
+"""#1213 item 4: progressive with the first render streamed (the Interactive default)."""
+EARLY = pytest.mark.parametrize("story", [PROGRESSIVE, STREAMED], ids=["off", "stream"])
 
 
 def _section(prompt: str, title: str) -> str:
@@ -362,10 +419,13 @@ def _section(prompt: str, title: str) -> str:
     return rest.split("\n## ", 1)[0]
 
 
-async def test_m12_1117_progressive_adopted(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@EARLY
+async def test_m12_1117_progressive_adopted(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, story: dict[str, Any]
+) -> None:
     """See the module docstring."""
     adopted = sample("epistrel_speculation_total", outcome="adopted")
-    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted, PROGRESSIVE)
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted, story)
     assert found["started"] == 1
     assert found["adopted"] == 1
     assert found["discarded"] == 0
@@ -379,9 +439,12 @@ async def test_m12_1117_progressive_adopted(pg_url: str, monkeypatch: pytest.Mon
     assert ASKS in _section(prompt, "Just now")
 
 
-async def test_m12_1117_progressive_repaired(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@EARLY
+async def test_m12_1117_progressive_repaired(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, story: dict[str, Any]
+) -> None:
     """See the module docstring."""
-    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _contradicted, PROGRESSIVE)
+    found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _contradicted, story)
     assert found["started"] == 1
     assert found["adopted"] == 0
     assert found["discarded"] == 1
@@ -468,3 +531,138 @@ async def test_m12_1117_progressive_deadline(
         # it); the sequential path never rendered her.
         assert ms.render_prompts(stub, "Jenni") == []
         assert ANSWERS not in [b["text"] for b in found["beats"]]
+
+
+# -- a guard context or a read-set key the settled path reads otherwise (#1150) ------------------
+
+GuardSkew = Callable[[GuardContext], GuardContext]
+
+
+def _last_member(change: Callable[[Any], Any]) -> GuardSkew:
+    """A guard context with ``change`` applied to its last cast member."""
+
+    def skew(context: GuardContext) -> GuardContext:
+        *rest, last = context.cast
+        return replace(context, cast=(*rest, change(last)))
+
+    return skew
+
+
+ABSENT = _last_member(lambda m: replace(m, present=not m.present))
+OLDER = _last_member(lambda m: replace(m, true_age=m.true_age + 1))
+LATER = _last_member(lambda m: replace(m, elapsed_minutes=m.elapsed_minutes + 5))
+"""Five minutes on the clock: no birthday, so the gate reads the same age."""
+
+
+class _Skewed(list[Any]):
+    """A speculation's draft guard contexts, each skewed as it is added."""
+
+    def __init__(self, skew: GuardSkew) -> None:
+        super().__init__()
+        self.skew = skew
+
+    def append(self, item: Any) -> None:
+        super().append(self.skew(item) if isinstance(item, GuardContext) else item)
+
+
+class _SkewedReadSet(StructuredReadSet):
+    """A speculation's read set whose every key answers otherwise (consistently, so a repeated
+    lookup within its attempt still dedupes)."""
+
+    def record(self, key: QueryKey) -> QueryKey:
+        return super().record(key.model_copy(update={"result_hash": f"x{key.result_hash}"}))
+
+
+@contextmanager
+def _skewed(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    context: GuardSkew | None = None,
+    draft: GuardSkew | None = None,
+    keys: bool = False,
+) -> Iterator[list[speculation.Speculation]]:
+    """Every speculation started reads its gate's guard context (``context``), its draft's
+    (``draft``) or its read-set keys (``keys``) skewed; its prompt is untouched. Yields the
+    speculations made."""
+    made: list[speculation.Speculation] = []
+
+    class Skewed(speculation.Speculation):
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "context" and context is not None and isinstance(value, GuardContext):
+                value = context(value)
+            elif name == "guards" and draft is not None:
+                value = _Skewed(draft)
+            elif name == "read_set" and keys:
+                value = _SkewedReadSet()
+            super().__setattr__(name, value)
+            if name == "primary_id":
+                made.append(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(speculation, "Speculation", Skewed)
+        yield made
+
+
+def _gated_differently(skew: GuardSkew) -> bool:
+    """Whether ``skew`` changes what an output gate reads of a guard context."""
+    member = CastMember(character_id="c", ordinal=1, true_age=40)
+    context = GuardContext(policies=(), cast=(member,), threshold=18)
+    return bool(speculation._gated(skew(context)) != speculation._gated(context))
+
+
+@pytest.mark.parametrize(
+    ("where", "skew", "adopted"),
+    [
+        ("context", ABSENT, False),
+        ("context", OLDER, False),
+        ("draft", ABSENT, False),
+        ("draft", OLDER, False),
+        ("context", LATER, True),
+    ],
+    ids=["context-presence", "context-age", "draft-presence", "draft-age", "clock-only"],
+)
+async def test_m12_1117_guard_changed(
+    pg_url: str, monkeypatch: pytest.MonkeyPatch, where: str, skew: GuardSkew, adopted: bool
+) -> None:
+    """See the module docstring."""
+    assert _gated_differently(skew) is not adopted
+    outcome = "adopted" if adopted else "discarded"
+    before = sample("epistrel_speculation_total", outcome=outcome)
+    gate, draft = (skew, None) if where == "context" else (None, skew)
+    with _skewed(monkeypatch, context=gate, draft=draft) as made:
+        found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted)
+    assert len(made) == 1
+    spec = made[0]
+    assert spec.granted
+    skewed = spec.context if where == "context" else spec.guards[0]
+    assert isinstance(skewed, GuardContext)
+    assert found["started"] == 1
+    assert found["adopted"] == int(adopted)
+    assert found["discarded"] == int(not adopted)
+    assert sample("epistrel_speculation_total", outcome=outcome) == before + 1
+    # The speculative prompt was the sequential path's: only the guard context refused it.
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == 1
+    assert len(on_jenni) == (1 if adopted else 2)
+    for call in on_jenni:
+        assert [m.content for m in call.messages] == [m.content for m in off_jenni[0].messages]
+
+
+async def test_m12_1117_read_set_changed(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """See the module docstring."""
+    discarded = sample("epistrel_speculation_total", outcome="discarded")
+    with _skewed(monkeypatch, keys=True) as made:
+        found, off_calls, on_calls = await _compare(pg_url, monkeypatch, _accepted)
+    assert len(made) == 1
+    keys = made[0].read_set.keys
+    assert keys  # its context read keyed lookups, each answering otherwise
+    assert all(k.result_hash.startswith("x") for k in keys.values())
+    assert found["started"] == 1
+    assert found["adopted"] == 0
+    assert found["discarded"] == 1
+    assert sample("epistrel_speculation_total", outcome="discarded") == discarded + 1
+    off_jenni, on_jenni = _jenni_renders(off_calls), _jenni_renders(on_calls)
+    assert len(off_jenni) == 1
+    assert len(on_jenni) == 2  # the discarded speculation, then the sequential render
+    for call in on_jenni:
+        assert [m.content for m in call.messages] == [m.content for m in off_jenni[0].messages]

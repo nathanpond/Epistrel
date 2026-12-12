@@ -19,6 +19,7 @@ renderer by name gets its id; and a failed render's structural errors become con
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -29,6 +30,8 @@ from epistrel.orchestrator.models.adapter import ModelParams
 from epistrel.orchestrator.models.errors import ModelUnavailable
 from epistrel.orchestrator.models.registry import GenerationInputs
 from epistrel.orchestrator.models.structured import Uncertain, UncertainReason, parse
+from epistrel.orchestrator.structured import copies
+from epistrel.orchestrator.structured.pipeline import _beats_of
 from epistrel.orchestrator.structured.render import (
     FOREIGN_ACTOR,
     FOREIGN_ACTOR_CORRECTION,
@@ -196,3 +199,32 @@ async def test_a_structural_failure_is_still_invalid_structure() -> None:
     cut = await _render("budget_exhausted", 1, ["it is not valid JSON (Expecting value)"])
     assert cut.reason == INVALID_STRUCTURE
     assert cut.details["structural_errors"] == ["it is not valid JSON (Expecting value)"]
+
+
+def test_a_character_render_holds_one_speaker_so_no_copy_is_found_in_it() -> None:
+    """#1217 (ADR-273): a character render's beats as the turn holds them
+    (``pipeline._beats_of``) all carry the rendering character's id, whatever the answer's
+    ``actor_character_id`` said (a foreign beat was dropped; a character render returns no
+    narration, and the narrator's beats carry none). So
+    ``copies.find`` reads no copy within one render: the lead, the first render's beats, never
+    held a copy, and ``find_lead`` checks none. Complement: the same sentence as another
+    speaker's beat is a copy."""
+    line = "The river rises before the grey dawn comes."
+    answer = json.dumps(
+        {
+            "beats": [
+                {"kind": "say", "text": line},
+                {"kind": "say", "text": line, "actor_character_id": "Jasper"},
+                {"kind": "do", "text": line, "actor_character_id": "c2"},
+                {"kind": "say", "text": line, "actor_character_id": "c1"},
+            ]
+        }
+    )
+    found = parse(answer, _host(), frozenset({FOREIGN_ACTOR}))
+    assert isinstance(found, RenderedBeats)
+    assert found.foreign_beats_dropped == 1
+    beats, _ = _beats_of(found, start=2, actor="c1", narrator=False)
+    assert [b.character_id for b in beats] == ["c1", "c1", "c1"]
+    assert all(not copies.find(b, beats) for b in beats)
+    other = replace(beats[0], character_id="c2")
+    assert copies.find(beats[1], [other, *beats[1:]])

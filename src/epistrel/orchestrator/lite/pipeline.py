@@ -238,7 +238,12 @@ class TurnTiming:
     def since_acceptance_ms(self) -> int:
         """#1115 (NFR-PERF-9): the time since the request was accepted: its wait in the queue
         and the time since it reached the front."""
-        return (self.queued_ms or 0) + max(0, round((time.monotonic() - self.front) * 1000))
+        return self.acceptance_ms_at(time.monotonic())
+
+    def acceptance_ms_at(self, mark: float) -> int:
+        """#1177: the time from the request's acceptance to ``mark`` (``time.monotonic()``),
+        counted as ``since_acceptance_ms`` counts it."""
+        return (self.queued_ms or 0) + max(0, round((mark - self.front) * 1000))
 
     def observe(self, calls: CallLog) -> None:
         """Record the committed turn's stages (``commit`` is the ``Operation``'s own)."""

@@ -284,6 +284,25 @@ Speculate = Literal["off", "on"]
 when its prompt, rebuilt once that primary settles, is byte-identical."""
 DEFAULT_SPECULATE: Speculate = "off"
 SPECULATE_ON: Speculate = "on"
+EarlyDelivery = Literal["off", "lead", "stream"]
+"""#1164 (ADR-258): early delivery of a progressive turn's first speaker. ``off``: the first
+primary commits as one stage once its whole render settled (the behaviour before ADR-258);
+``lead``: its clean leading beats (``orchestrator.structured.progressive.lead_prefix``) commit
+and are delivered before the rest of the render is extracted, and the rest commits as a second
+speaker stage of the same primary; ``stream`` (#1158, ADR-261): the first primary's render
+streams to the engine, and each beat is checked as it completes and may commit before the
+render ends (#1174). Null resolves to ``stream`` under the Interactive preset with
+progressive delivery (ADR-265) and to ``off`` otherwise
+(``orchestrator.structured.progressive.early_delivery_of``)."""
+EARLY_DELIVERY_OFF: EarlyDelivery = "off"
+EARLY_DELIVERY_LEAD: EarlyDelivery = "lead"
+EARLY_DELIVERY_STREAM: EarlyDelivery = "stream"
+EARLY_DELIVERY_EARLY: frozenset[str] = frozenset({EARLY_DELIVERY_LEAD, EARLY_DELIVERY_STREAM})
+"""The values that deliver part of the first primary before its render settles, so need
+``delivery = progressive``: ``lead`` (ADR-258) and ``stream`` (ADR-261)."""
+EARLY_DELIVERY_CONFLICT = "early_delivery_conflict"
+"""#1164 (ADR-258): the 422 reason for ``early_delivery`` ``lead`` (or ``stream``, #1173,
+ADR-261) without ``delivery = progressive``."""
 MAX_PRIMARIES_LIMIT = 6
 """The most primaries one structured turn renders (``orchestrator.structured.multi``), and so
 the highest ``max_primaries``."""
@@ -293,6 +312,10 @@ IllustrationMode = Literal["on_request", "auto"]
 DEFAULT_ILLUSTRATION_MODE: IllustrationMode = "on_request"
 DEFAULT_MAX_AUTO_IMAGES_PER_TURN = 1
 MAX_AUTO_IMAGES_PER_TURN_LIMIT = 4
+DEFAULT_OBJECT_LAPSE_MINUTES = 60
+OBJECT_LAPSE_MINUTES_LIMIT = 10_080
+"""FR-VERIFY-16 (#1160, ADR-255): a minted scene object's lapse window, in story minutes, 1 to
+10,080 (a week); the owner's default is an hour."""
 TIE_BREAK_PATTERN = r"^(request_order|director|state:[a-z][a-z0-9_]{0,63})$"
 """FR-MULTI-8 (#175): a ``simultaneous`` turn's tie-break, ``request_order`` (the earlier-named
 primary's action stands), ``director`` (one narrator call chooses) or ``state:<name>`` (#188: a
@@ -524,6 +547,22 @@ class StorySettings(BaseModel):
     renders each primary after the one before it settles. No effect in a ``simultaneous``
     turn, with one primary, or under Lite. Prospective."""
 
+    early_delivery: Annotated[EarlyDelivery | None, PROSPECTIVE] = None
+    """Early delivery of a progressive turn's first speaker (#1164, ADR-258; NFR-PERF-9): under
+    ``lead`` the first primary's clean leading beats (checked on detection layers (a) and (b),
+    none flagged for extraction, no effects, reschedules, clock effects or skips, and unchanged
+    by the State, due-event and perception settlement) commit and are delivered as soon as
+    their checks pass; the rest of its render is extracted, checked, repaired and settled with
+    them fixed, and commits as a second speaker stage of the same primary (its
+    ``speaker_delivered`` carries ``continues: true``). ``stream`` (#1158, ADR-261) streams the
+    first primary's render to the engine and checks each beat as it completes, so a clean
+    first line can commit before the render ends; consumers still get only checked, committed
+    parts. Until #1174 lands ``stream`` behaves exactly as ``lead``. ``off`` commits the first
+    primary as one stage. ``None`` (the default): the story's profile decides, ``lead`` under
+    the Interactive preset with ``delivery = progressive`` and ``off`` otherwise. An explicit
+    ``lead`` or ``stream`` needs ``delivery = progressive`` (else 422 ``validation_error``,
+    ``reason: early_delivery_conflict``). No effect under Lite. Prospective."""
+
     player_view: Annotated[PlayerView, PROSPECTIVE] = DEFAULT_PLAYER_VIEW
     """What a character viewpoint's output holds where perception is on (FR-RESP-13; #177, the
     owner's round-two decision): ``character`` (the default) applies the audience filter, so a
@@ -584,6 +623,18 @@ class StorySettings(BaseModel):
     under Lite or with verification off. Genesis copies the scenario's
     ``story_settings_defaults.directive_support``."""
 
+    object_lapse_minutes: Annotated[StrictInt, INTERPRETIVE] = Field(
+        default=DEFAULT_OBJECT_LAPSE_MINUTES, ge=1, le=OBJECT_LAPSE_MINUTES_LIMIT
+    )
+    """How long a small object a turn minted stays tracked (FR-VERIFY-16; #1160, ADR-255), in
+    story minutes on the world clock since its last mention, 1 to 10,080, default 60. A minted
+    ``item`` or ``other`` that nothing makes important (a name, an owner, a protected or
+    secret fact, an author's directive) lapses once this window passes or once nobody present
+    is at the place where it was last mentioned: it drops out of the turn's name index and
+    render context, so a later mention mints a fresh object. Nothing is deleted. No effect
+    under Lite. Genesis copies the scenario's ``story_settings_defaults.object_lapse_minutes``.
+    Interpretive: a structured turn's name resolution depends on it (re-checked at commit)."""
+
     illustration_mode: Annotated[IllustrationMode, PROSPECTIVE] = DEFAULT_ILLUSTRATION_MODE
     """Automatic illustration (FR-IMG-6; #265): ``on_request`` (the default) makes a story image
     only when the consumer asks; ``auto`` also queues one image job per illustration point a
@@ -610,6 +661,14 @@ class StorySettings(BaseModel):
             raise PydanticCustomError(
                 DELIVERY_MODE_CONFLICT,
                 "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        if self.early_delivery in EARLY_DELIVERY_EARLY and self.delivery != PROGRESSIVE_DELIVERY:
+            # #1164 (ADR-258), #1173 (ADR-261): only a progressive turn delivers before it
+            # completes.
+            raise PydanticCustomError(
+                EARLY_DELIVERY_CONFLICT,
+                "early_delivery {value} needs delivery 'progressive'",
+                {"value": repr(self.early_delivery)},
             )
         return self
 

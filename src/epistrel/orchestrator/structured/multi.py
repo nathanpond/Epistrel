@@ -493,6 +493,11 @@ class MultiReport:
     """#1117 (ADR-240): ``{started, adopted, discarded, latency_ms}`` of a sequential turn
     with several primaries under ``speculate = on`` (``None``: ``off``, whose report carries no
     ``speculation`` key, as before #1117)."""
+    lead: dict[str, Any] | None = None
+    """#1164 (ADR-258): ``{delivered, beats, stop}`` of a progressive turn under
+    ``early_delivery = lead``: whether its first speaker's leading beats were delivered early,
+    how many, and the code that ended the lead (``None``: ``off``, whose report carries no
+    ``lead`` key)."""
 
     def report(self) -> dict[str, Any]:
         if self.mode == SIMULTANEOUS:
@@ -522,6 +527,7 @@ class MultiReport:
             **selection,
             **({} if self.parts is None else {"delivery": "progressive", "parts": self.parts}),
             **({} if self.speculation is None else {"speculation": dict(self.speculation)}),
+            **({} if self.lead is None else {"lead": dict(self.lead)}),
         }
 
 

@@ -7,6 +7,10 @@ consumer purpose call on the stub adapter.
   ``turn_deadline_exceeded`` whose ``details`` carry ``elapsed_ms``, ``model_calls`` (the cut
   call, ``timeout``), ``deadline_s`` and the ``stage`` that was running (``render``). Nothing is
   written. Complement: with no latency the same turn answers 200.
+
+On a loaded host the work before the render can outlast the deadline itself, so the deadline
+passes before the call is dispatched: the turn is the same 504, with no call in ``model_calls``
+(``_cut_call``: the cut call is required only once the stub was entered).
 - ``test_a_provider_failure_stays_503``: a stub that raises a connection error under the same
   deadline is 503 ``model_unavailable`` (``reason: connection``), never the 504.
 - ``test_a_structured_turn_past_its_deadline_is_504``: the same on a structured story; the
@@ -50,6 +54,20 @@ def _deadline_error(response: httpx.Response, deadline_s: float) -> dict[str, An
     return details
 
 
+def _cut_call(details: dict[str, Any], stub: Any, purpose: str) -> list[tuple[str, str]]:
+    """``details["model_calls"]`` as ``(purpose, outcome)``, checked against what the stub saw:
+    once the stub was entered for ``purpose``, the last call is the one the deadline cut
+    (``timeout``); if the deadline passed before that call was dispatched (#1203: a loaded
+    host), no call of ``purpose`` answered."""
+    calls = [(c["purpose"], c["outcome"]) for c in details["model_calls"]]
+    if any(c.purpose == purpose for c in stub.calls):
+        assert calls, details
+        assert calls[-1][1] == "timeout", calls
+    else:
+        assert all(outcome == "timeout" for p, outcome in calls if p == purpose), calls
+    return calls
+
+
 async def _revision(client: httpx.AsyncClient, story: str) -> int:
     found = await client.get(f"/stories/{story}", headers=WRITE)
     assert found.status_code == 200, found.text
@@ -68,9 +86,9 @@ async def test_a_turn_past_its_deadline_is_504(
         late = await respond(client, story, body(actor, "Hello?", budget={"deadline_s": 0.5}))
         details = _deadline_error(late, 0.5)
         assert details["stage"] == "render"
-        assert [(c["purpose"], c["outcome"]) for c in details["model_calls"]] == [
-            ("generation", "timeout")
-        ]
+        cut = _cut_call(details, stub, "generation")
+        # The cut generation, or (the deadline passed before it was dispatched) no call at all.
+        assert cut in ([("generation", "timeout")], []), cut
         assert await _revision(client, story) == before  # nothing was written
 
         # Complement: the same turn with a model inside the deadline answers.
@@ -105,7 +123,7 @@ async def test_a_structured_turn_past_its_deadline_is_504(
         late = await respond(client, story, body(ids["Wren"], "Hello?"))
         details = _deadline_error(late, 1)
         assert details["stage"] in {"render", "narrator"}
-        assert details["model_calls"][-1]["outcome"] == "timeout"
+        _cut_call(details, stub, "generation")
 
 
 async def test_a_purpose_call_past_its_deadline_is_504(
@@ -125,6 +143,7 @@ async def test_a_purpose_call_past_its_deadline_is_504(
         details = _deadline_error(late, 0.3)
         assert details["stage"] == name  # the purpose's own call
         assert details["purpose"] == name
+        assert _cut_call(details, stub, name) in ([(name, "timeout")], [])
 
         # Complement: a model that fails is the provider's 503, whatever the deadline.
         stub.reset()

@@ -215,6 +215,102 @@ EPISTREL_TEST_PERF_HOST=local-mac uv run pytest tests/perf/test_p_12.py -k bench
 - With `incomplete` renders (a `say` that declares no proposition), gated extraction reads each render before its speaker settles. The first delivery then waits on two calls (render and `extraction_backstop`), and the gaps double.
 - Under `whole` the first delivery is the finished response. The one-primary rows sit above Phase 0 because of the host load. On the CI-default run on the same host (1.0 s per call, 3 turns), the same rows were 7.8 s (`whole`) and 2.5 s (`progressive`), and the three-primary progressive first delivery was 2.6 s.
 - The paid run on `claude-haiku-5-5` (`test_p_12__haiku`, `live_model`) is reported on #1130.
+- Since #1164 (ADR-258) the Interactive preset delivers the first speaker's clean lead before its render's extraction (`early_delivery: lead`). The rows above predate it. Each P-12 season now records how many measured turns delivered a lead (`leads` in the JSON, "Leads delivered" on the scenarios page); the benchmark's `complete` renders are one `say` each, so a lead there is the whole render and the figures do not move.
+- Since #1167 (ADR-259) the first speaker's render under `early_delivery: lead` asks for a short, plain opening `say` or `do`, with first mentions of people not in the scene, possessions and handovers, amounts and times left to later beats, so the first beat is less often flagged for extraction and can lead. Before it (the multi-scenario run on 5170603c, 2026-12-08), 8 of 20 measured turns had their first beat flagged (median first delivery about 5.7 s) against about 2.9 s for the 8 that delivered a lead. The benchmark's scripted renders are unchanged by it.
+
+**Paid runs on `claude-haiku-5-5`** (`test_p_12__haiku`; Interactive, `delivery: progressive`, three primaries, 1 warm-up then 10 measured turns, api.anthropic.com from the same Mac; embeddings on the stub). NFR-PERF-9 is measured here, not CI-gated.
+
+| Date | Commit | First delivery p50 / p90 (ms) | Gap mean (ms) | Total p50 / p90 (ms) | Input / output tokens | USD | NFR-PERF-9 |
+|---|---|---|---|---|---|---|---|
+| 2026-12-05 | `69052e32` + #1130 | 7,566 / 13,130 | 6,644 | 26,108 / 35,763 | ≈520k / — | 0.06 | miss |
+| 2026-12-06 | `9b4609de` + #1137 harness | 4,263 / 6,780 | 5,663 | 19,574 / 21,439 | 537,138 / 22,664 | 0.065 | miss |
+| 2026-12-06 | `9b4609de` + #1137 harness | 5,002 / 8,040 | 6,474 | 20,351 / 23,355 | 549,757 / 26,623 | 0.068 | miss |
+| 2026-12-06 | round 26 + #1137 declaration steer (reverted) | 5,456 / 7,617 | 6,210 | 21,683 / 27,271 | 488,455 / 22,309 | 0.064 | miss |
+| 2026-12-07 | `0b884efa` (ADR-248 gate) | 3,532 / 5,865 | 4,266 | 13,982 / 21,262 | 446,674 / 14,865 | 0.052 | miss (by 32 ms) |
+| 2026-12-07 | `0b884efa` (ADR-248 gate), second run | 4,720 / 5,837 | 5,607 | 19,123 / 24,633 | 524,813 / 22,028 | 0.064 | miss |
+| 2026-12-07 | ADR-248 gate, captured run | 4,972 / 8,635 | — | — | — | 0.062 | miss |
+| 2026-12-07 | `bd35ad45` (ADR-249 detector) | 4,991 / 7,241 | 5,586 | 19,812 / 20,929 | 559,915 / 19,102 | 0.066 | miss |
+| 2026-12-07 | `3b7cd29a` (ADR-249 + idiom fix) | 4,626 / 8,179 | 3,846 | 13,555 / 17,906 | 474,062 / 14,567 | 0.055 | miss |
+| 2026-12-07 | `15e8a8fe` (ADR-250) | 4,726 / 8,610 | 4,380 | 15,867 / 22,483 | 530,493 / 19,056 | 0.063 | miss |
+| 2026-12-07 | `08443fbd` (ADR-251) | 3,051 / 4,797 | 3,511 | 12,798 / 16,385 | 466,600 / 14,864 | 0.054 | meets |
+| 2026-12-07 | `795fa4e1` (ADR-251, confirm 1) | 4,089 / 6,515 | 5,211 | 12,500 / 27,704 | 565,190 / 19,467 | 0.066 | miss |
+| 2026-12-07 | `795fa4e1` (ADR-251, confirm 2) | 3,195 / 5,042 | 5,961 | 17,143 / 21,930 | 670,537 / 21,976 | 0.078 | meets |
+| 2026-12-07 | `milestone/m12-round29` (#1160 lapse; 3 seasons, 30 turns pooled) | 6,011 / 8,974 | — | — | — | 0.212 | miss |
+
+What the first delivery waits on (#1137; the two 2026-12-06 runs, 20 turns; each turn's calls are timed from the request in `build/perf/p_12_haiku.json`, `season.turn_traces`):
+
+| Before the first delivery | Turns | p50 / p90 (ms) |
+|---|---|---|
+| First speaker's render (`generation`, ≈12k input and ≈260 output tokens) | 20 / 20 | 2,307 / 3,525 |
+| Gated `extraction_backstop` of that render | 20 / 20 | 1,527 per call (2,170 / 3,158 per turn in the second run) |
+| A repair `regeneration` of the first speaker, then its extraction again | 4 / 20 | +1,276 per regeneration, plus an extraction |
+| `entailment` | 1 / 20 | 864 |
+| The engine's own time (no model call; 345 ms of it before the render starts) | 20 / 20 | 700 / 917 |
+
+- The first speaker never waits on a later speaker's call: next-speaker speculation is off in this scenario and no other call starts before the first delivery.
+- Gated extraction read the first speaker's render on every turn. The flags were real, not a gate misfiring: the `say` names another present character it declares nothing about (`uncovered_mention`, #478: "Corin spilled wine on the mayor"), or names a possession (`possession`), and a `do` declares no proposition (`incomplete`). Haiku's declared propositions often name things the story does not hold ("the gala", "a glass of champagne"), which leave them `unresolved_entity`, so they cover no mention. Haiku also writes stage directions inside `say` beats.
+- Across the 20 turns, render plus the engine's time alone is a p50 of 2,815 ms (p90 3,995). Without the extraction call (and the regenerations kept) it is 2,819 / 4,682. Render plus extraction alone (about 3.8 s at the medians) is already over 3.5 s, so the bound cannot be met by trimming engine time while the first delivery waits on extraction. That is a verification trade-off, left to the owner on #1137.
+- A render steer was tried (owner's choice on #1137, 2026-12-06): the character render asked for a proposition for what a beat claims about a character, place or possession it names, in speech as in action, and for actions to go in `do` beats. It did not change the gate: on the third run gated extraction still read the first speaker's render on 10 of 10 turns (63 extractions over the season's renders: 32 `uncovered_mention`, 29 `incomplete`, 17 `possession`, 17 `transfer`), and the first delivery was a p50 of 5,456 ms. The steer was reverted.
+- ADR-248 (owner's choice on #1137, 2026-12-06) narrowed the gate: a name said to its hearer and a non-person mention no longer flag, and a `do` beat is never `incomplete`. On the 2026-12-07 run no first-speaker beat flagged `uncovered_mention`, a vocative or a gesture; the first speaker's render still went to gated extraction on 9 of 10 turns, each time because its `say` beat declared no proposition (`incomplete`). The extraction call itself got shorter (p50 about 0.8 s against 1.4 to 1.8 s), and the first delivery's p50 fell from 4.3 to 5.5 s to 3,532 ms. One turn (12.2 s) regenerated the render and extracted twice. A second run the same day (owner's choice) missed at 4,720 ms: the first speaker's render went to extraction on 9 of 10 turns again, now mostly for a `possession` hit in its `say` beat (8 turns) and an uncovered person mention (2), with `incomplete` on none of the first speaker's beats. Which flag fires varies with what Haiku writes from run to run; the narrowed gate removed the flags no declaration could satisfy, and what remains is the risk categories doing their job. A captured run that day showed the risk categories were mostly an ownership verb on a prop the story did not track ("lifts her glass") or an idiom ("holds Wren's gaze"). ADR-249 (owner's choice) mints the prop on first mention and lets an idiom claim nothing, and a risk claim the detector checked no longer sends its beat to extraction. Its run (`bd35ad45`) still missed at 4,991 ms: one idiom form the rule did not cover ("her chin lifting", fixed after the run) flagged 8 of 10 turns, and the rest were a person named in speech and a `say` that declared nothing, the two flags the owner kept. With the idiom fix (`3b7cd29a`) no ownership hit flagged the first speaker; extraction still ran before the first delivery on 10 of 10 turns, on a person named in the speaker's `think` beat (8 turns) and a `say` beat that declared nothing (7). The whole turn got faster (total p50 13,555 ms, mean gap 3,846 ms, against 19 to 21 s and 5.6 s), and the first delivery's p50 was 4,626 ms. ADR-250 (owner's choice: a `think` mention and a silent `say` no longer flag) left one reason on all 10 turns of its run (`15e8a8fe`, 4,726 ms): a person named in the first speaker's speech with a real claim about them ("Ask Brann, he was the one who left early."). Haiku declared it (`Brann left the gala early`), but `left` is no registered relation, so the declaration covered nothing and only extraction could check it. That flag is the check doing its job; the gate has no flag left that a declaration could have satisfied and did not. ADR-251 (owner's choice: mint a declared claim's untracked object, "the gala", as `other`) let that declaration cover Brann: on its run (`08443fbd`) extraction ran before the first line on 1 turn of 10 (a regenerated render), and the first delivery's p50 was 3,051 ms, inside the 3,500 ms bound. Earlier runs at one commit spread by up to 1.4 s, so one run is not yet a settled figure. Two confirmation runs at `795fa4e1` (same code) gave 4,089 ms (miss) and 3,195 ms (meets); the 30 turns of the three runs pool to a p50 of 3,324 ms. In neither confirmation run did extraction run before the first line. The misses are turns where the first render failed verification (another character's secret, a contradiction, an uncertain claim, a hallucinated entity) and was re-rendered or repaired before delivery: 9 of 30 turns, against a p50 of 3,006 ms over the 21 turns delivered from one call.
+- Haiku's latency fitted over the 90 calls of the first run: about 0.9 s per call plus 4.1 ms per output token (about 250 tokens/s). The adapter does not stream, so time to first token is not measured directly.
+
+**Several scenarios (ADR-256).** Since 2026-12-07 NFR-PERF-9 is judged over several ordinary scenes, not the gala alone (`test_p_12__haiku_scenarios`; the scenes are `tests/perf/p12_scenarios.py`'s `SCENARIOS`): an inn (1 primary), a market stall (1), a night camp (2), a smithy (2), a ship (3), and the gala as the stress case (3), each 1 warm-up then 4 measured turns with a different player line per turn. The verdict is the first delivery's p50 pooled over the 20 measured turns without the stress case. The runs above are gala seasons (`test_p_12__haiku`), kept for comparison.
+
+Results so far (NFR-PERF-9 is judged on the pooled p50 excluding the stress case):
+
+| Date | Commit | inn | market | camp | forge | ship | gala (stress) | Pooled, excl. stress, p50 / p90 (ms) | Leads | USD | NFR-PERF-9 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-07 | round 29 + the scenario harness | 2,826 | 5,291 | 4,906 | 4,128 | 4,036 | 4,710 | 4,707 / 5,905 | — | 0.093 | miss |
+| 2026-12-08 | `5170603c` (#1164 early delivery) | 2,584 | 3,090 | 3,790 | 2,566 | 3,885 | 4,857 | 3,790 / 6,347 | 8 / 20 | 0.089 | miss |
+| 2026-12-08 | round 32 (#1167 opener steer) | 3,269 | 3,993 | 1,896 | 3,102 | 3,156 | 5,642 | 3,407 / 5,643 | 9 / 20 | 0.088 | meets |
+| 2026-12-08 | round 32 (#1167), confirm | 4,395 | 7,041 | 3,905 | 4,847 | 3,948 | 3,850 | 4,847 / 8,617 | 10 / 20 | 0.089 | miss |
+| 2026-12-08 | `414652b6` (#1174–#1177), `stream`, 2 runs | 3,268 | 3,678 | 3,136 | 2,287 | 2,697 | 1,459 | 2,574 / 5,639 | 25 / 40 | 0.182 | meets |
+| 2026-12-08 | `414652b6` (#1174–#1177), `lead`, 2 runs | 3,278 | 2,480 | 2,754 | 2,480 | 4,269 | 2,187 | 2,664 / 6,649 | 19 / 40 | 0.179 | meets |
+
+- The `414652b6` rows are four interleaved runs on a quiet host (load about 6), two per variant, each row pooled over its two runs (8 turns per scenario, medians interpolated). Streaming meets 3.5 s, and `lead`, measured alongside, came in under it too: the p50s differ by about 90 ms, within run-to-run noise (per-run p50s: `stream` 2,433 and 2,535 ms, `lead` 2,309 and 3,877 ms). Streaming's gains are the p90 (−1.0 s), the mean (3,331 against 3,514 ms) and the leads (25 against 19 of 40). Its first complete beat came at a p50 of 1.9 s (p90 2.8 s), and the first token at about 1.0–1.3 s; a streamed lead still waits about 0.6 s after its first beat for its checks and settlement. 11 of 40 openers still needed the extraction (16 under `lead`). On this result `stream` became the Interactive default (ADR-265).
+- The #1167 opener steer did not change how often the first beat leads: 19 of 40 turns over its two runs, against 8 of 20 before it; 21 first beats still needed extraction. Pooled over both runs the p50 is 4,256 ms. The two runs differ by 1.4 s, so a single 20-turn run cannot settle a difference of a few hundred milliseconds. The owner kept the steer (2026-12-08); it shortens the first beat, which streaming (#1158) would use.
+- On the `5170603c` run the turns that delivered a lead had their first line at a median of about 2.9 s; in the 8 turns whose speaker's first beat was flagged for extraction (possession, quantity or transfer 5, uncovered_mention 4, time 1) it was about 5.7 s; in 4 the first beat failed verification and needed repair.
+
+How to run it (paid, by hand only; never in CI):
+
+1. Check the free estimate first (no model call; it also checks that every scenario plays clean on the stub):
+
+   ```
+   uv run pytest tests/perf/test_p_12.py -k haiku_scenarios_estimate -s
+   ```
+
+   On 2026-12-07 it estimated 99 model calls, about 168k input and 89k output tokens, $0.06. On Haiku the input tokens run about four times the estimate and the output tokens about half of it (the gala seasons above cost $0.05 to $0.08 against a $0.03 estimate), so expect roughly $0.10 to $0.20.
+2. Run it against the reference model, under a dollar cap (`EPISTREL_TEST_P12_MAX_USD`, default 2; no scenario starts, and no turn, once the spend passes it):
+
+   ```
+   set -a; . ./.env; set +a
+   EPISTREL_LIVE_BASE_URL=https://api.anthropic.com/v1 EPISTREL_LIVE_MODEL=claude-haiku-5-5 \
+   EPISTREL_LIVE_API_KEY="$EPISTREL_EVALS_API_KEY" EPISTREL_TEST_P12_MAX_USD=1 \
+       uv run pytest tests/perf/test_p_12.py -m live_model -k haiku_scenarios -s
+   ```
+
+   `EPISTREL_TEST_P12_SCENARIOS=inn,ship` plays a subset (keys: `inn`, `market`, `camp`, `forge`, `ship`, `gala`).
+3. Read `build/perf/p_12_haiku_scenarios.md`: per scenario the first delivery's p50 / p90, total, tokens and dollars; the pooled rows (all, and excluding the stress case, NFR-PERF-9's figure); and each scenario's calls before the first delivery. `build/perf/p_12_haiku_scenarios.json` keeps every turn's `turn_traces`. Record a row here per run.
+
+Note that `-k haiku` alone now selects both paid tests (the gala season and the scenarios); use `-k "haiku and not scenarios"` for the gala season only.
+
+**The streamed variant (#1177, ADR-261).** `EPISTREL_TEST_P12_EARLY_DELIVERY=stream` sets `early_delivery: stream` on every progressive story of the paid runs, their estimates and the dry run; `lead`, the variable's default, sets `early_delivery: lead` (since ADR-265 the Interactive preset's own default is `stream`). Each season then records per measured turn `multi.lead.stream`, `first_beat_ms` and `ttft_ms` (from the request's acceptance, as the first delivery), the scenarios report pools them beside the first delivery (`stream_pooled`, `stream_pooled_excluding_stress`, and a "streamed first render" table on the page), the run prints one `[p-12 scenarios]` line with the pooled figures excluding the stress case, and the report is written as `build/perf/p_12_haiku_scenarios_stream.{json,md}` (the gala season `p_12_haiku_stream`), beside the `lead` run's. The spend cap is the same. Check it free first: `uv run pytest tests/perf/test_p_12.py -k scenarios_dry_run -s` plays the paid run's harness on the stub under `stream` (`build/perf/p_12_scenarios_dry_run_stream.{json,md}`). The Interactive preset's renders declare salience, and they stream like any other: the render-level `characters` and illustration hints come after the beats and are read at the render's end (#1177). The dry run plays the inn, the camp and the gala this way, and every measured turn streams (`stream` `used`), with streamed leads delivered in each.
+
+E-06 Full is not rebaselined for #1177: no eval suite sets `early_delivery: stream` (E-06 plays whole renders through the eval harness's routed adapter, which does not stream), so no E-06 call or verdict changes (as ADR-259 recorded for its own change).
+### Next-speaker speculation on the stub (#1117)
+
+`tests/perf/test_speculation_latency.py` plays the three-primary scenario under the Interactive preset and `delivery: progressive`, with `speculate: off` and then `on`. The gap is the time from one primary's settle to the next one's. Every speculation started was adopted in each run below.
+
+| Run | Stub per call | Turns | Mean gap, off (ms) | Mean gap, on (ms) | Change | Turn wall, off → on (ms) |
+|---|---|---|---|---|---|---|
+| `/n8-verify M12` round 16 (#1147 item 4), a loaded host | 1.5 s | 8 | 5,888 | 5,577 | −5 % | 18,600 → 21,100 |
+| 2026-12-07, local Mac | 1.0 s | 3 | 3,064 | 2,759 | −10 % | 10,270 → 11,267 |
+| 2026-12-10, CI `scenario-perf` (run 48677981509, #1190) | CI default | CI default | 2,607 | 2,701 | +4 % | not recorded |
+
+- On the stub, speculation narrows the gap by at most about 10 %, against the 1–1.5 s #1117 expected on a hit, and it lengthens the turn's wall time in both local runs. The speculated render runs alongside the earlier primary's extraction, and the stub sleeps on every call, so the overlap the stub can show is small.
+- The benchmark asserted `on < off` on the mean gap until #1190. At these margins that comparison sits inside a shared runner's noise, and it failed once in 25 CI runs. It now reports the gaps and asserts the mechanism instead: under `on` every later primary's speculation is started and adopted in each turn, and the turns make the same render calls as under `off`.
+- NFR-PERF-9 is judged by P-12 on the reference model, not by this benchmark. P-12's scenarios run with speculation off.
+
 <!-- stub-latency-baseline:end -->
 
 ## History

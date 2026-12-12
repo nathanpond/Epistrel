@@ -132,9 +132,12 @@ Log lines carry counts only (invariant 3).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Literal, Self
 
@@ -144,6 +147,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
+    ValidationError,
     ValidationInfo,
     create_model,
     field_validator,
@@ -151,6 +155,8 @@ from pydantic import (
 )
 
 from epistrel.core.enums import StateChangeKind, StateChangeSource
+from epistrel.core.errors import without_nul
+from epistrel.core.settings_schema import EARLY_DELIVERY_LEAD, EARLY_DELIVERY_STREAM
 from epistrel.core.states.model import WORLD_CLOCK, clock_change_permitted
 from epistrel.core.tables.characters import TRUE_AGE_MAX, TRUE_AGE_MIN
 from epistrel.core.turns.beats import (
@@ -164,8 +170,9 @@ from epistrel.core.turns.beats import (
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.images.auto import IllustrateHints
 from epistrel.orchestrator.models.access import ModelAccessLayer
-from epistrel.orchestrator.models.adapter import Message, ModelParams
+from epistrel.orchestrator.models.adapter import Message, ModelParams, StreamOutcome
 from epistrel.orchestrator.models.errors import ModelUnavailable
+from epistrel.orchestrator.models.prompts import payload_fields
 from epistrel.orchestrator.models.registry import (
     GENERATION,
     SALIENCE_MAX_CHARACTERS,
@@ -173,7 +180,17 @@ from epistrel.orchestrator.models.registry import (
     GenerationInputs,
     SalienceSketch,
 )
-from epistrel.orchestrator.models.structured import Uncertain, correct_once, corrected, feedback
+from epistrel.orchestrator.models.structured import (
+    CORRECTED,
+    Restart,
+    Streamed,
+    Uncertain,
+    correct_once,
+    corrected,
+    feedback,
+    structured_stream,
+)
+from epistrel.orchestrator.structured.beat_stream import BeatStream
 
 log = logging.getLogger(__name__)
 
@@ -932,6 +949,26 @@ SALIENCE_INSTRUCTION = (
 ``commitment.salience`` is ``declared`` (the schema then has the ``salient`` and ``characters``
 fields)."""
 
+OPENER_INSTRUCTION = (
+    "Begin with one short, plain `say` or `do` that answers what was just said or done. Leave "
+    "first mentions of anyone not in the scene, of who has or hands over what, and of amounts "
+    "and times to the beats after it; this is about order only, so drop nothing and add nothing."
+)
+"""#1167 (ADR-259; NFR-PERF-9): the opener steer (after the beat rules), sent only in the first
+primary's render of a progressive turn whose ``early_delivery`` resolves to ``lead``, the one
+render whose clean leading beats commit before its extraction (ADR-258). Generation steering,
+not a check: the lead rule, detection and verification are unchanged."""
+
+
+def opener_for(first: bool, early: str | None) -> str:
+    """#1167 (ADR-259), #1201: the opener steer a primary's render takes: ``OPENER_INSTRUCTION``
+    only where a lead can be delivered early, the turn's first primary under ``early_delivery``
+    ``lead`` (ADR-258) or ``stream`` (ADR-261: the same prompt); else none. A named function so
+    ``MODEL_CALL_REVISION``'s guard hashes the gate with the steer."""
+    if first and early in (EARLY_DELIVERY_LEAD, EARLY_DELIVERY_STREAM):
+        return OPENER_INSTRUCTION
+    return ""
+
 
 StepKind = Literal["observe", "believe", "act", "time"]
 ConfidenceName = Literal["unknown", "suspected", "believed", "known"]
@@ -1225,6 +1262,106 @@ def _resolve_beat(beat: Any, keys: Mapping[str, str | None]) -> tuple[Any, int]:
     return fixed, 1
 
 
+def beat_errors(beat: BeatDecl, n: int, schema: type[RenderedBeats]) -> list[ValueError]:
+    """#1172: the structural error of one beat, the ``n``-th (from 0) of a ``schema`` render
+    (``render_schema``: its kinds, actor, player, cast and States), as the whole render's
+    validation (``RenderedBeats._structure``) raises it; none when the beat is valid on its own.
+    The rules run in order and stop at the first that fails (a later rule assumes the earlier
+    ones hold), so the list holds one error at most. ``correct_once``'s errors
+    (``NARRATOR_KIND``, ``FOREIGN_ACTOR``, ``CLOCK_EFFECT``) are among them. A streamed beat
+    (``beat_stream``) is checked by it as it arrives; the rules over the whole render (at least
+    one ``say`` or ``do``, or ``narration``; the beat count; ``introduces``, ``steps`` and
+    ``reactions``) are ``_structure``'s alone."""
+    narrator = schema.actor_id is None
+    where = f"beats.{n}"
+    if beat.kind not in schema.allowed:
+        if narrator:
+            # #1059: corrected once, then dropped (``drop_narrator_kinds``).
+            return [
+                correct_once(
+                    NARRATOR_KIND,
+                    f"{where}.kind: not a kind this render may return. {NARRATOR_KIND_CORRECTION}",
+                )
+            ]
+        return [ValueError(f"{where}.kind: not a kind this render may return")]
+    if not beat.text.strip():
+        return [ValueError(f"{where}.text: empty")]
+    if beat.actor_character_id is not None and (
+        narrator
+        or beat.actor_character_id != schema.actor_id
+        or beat.actor_character_id == schema.player_id
+    ):
+        if not narrator:
+            # #1092: corrected once, then dropped (``drop_foreign_beats``).
+            return [
+                correct_once(
+                    FOREIGN_ACTOR,
+                    f"{where}.actor_character_id: not the rendering character."
+                    f" {FOREIGN_ACTOR_CORRECTION}",
+                )
+            ]
+        return [ValueError(f"{where}.actor_character_id: not the rendering character")]
+    if beat.intent is not None and beat.kind != "say":
+        return [ValueError(f"{where}.intent: only a say declares an intent")]
+    if beat.cites and beat.kind != "think":
+        return [ValueError(f"{where}.cites: only a think cites a cause")]
+    if beat.step is not None and beat.kind not in _ACTS:
+        return [
+            ValueError(
+                f"{where}.step: only a say or a do belongs to an act step"
+                f" (leave `step` out of a {beat.kind})"
+            )
+        ]
+    if beat.visibility is not None:
+        if beat.kind != "latent":
+            return [ValueError(f"{where}.visibility: only a latent declares a scope")]
+        scope = beat.visibility
+        if scope.scope == "characters":
+            if not scope.characters:
+                return [ValueError(f"{where}.visibility: a characters scope names some")]
+            if not set(scope.characters) <= schema.cast_ids:
+                return [
+                    ValueError(
+                        f"{where}.visibility: an unknown character{cast_remedy(schema.cast_names)}"
+                    )
+                ]
+        elif scope.characters:
+            return [ValueError(f"{where}.visibility: only a characters scope names some")]
+    if (beat.hidden is not None or beat.holder is not None) and beat.kind != "latent":
+        return [ValueError(f"{where}.hidden: only a latent commits a hidden fact")]
+    if beat.hidden is not None and not set(beat.hidden.noticers) <= schema.cast_ids:
+        return [
+            ValueError(
+                f"{where}.hidden.noticers: an unknown character{cast_remedy(schema.cast_names)}"
+            )
+        ]
+    if beat.holder is not None and beat.holder != "canon":
+        return [
+            ValueError(
+                f"{where}.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's "
+                "(a character's view is a belief)"
+            )
+        ]
+    found = effect_errors(
+        where,
+        beat.kind,
+        beat.effects,
+        narrator=narrator,
+        states=schema.states,
+        level=schema.states_level,
+        cast_ids=schema.cast_ids,
+        clock=schema.clock_level,
+        clock_fixed=schema.clock_fixed,
+        items=schema.items,
+    )
+    if found:
+        return [clock_refusal(found, beat.effects)]
+    for name in beat.qualifiers_declared():
+        if beat.kind not in _SAY_ONLY[name]:
+            return [ValueError(f"{where}.{name}: not a qualifier a {beat.kind} declares")]
+    return []
+
+
 class RenderedBeats(_Strict):
     """What one render returns (see the module docstring). Subclassed per render by
     ``render_schema``, which fixes the class variables below."""
@@ -1267,6 +1404,9 @@ class RenderedBeats(_Strict):
     declares_salience: ClassVar[bool] = False
     """#1108: whether the schema has the optional ``salient`` spans and ``characters`` (the
     story is ``commitment.salience = declared``)."""
+    beat_type: ClassVar[type[BeatDecl]] = BeatDecl
+    """#1172: the class of the schema's beats (``SalientBeatDecl`` when it declares salience),
+    which a streamed beat is validated as before ``beat_errors`` checks it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -1358,81 +1498,8 @@ class RenderedBeats(_Strict):
         if len(self.beats) > cls.limit:
             raise ValueError(f"at most {cls.limit} beats")
         for n, beat in enumerate(self.beats):
-            where = f"beats.{n}"
-            if beat.kind not in cls.allowed:
-                if narrator:
-                    # #1059: corrected once, then dropped (``drop_narrator_kinds``).
-                    raise correct_once(
-                        NARRATOR_KIND,
-                        f"{where}.kind: not a kind this render may return."
-                        f" {NARRATOR_KIND_CORRECTION}",
-                    )
-                raise ValueError(f"{where}.kind: not a kind this render may return")
-            if not beat.text.strip():
-                raise ValueError(f"{where}.text: empty")
-            if beat.actor_character_id is not None and (
-                narrator
-                or beat.actor_character_id != cls.actor_id
-                or beat.actor_character_id == cls.player_id
-            ):
-                if not narrator:
-                    # #1092: corrected once, then dropped (``drop_foreign_beats``).
-                    raise correct_once(
-                        FOREIGN_ACTOR,
-                        f"{where}.actor_character_id: not the rendering character."
-                        f" {FOREIGN_ACTOR_CORRECTION}",
-                    )
-                raise ValueError(f"{where}.actor_character_id: not the rendering character")
-            if beat.intent is not None and beat.kind != "say":
-                raise ValueError(f"{where}.intent: only a say declares an intent")
-            if beat.cites and beat.kind != "think":
-                raise ValueError(f"{where}.cites: only a think cites a cause")
-            if beat.step is not None and beat.kind not in _ACTS:
-                raise ValueError(
-                    f"{where}.step: only a say or a do belongs to an act step"
-                    f" (leave `step` out of a {beat.kind})"
-                )
-            if beat.visibility is not None:
-                if beat.kind != "latent":
-                    raise ValueError(f"{where}.visibility: only a latent declares a scope")
-                scope = beat.visibility
-                if scope.scope == "characters":
-                    if not scope.characters:
-                        raise ValueError(f"{where}.visibility: a characters scope names some")
-                    if not set(scope.characters) <= cls.cast_ids:
-                        raise ValueError(
-                            f"{where}.visibility: an unknown character{cast_remedy(cls.cast_names)}"
-                        )
-                elif scope.characters:
-                    raise ValueError(f"{where}.visibility: only a characters scope names some")
-            if (beat.hidden is not None or beat.holder is not None) and beat.kind != "latent":
-                raise ValueError(f"{where}.hidden: only a latent commits a hidden fact")
-            if beat.hidden is not None and not set(beat.hidden.noticers) <= cls.cast_ids:
-                raise ValueError(
-                    f"{where}.hidden.noticers: an unknown character{cast_remedy(cls.cast_names)}"
-                )
-            if beat.holder is not None and beat.holder != "canon":
-                raise ValueError(
-                    f"{where}.holder: viewpoint_cannot_assign_truth: a latent's truth is canon's "
-                    "(a character's view is a belief)"
-                )
-            found = effect_errors(
-                where,
-                beat.kind,
-                beat.effects,
-                narrator=narrator,
-                states=cls.states,
-                level=cls.states_level,
-                cast_ids=cls.cast_ids,
-                clock=cls.clock_level,
-                clock_fixed=cls.clock_fixed,
-                items=cls.items,
-            )
-            if found:
-                raise clock_refusal(found, beat.effects)
-            for name in beat.qualifiers_declared():
-                if beat.kind not in _SAY_ONLY[name]:
-                    raise ValueError(f"{where}.{name}: not a qualifier a {beat.kind} declares")
+            for error in beat_errors(beat, n, cls):
+                raise error
         kinds = {b.kind for b in self.beats}
         if narrator and "narration" not in kinds:
             raise ValueError("beats: the narrator's render has a narration beat")
@@ -1513,6 +1580,7 @@ def render_schema(
     )
     model.illustrates = illustrate
     model.declares_salience = declare_salience
+    model.beat_type = beat_decl
     model.actor_id = actor_id
     model.player_id = player_id
     model.cast_ids = frozenset(cast_ids)
@@ -1813,6 +1881,146 @@ async def render_beats(
     return found, len(failures)
 
 
+def stream_beat(raw: Any, n: int, schema: type[RenderedBeats]) -> BeatDecl | None:
+    """#1174: one streamed beat of a character render (#1172's ``BeatStream``), the ``n``-th
+    (from 0), as the whole render's validation takes it: its NULs removed (``structured.parse``),
+    its cast names resolved (``_named``: the knowers, a latent's named holder, the actor), then
+    validated strictly as the schema's beat (``beat_type``) and by ``beat_errors``. ``None`` when
+    it cannot be taken on its own: it is not valid, or ``_named`` would correct or drop it (a
+    beat attributed to someone else, a world-clock change; a narrator's render never streams).
+    The caller then stops streaming its lead; the whole reply's validation decides, as
+    before."""
+    if schema.actor_id is None or not isinstance(raw, dict):
+        return None
+    beat = without_nul(raw)
+    keys = cast_keys(schema.cast_ids, schema.cast_names)
+    fixed, _ = _resolve_beat(beat, keys)
+    if isinstance(fixed.get("actor_character_id"), str):
+        fixed = {**fixed, "actor_character_id": resolve_cast(fixed["actor_character_id"], keys)}
+    if foreign_actor(fixed, schema.actor_id):
+        return None
+    effects = fixed.get("effects")
+    if isinstance(effects, list) and any(_raw_offence(e) for e in effects):
+        return None
+    try:
+        decl = schema.beat_type.model_validate_json(
+            json.dumps(fixed), strict=True, context={CORRECTED: frozenset()}
+        )
+    except ValidationError:
+        return None
+    if beat_errors(decl, n, schema):
+        return None
+    return decl
+
+
+type OnBeat = Callable[[Any, int], Awaitable[None]]
+"""#1174: told each streamed beat as it completes (the raw object and its index from 0)."""
+type OnRestart = Callable[[], Awaitable[None]]
+"""#1174: told the attempt whose beats it was told could not be used, before the retry."""
+
+
+@dataclass(slots=True)
+class StreamMarks:
+    """#1177 (ADR-261): when a streamed render's first text chunk came (``first_token``) and
+    its current attempt's first beat completed (``first_beat``), on ``time.monotonic()``;
+    ``None`` until then. Times only (invariant 3)."""
+
+    first_token: float | None = None
+    first_beat: float | None = None
+
+
+async def render_beats_stream(
+    models: ModelAccessLayer,
+    inputs: GenerationInputs,
+    schema: type[RenderedBeats],
+    *,
+    variant: str,
+    params: ModelParams,
+    budget: TurnBudget,
+    on_beat: OnBeat,
+    on_restart: OnRestart,
+    received: list[Any] | None = None,
+    marks: StreamMarks | None = None,
+) -> tuple[RenderedBeats, int, StreamOutcome]:
+    """#1174 (ADR-261): ``render_beats`` streamed: the same call, answer, retries and errors
+    (``structured_stream``'s last item is what ``structured_call`` returns for the same
+    answers), and how the last attempt came (``StreamOutcome``). Each beat of an attempt is
+    handed to ``on_beat`` as its object closes (#1172's ``BeatStream``), once the next item
+    shows the reply really streams: an endpoint that refuses ``stream`` sends its whole reply as
+    one chunk and then a ``fallback`` end, and its beats are handed to no one (the render is
+    then today's whole call, so the turn behaves as ``lead``). ``on_restart`` is told before a
+    structured retry, and the failed attempt's held beats are dropped. A reply the parser does
+    not stream (fenced, ``beats`` not first) hands over nothing early. ``received`` (#1176), when
+    given, holds every complete beat of the current attempt as received (raw), the held ones
+    too: what a stream cut, or ``on_restart`` raising, leaves the caller (reset after
+    ``on_restart`` returns). ``marks`` (#1177), when given, records when the first chunk came
+    and when the current attempt's first beat completed (a retry's beats start again). The
+    stream is closed when
+    the consumer stops (``aclosing``), so an error ``on_beat`` raises leaves one cancelled call
+    record. Logs no text (invariant 3)."""
+    failures: list[str] = []
+    _, payload, base = models.prepare(GENERATION.name, inputs, variant=variant)
+    parser = BeatStream()
+    told = 0
+    """How many beats of the attempt ``on_beat`` was told."""
+    pending: list[dict[str, Any]] = []
+    """The beats the last chunk completed, held until the next item."""
+    found: Streamed[RenderedBeats] | None = None
+
+    async def tell() -> None:
+        nonlocal told
+        ready = list(pending)
+        pending.clear()
+        for raw in ready:
+            await on_beat(raw, told)
+            told += 1
+
+    source = structured_stream(
+        models,
+        GENERATION.name,
+        schema,
+        base,
+        params=params,
+        budget=budget,
+        failures=failures,
+        fields=payload_fields(payload),
+    )
+    async with aclosing(source):
+        async for item in source:
+            if isinstance(item, Streamed):
+                found = item
+                if item.stream == "used":
+                    await tell()
+            elif isinstance(item, Restart):
+                await on_restart()
+                parser, told = BeatStream(), 0
+                pending.clear()
+                if received is not None:
+                    received.clear()
+                if marks is not None:
+                    marks.first_beat = None
+            else:
+                if marks is not None and marks.first_token is None:
+                    marks.first_token = time.monotonic()
+                await tell()
+                completed = parser.feed(item)
+                if completed and marks is not None and marks.first_beat is None:
+                    marks.first_beat = time.monotonic()
+                pending.extend(completed)
+                if received is not None:
+                    received.extend(completed)
+    result = None if found is None else found.result
+    if found is None or result is None or isinstance(result, Uncertain):
+        uncertain = result if isinstance(result, Uncertain) else Uncertain("schema_error", 0)
+        if uncertain.reason == "budget_exhausted" and not failures:
+            raise ModelUnavailable(GENERATION.name, RENDER_UNAFFORDED, attempts=uncertain.attempts)
+        raise _unavailable(INVALID_STRUCTURE, uncertain, failures)
+    log.debug(
+        "render: %d beats after %d structural retries (streamed)", len(result.beats), len(failures)
+    )
+    return result, len(failures), found.stream
+
+
 async def repair_ages(
     models: ModelAccessLayer,
     inputs: GenerationInputs,
@@ -1903,6 +2111,7 @@ __all__ = [
     "NARRATOR_KIND",
     "NARRATOR_KIND_CORRECTION",
     "NARRATOR_KIND_DROPPED",
+    "OPENER_INSTRUCTION",
     "RENDER_INVALID_STRUCTURE",
     "RENDER_TOKEN_FACTOR",
     "RENDER_UNAFFORDED",
@@ -1919,6 +2128,7 @@ __all__ = [
     "SalientBeatDecl",
     "SalientDecl",
     "StepDecl",
+    "StreamMarks",
     "TrackedState",
     "VisibilityDecl",
     "age_schema",
@@ -1938,10 +2148,13 @@ __all__ = [
     "length_line",
     "match_ages",
     "name_words",
+    "opener_for",
     "render_beats",
+    "render_beats_stream",
     "render_params",
     "render_schema",
     "repair_ages",
     "resolve_cast",
+    "stream_beat",
     "structural_codes",
 ]

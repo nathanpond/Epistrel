@@ -65,7 +65,7 @@ from epistrel.core.settings_schema import flatten
 
 FINGERPRINT_PREFIX = "sha256:"
 FINGERPRINT_PATTERN = r"^sha256:[0-9a-f]{64}$"
-MODEL_CALL_REVISION: Final[int] = 13
+MODEL_CALL_REVISION: Final[int] = 17
 """The engine's model-call revision, a fingerprint input (#818; ADR-200). 2: #735's structured
 headroom and api.anthropic.com's ``thinking`` extra (ADR-201). 3: #750's render validation
 (cast names resolved, a latent's named holder repaired, the cast in an unknown character's
@@ -106,6 +106,21 @@ fixture placement (a character's own ``do`` beat at a place the turn minted pass
 ``entailment`` call and no regeneration, ADR-234; no template changed). 13: round 23 (M12):
 #1117's ``speculation`` optional kind (last in ``OPTIONAL_PRIORITY``; with ``speculate: on`` a
 discarded speculation sends extra render and gate calls, ADR-240; ``off`` sends what it did).
+14: round 32 (M12): #1167's opener steer (``structured.render.OPENER_INSTRUCTION``, the
+generation input ``opener_instruction``; ADR-259), sent only in the first primary's render of
+a progressive turn under ``early_delivery: lead``; every other render sends what it did.
+15: round 33 (M12): #1172's ``beat_errors`` (``RenderedBeats._structure``'s per-beat rules
+moved, unchanged and in the same order; the corrections a retry sends are the same, byte for
+byte: the guard hashes the functions' source, so the move alone changed it).
+16: #1178/#1181 (M12; ADR-263): a character's claim naming an entity it cannot know is denied
+and repaired, and a protected name matches without its determiner, so more ``regeneration``
+calls follow; an ``unpermitted`` constraint about such an entity names it as
+``ladder.UNKNOWABLE_SUBJECT``, never by its name (``RepairLadder._constraint``).
+17: round 40 (M12): #1198, every branch of ``RepairLadder._constraint`` masks an entity the
+speaker cannot know, and a hidden conflict naming one says "Do not settle anything about"
+it; #1201, the opener steer's gate is ``structured.render.opener_for`` (unchanged: the first
+primary under ``lead`` or ``stream``) and ``models.structured._Loop.request``/``settle`` are
+guarded too (added, sending what they did).
 Bump it with any
 change to what a model call sends that no prompt template hash or quality-relevant setting
 captures; ``tests/test_model_call_revision.py`` fails until it moves."""

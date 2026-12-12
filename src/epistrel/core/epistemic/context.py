@@ -875,6 +875,7 @@ async def build_context(
         read_set=state.read_set,
         lexical=state.lexical,
         settings=settings,
+        lapse_objects=True,  # FR-VERIFY-16 (#1160)
     )
     hidden = _hidden_ages(retrieval, frozenset(cast.character_of))
     # #200 (ADR-167): the clock's canon and the schedules the character does not hold are the

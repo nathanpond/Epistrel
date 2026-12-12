@@ -102,6 +102,7 @@ SECTIONS: dict[str, str] = {
     "length_target": TURN,
     "illustrate_instruction": TURN,
     "salience_instruction": TURN,
+    "opener_instruction": TURN,
     "belief_steps": TURN,
     "clock_contract": TURN,
     "others_present": TURN,

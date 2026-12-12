@@ -145,7 +145,11 @@ sibling introduces Jenni's backstory too.
 - ``policy``: an arrival while the story's ``allow_new_arrivals`` is off (a director pass's
   arrival, or a render bringing in a new unmodeled person);
 - ``protected_content``: the claim's text matched protected content (#148's detector, passed
-  in): repaired.
+  in): repaired. #1178 (ADR-263): so is a claim one of whose arguments (``_argument_ids``: subject,
+  object, object set, entity qualifiers) is an entity its speaker cannot know, whatever the
+  claim's wording: ``PermissionFacts.unknowable``, passed in from the speaker's protected index
+  (``core.verify.protected``: an entity named only by canon hidden from the speaker; never one a
+  fact it may read names, a cast member, the speaker itself, or an entity placed in the scene).
 
 **The resolution exemption** (#146): a claim that resolves an open global thunk (the caller
 passes the thunk ``core.commit.matching.dependence_target`` matched, ``resolves``) is a
@@ -327,6 +331,47 @@ OBSERVABLE_ACTION_VERBS: frozenset[str] = frozenset(
         "address",
         "introduce",
         "thank",
+        # ADR-253 (#1137): a character's own waiting on, deferring to or attending to another
+        "wait",
+        "defer",
+        "listen",
+        "watch",
+        "follow",
+        "join",
+        "face",
+        "approach",
+        # ADR-267 (#1156): a character's own speech act toward another, or an act of serving,
+        # placing, bringing or guiding it does for them, as E-06's renders state them
+        "advise",
+        "suggest",
+        "report",
+        "warn",
+        "assure",
+        "promise",
+        "remind",
+        "urge",
+        "invite",
+        "permit",
+        "allow",
+        "agree",
+        "set",
+        "place",
+        "put",
+        "pull",
+        "hold",
+        "bring",
+        "fetch",
+        "carry",
+        "show",
+        "lead",
+        "guide",
+        "escort",
+        "help",
+        "provide",
+        "send",
+        "wrap",
+        "charge",
+        "waive",
     }
 )
 """#979 (owner, round three): the lemmatized first tokens of a free relation that is the
@@ -349,6 +394,11 @@ IRREGULAR_VERBS: Mapping[str, str] = {
     "told": "tell",
     "said": "say",
     "leant": "lean",
+    "held": "hold",
+    "brought": "bring",
+    "led": "lead",
+    "sent": "send",
+    "shown": "show",
 }
 """#979: the irregular forms ``action_verb`` maps to an ``OBSERVABLE_ACTION_VERBS`` lemma."""
 
@@ -456,6 +506,14 @@ class EntityInfo:
         return self.character_id is not None
 
 
+UNKNOWABLE_CHANNELS: frozenset[str] = frozenset({"say", "do"})
+"""#1178 (ADR-263): the channels whose claims are checked for an entity their speaker cannot
+know. A speaker's own ``think`` is left out, as the protected-content scan leaves it out."""
+UNKNOWABLE_ASSERTERS: frozenset[str] = frozenset({"character", "reactive"})
+"""#1178: the asserters a character's knowledge bounds (never the player, the director or the
+author)."""
+
+
 @dataclass(frozen=True, slots=True)
 class PermissionFacts:
     """The structured data one claim's permission is decided over (``check`` reads it; a unit
@@ -496,6 +554,10 @@ class PermissionFacts:
     current: bool = True
     """#979: the claim's valid time does not end before its turn starts (``facts_for`` reads it
     for a character's render)."""
+    unknowable: frozenset[str] = frozenset()
+    """#1178 (ADR-263): the entities the claim's speaker cannot know (its protected index's
+    ``unknowable``, less the scene's), as the verifier passes them in: a claim naming one is
+    denied as ``protected_content`` (see the matrix)."""
 
 
 # -- the matrix ---------------------------------------------------------------------------------
@@ -549,6 +611,11 @@ def permission(
         return Denied(Reason.STATE_CHANGE)
     if facts.resolves is not None:
         return Permitted(Basis.RESOLUTION)
+    if not facts.protected and not facts.unknowable.isdisjoint(_argument_ids(claim)):
+        # #1178 (ADR-263): an argument the speaker cannot know is protected content, whatever
+        # the wording ("a spare key" for the hidden "the spare key"); it denies where protected
+        # content does (``_texture``), after every stronger reason.
+        facts = replace(facts, protected=True)
     modeled = [
         e for i in _argument_ids(claim) if (e := facts.entities.get(i)) is not None and e.modeled
     ]
@@ -666,16 +733,104 @@ def _bench_present(
     )
 
 
+_AUXILIARIES = frozenset(
+    {
+        "is",
+        "are",
+        "was",
+        "were",
+        "am",
+        "be",
+        "being",
+        "keeps",
+        "kept",
+        # ADR-267 (#1156): an offer or a promise ("will_serve"), and the perfect ("has_said")
+        "will",
+        "would",
+        "shall",
+        "should",
+        "can",
+        "could",
+        "may",
+        "might",
+        "must",
+        "has",
+        "have",
+        "had",
+    }
+)
+_BE = frozenset({"is", "are", "was", "were", "am", "be", "being"})
+"""#1199 (ADR-269): the auxiliaries that make a following past participle passive."""
+_RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
+    "report": frozenset({("to",)}),
+    "answer": frozenset({("to",)}),
+    "put": frozenset({("in", "charge")}),
+}
+"""#1199 (ADR-269): a lemma followed by these tokens names a standing relationship ("reports_to",
+"answers_to"), not an action. #1206 (ADR-272): the tokens may come anywhere after the lemma
+("reports_directly_to"). #1218 (ADR-273): "put_in_charge_of" is one too, with or without a
+be-auxiliary."""
+
+_BASE_PARTICIPLES = frozenset({"set", "put"})
+"""#1206 (ADR-272): ``OBSERVABLE_ACTION_VERBS`` whose past participle is the base form, so a
+be-auxiliary before them is passive ("is_set_against", "was_put_in_charge_of")."""
+
+_POSITION_LEMMAS = frozenset({"sit", "stand", "wait", "walk", "step", "lean"})
+"""#1207 (ADR-272): intransitive position and movement lemmas. Directly before a ``by`` they are
+the subject's own position ("stood_by", "walked_by": beside or past the other), never a
+passive. #1220 (ADR-274): only directly before it; "waited_on_by" is a passive."""
+
+_KEEP = frozenset({"keeps", "kept"})
+"""#1220 (ADR-274): the auxiliaries of the causative passive "kept_waiting_by"."""
+
+
 def action_verb(name: str) -> str | None:
     """#979: the ``OBSERVABLE_ACTION_VERBS`` lemma of a relation name's first token (split on
-    ``_`` and camelCase), or ``None``: the token itself, an irregular form (``IRREGULAR_VERBS``),
-    or the token with ``-ing``, ``-ed``, ``-es`` or ``-s`` stripped (in that order), tried as is,
-    with a doubled final consonant undone and with ``e`` added (glances → glance, nodded → nod,
-    passes → pass)."""
-    tokens = [t for t in _TOKENS.split(name) if t]
+    ``_`` and camelCase; ADR-253: after a leading auxiliary, "is_waiting"; ADR-267: or a modal
+    or perfect one, "will_serve", "has_said"), or ``None``: the
+    token itself, an irregular form (``IRREGULAR_VERBS``), or the token with ``-ing``, ``-ed``,
+    ``-es`` or ``-s`` stripped (in that order), tried as is, with a doubled final consonant
+    undone and with ``e`` added (glances → glance, nodded → nod, passes → pass). ADR-269
+    (#1199): a passive ("followed_by", "was_promised_to": a ``_by`` ending, or a be-auxiliary
+    with a past participle) or a standing-relationship idiom ("reports_to") is ``None``: it
+    states what the other character does or is, not the subject's own action. ADR-272 (#1206,
+    #1207): ``set`` and ``put`` are participles after a be-auxiliary too; the idiom's particle
+    may follow an adverb ("reports_directly_to"); and a ``_by`` ending is passive only after a
+    participle that is not a position or movement verb, so "stands_by", "is_standing_by" and
+    "stood_by" stay the subject's own position. ADR-273 (#1216): the ``by`` may be followed by
+    other tokens ("followed_by_closely", "watched_by_from_afar"); "waits_by_the_door" stays the
+    subject's own position. ADR-274 (#1220): a position participle is the subject's own only
+    when the ``by`` comes directly after it, so a particle between them ("waited_on_by",
+    "stood_up_by", "sat_down_by") is a passive; and a keep-auxiliary with an agent phrase
+    ("kept_waiting_by") is the causative passive."""
+    tokens = [t.casefold() for t in _TOKENS.split(name) if t]
+    auxiliary = None
+    if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
+        auxiliary, tokens = tokens[0], tokens[1:]  # ADR-253: "is_waiting" is "waiting"
     if not tokens:
         return None
-    word = tokens[0].casefold()
+    word = tokens[0]
+    agent_phrase = "by" in tokens[1:]  # #1216 (ADR-273): "followed_by_closely" too
+    participle = word.endswith("ed") or word in IRREGULAR_VERBS or word in _BASE_PARTICIPLES
+    if auxiliary in _BE and participle:
+        return None  # #1199/#1206: the passive "was_promised_to", "is_set_against"
+    lemma = _lemma(word)
+    if agent_phrase:
+        # #1220 (ADR-274): the one own-position shape is a position participle with ``by``
+        # directly after it ("stood_by", "walked_by_slowly"); nothing may come between them.
+        adjacent = tokens[1] == "by" and lemma in _POSITION_LEMMAS
+        if lemma is None or auxiliary in _KEEP or (participle and not adjacent):
+            return None  # #1199/#1207/#1220: "followed_by", "waited_on_by", "kept_waiting_by"
+    idioms = _RELATIONSHIP_IDIOMS.get(lemma, ()) if lemma is not None else ()
+    rest = tokens[1:]
+    for idiom in idioms:
+        if any(tuple(rest[i : i + len(idiom)]) == idiom for i in range(len(rest))):
+            return None  # #1199/#1206: "reports_to", "reports_directly_to" are a relationship
+    return lemma
+
+
+def _lemma(word: str) -> str | None:
+    """#979: ``word``'s ``OBSERVABLE_ACTION_VERBS`` lemma (see ``action_verb``), or ``None``."""
     if word in OBSERVABLE_ACTION_VERBS:
         return word
     if word in IRREGULAR_VERBS:
@@ -967,6 +1122,7 @@ class _Call:
     fiat_known: bool = False
     present: frozenset[str] | None = None
     channel: str | None = None
+    unknowable: frozenset[str] = frozenset()
 
 
 _CALLS: dict[int, tuple[weakref.ref[StructuredReadSet], list[_Call]]] = {}
@@ -1005,6 +1161,7 @@ async def check(
     fiat_known: bool = False,
     present: frozenset[str] | None = None,
     channel: str | None = None,
+    unknowable: frozenset[str] = frozenset(),
 ) -> Permission | None:
     """``claim``'s permission for ``asserter`` over the story's structured data, its canon
     reads keyed in ``read_set``; ``None`` (inert, nothing read) when verification is off. The
@@ -1014,7 +1171,7 @@ async def check(
     (#649) that the asserting character holds the claim through an ``author_fiat``
     acquisition, as the verifier read it from its beliefs; ``present`` and ``channel`` (#979)
     the turn's present set and the claim's beat channel (the toward-another-character
-    exception)."""
+    exception); ``unknowable`` (#1178) the entities the claim's speaker cannot know."""
     if await options_for(conn, story_id) is None:
         return None
     facts = await facts_for(
@@ -1032,6 +1189,8 @@ async def check(
         facts = replace(facts, fiat_known=True)
     if present is not None or channel is not None:
         facts = replace(facts, present=present, channel=channel)
+    if unknowable:
+        facts = replace(facts, unknowable=unknowable)
     found = permission(claim, asserter, owner_of(claim, facts), facts)
     if remember:
         _remember(
@@ -1049,6 +1208,7 @@ async def check(
                 fiat_known,
                 present,
                 channel,
+                unknowable,
             ),
         )
     return found
@@ -1078,6 +1238,7 @@ async def recheck(conn: AsyncConnection, op: Operation) -> bool:
             fiat_known=call.fiat_known,
             present=call.present,
             channel=call.channel,
+            unknowable=call.unknowable,
         )
         if again is None or again.code() != call.code:
             log.debug("rebase re-check: a permission changed (%d checked)", len(calls))
@@ -1098,6 +1259,8 @@ __all__ = [
     "PRECEDENCE",
     "TOWARD_CHANNELS",
     "TOWARD_OTHER_PREDICATES",
+    "UNKNOWABLE_ASSERTERS",
+    "UNKNOWABLE_CHANNELS",
     "Asserter",
     "AsserterKind",
     "Basis",

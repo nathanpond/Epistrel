@@ -30,10 +30,11 @@ from typing import Any
 from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from epistrel.core import turn_memo
 from epistrel.core.config_changes import read_settings
 from epistrel.core.enums import StoryStatus
 from epistrel.core.epistemic.perception import RouteBeat
-from epistrel.core.epistemic.scene import Moves, placed_elsewhere
+from epistrel.core.epistemic.scene import Moves, PlacementBasis, elsewhere_of, placement_basis
 from epistrel.core.errors import PolicyNotFound, StoryNotFound
 from epistrel.core.membership import POSITION_FIELDS, Position
 from epistrel.core.policies.model import (
@@ -353,6 +354,28 @@ async def creation_context(
     return GuardContext(policies=_arrange(found, rating_ids), cast=tuple(cast), threshold=threshold)
 
 
+@dataclass(frozen=True, slots=True)
+class GuardReads:
+    """#1137: what ``guard_context`` reads, whatever the turn's actors, moves and beats: the
+    effective policies, the cast, the live threshold and the scene routing places the cast in
+    (``core.epistemic.scene.placement_basis``)."""
+
+    policies: tuple[Policy, ...]
+    cast: tuple[CastMember, ...]
+    threshold: int
+    basis: PlacementBasis
+
+
+async def guard_reads(db: AsyncEngine, story_id: str) -> GuardReads:
+    """``guard_context``'s reads (``StoryNotFound`` if the story is absent)."""
+    found = await effective_policies(db, story_id)
+    async with db.connect() as conn, conn.begin():
+        cast = await read_cast(conn, story_id)
+        threshold = (await read_settings(conn)).minor_age_threshold
+        basis = await placement_basis(conn, story_id)
+    return GuardReads(policies=found, cast=cast, threshold=threshold, basis=basis)
+
+
 async def guard_context(
     db: AsyncEngine,
     story_id: str,
@@ -371,16 +394,17 @@ async def guard_context(
     and everyone routing delivers the turn's ``beats`` to (#571: a located narration's room),
     over the topology they ``declared``; with none, the scene's location at the turn's start.
     ``everyone`` (#582: a draft declares topology the guard cannot read) marks the whole cast
-    present."""
-    found = await effective_policies(db, story_id)
-    async with db.connect() as conn, conn.begin():
-        cast = await read_cast(conn, story_id)
-        threshold = (await read_settings(conn)).minor_age_threshold
-        elsewhere = (
-            frozenset()
-            if everyone
-            else await placed_elsewhere(conn, story_id, actors, moves, beats, declared)
-        )
+    present.
+
+    #1137: within a turn (``core.turn_memo``) the reads are shared, whatever the actors, moves
+    and beats (``GuardReads``): the turn's planner and input gate share one, and everything
+    the turn checks after its operation begins another, until the operation re-captures its
+    configuration or commits a stage (``turn_memo.bound``)."""
+    reads = await turn_memo.bound(("guard_context", story_id), lambda: guard_reads(db, story_id))
+    found, cast, threshold = reads.policies, reads.cast, reads.threshold
+    elsewhere = (
+        frozenset() if everyone else elsewhere_of(reads.basis, actors, moves, beats, declared)
+    )
     if everyone:
         cast = tuple(replace(m, present=True) for m in cast)
     elif elsewhere:

@@ -3,7 +3,8 @@ detection to checking (FR-VERIFY-13,14, FR-OBS-4, FR-PROP-12, NFR-QUAL-10; docs/
 
 **One detection per render, one per composed message.** ``ClaimDetector.render(beats, …)`` runs
 #148's core layers (``core.verify.detect``: declared structure and the deterministic detectors)
-over every beat of a render and then, at the story's verification level and
+over every beat of a render (``ClaimDetector.detect``, which also names the beats layer (c) will
+read, #1163) and then (``ClaimDetector.extract``), at the story's verification level and
 ``extraction_mode``, layer (c): the ``extraction_backstop`` purpose through the Model Access
 Layer's ``structured_call`` (hot path, parse-validate-retry, ``extraction.j2``): ``{beats,
 scene_context}`` → ``{claims: [{beat, span, subject, predicate, object, time, polarity,
@@ -53,6 +54,10 @@ but a tracked one (``passes``), is scene texture: it takes ``pass``, decided bef
 ``surfaces``. The beat stands, the verdict is recorded (``uncertain``, ``unresolved_entity``,
 disposition ``pass``), and the claim is neither surfaced nor repaired; it contributes no
 constraint to the ladder, and other claims of its beat are repaired as before.
+#1178 (ADR-263): a character's ``say`` or ``do`` claim (its own render's or a reactive
+narration's) carries the entities its speaker cannot know (``unknowable_for``: its protected
+index's ``unknowable``, less the entities placed in the scene and the scene's place), and the
+permission check denies one naming any of them as protected content, whatever its wording.
 A claim leaking another character's private thought (#172: the thought side index or the
 inner-state check, ``DetectedClaim.think_leak``) takes ``Verifier.leaked`` (always repaired,
 ``think_leak``), and a ``recall`` claim ``Verifier.verify_recall`` (grounded, or a confabulation).
@@ -77,14 +82,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from epistrel.core import world_clock
 from epistrel.core.commit import lifecycle, matching
 from epistrel.core.commit.lifecycle import open_clause, thunk_columns, thunk_of
 from epistrel.core.commit.sketch import ThunkSketch
@@ -98,6 +104,7 @@ from epistrel.core.propositions.model import Polarity, Proposition
 from epistrel.core.propositions.registry import Registry, auto_name, load
 from epistrel.core.propositions.vocabulary import STATE_VALUE
 from epistrel.core.readset import KeyedLookup, StructuredReadSet
+from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import (
     SharedContext,
     load_context,
@@ -134,7 +141,11 @@ from epistrel.core.verify.normalize import (
     normalize,
     normalize_declared,
 )
-from epistrel.core.verify.permission import Asserter
+from epistrel.core.verify.permission import (
+    UNKNOWABLE_ASSERTERS,
+    UNKNOWABLE_CHANNELS,
+    Asserter,
+)
 from epistrel.core.verify.protected import (
     CanonReads,
     ProtectedIndex,
@@ -271,44 +282,106 @@ async def load_env(
     the turn's input actor, whom every context's ``you`` may name
     (``ResolutionContext.addressed``). #191: the story's States and characters, which turn a
     stated balance into a ``state_value`` claim."""
+    opened = await open_env(
+        conn,
+        story_id,
+        read_set,
+        position=position,
+        speakers=speakers,
+        config=config,
+        registry=registry,
+        addressed=addressed,
+    )
+    return opened.env
+
+
+@dataclass(slots=True)
+class OpenEnv:
+    """#1137: a detection environment read ahead of the render it checks (``open_env``): its
+    speakers' contexts and protected indexes, and ``add`` to read more speakers' into it (a
+    narrated reactor, known only once the render is in). Its reads are recorded in the turn's
+    read set like ``load_env``'s."""
+
+    env: DetectionEnv
+    story_id: str
+    loaded: set[str]
+    add: Callable[[AsyncConnection, Sequence[str]], Awaitable[None]]
+
+    async def covering(self, db: AsyncEngine, speakers: Sequence[str]) -> DetectionEnv:
+        """The environment with every one of ``speakers`` read (the missing ones now, on a
+        connection of their own), its time basis carrying the in-turn times of the scope here
+        (``world_clock.with_in_turn``: the render's check runs in its ``render_scope``)."""
+        missing = [s for s in dict.fromkeys(speakers) if s not in self.loaded]
+        if missing:
+            async with db.connect() as conn:
+                await self.add(conn, missing)
+        return replace(self.env, basis=world_clock.with_in_turn(self.env.basis, self.story_id))
+
+
+async def open_env(
+    conn: AsyncConnection,
+    story_id: str,
+    read_set: StructuredReadSet,
+    *,
+    position: Position,
+    speakers: Sequence[str],
+    config: DetectionConfig | None = None,
+    registry: Registry | None = None,
+    addressed: str | None = None,
+) -> OpenEnv:
+    """``load_env``'s environment, open to more speakers (``OpenEnv.add``)."""
     config = config or await DetectionConfig.load(conn, story_id)
     registry = registry or await load(conn, story_id)
     basis = await load_time_basis(conn, story_id)
     index = await load_index(conn, story_id)
     lookup = KeyedLookup(conn, read_set)
     turn = turn_of(position)
+    # FR-VERIFY-16 (#1160): names resolve against the index without the lapsed scene objects;
+    # the protected index and the private records keep every entity.
+    named_index = await lapse.current_index(
+        conn, story_id, index, position=position, lookup=lookup, basis=basis
+    )
     contexts: dict[str, ResolutionContext] = {}
     protected: dict[str, ProtectedIndex | None] = {}
     # The speakers share one canon read and one scene and relationships read (#452).
     reads: CanonReads = {}
     shared: SharedContext = {}
-    for speaker in dict.fromkeys([*speakers, NARRATOR]):
-        context = await load_context(
-            conn,
-            story_id,
-            position=position,
-            speaker=speaker,
-            index=index,
-            lookup=lookup,
-            shared=shared,
-            # #546: the speaker's holder's identities, as its protected index reads them.
-            identities=await speaker_identities(
-                lookup, story_id, speaker, through_position=(turn, 0)
-            ),
-        )
-        contexts[speaker] = (
-            context if addressed is None else replace(context, addressed=frozenset({addressed}))
-        )
-        protected[speaker] = await load_protected_index(
-            conn,
-            story_id,
-            speaker,
-            index=index,
-            through_position=(turn, 0),
-            max_terms=config.protected_index_max,
-            read_set=read_set,
-            reads=reads,
-        )
+    loaded: set[str] = set()
+
+    async def add(conn: AsyncConnection, wanted: Sequence[str]) -> None:
+        lookup.conn = conn
+        for speaker in wanted:
+            if speaker in loaded:
+                continue
+            context = await load_context(
+                conn,
+                story_id,
+                position=position,
+                speaker=speaker,
+                index=named_index,
+                lookup=lookup,
+                shared=shared,
+                # #546: the speaker's holder's identities, as its protected index reads them.
+                identities=await speaker_identities(
+                    lookup, story_id, speaker, through_position=(turn, 0)
+                ),
+            )
+            contexts[speaker] = (
+                context if addressed is None else replace(context, addressed=frozenset({addressed}))
+            )
+            protected[speaker] = await load_protected_index(
+                conn,
+                story_id,
+                speaker,
+                index=index,
+                through_position=(turn, 0),
+                max_terms=config.protected_index_max,
+                read_set=read_set,
+                reads=reads,
+            )
+            loaded.add(speaker)
+
+    await add(conn, list(dict.fromkeys([*speakers, NARRATOR])))
     scene_entity: str | None = None
     placement: dict[str, str] = {}
     try:
@@ -362,7 +435,7 @@ async def load_env(
     def protected_for(speaker: str) -> ProtectedIndex | None:
         return protected.get(speaker)
 
-    return DetectionEnv(
+    env = DetectionEnv(
         registry=registry,
         basis=basis,
         context_for=context_for,
@@ -375,6 +448,7 @@ async def load_env(
         scope_keys=scope_keys,
         unconscious=unconscious,
     )
+    return OpenEnv(env=env, story_id=story_id, loaded=loaded, add=add)
 
 
 # -- layer (c) -------------------------------------------------------------------------------
@@ -397,6 +471,26 @@ class DetectionOutcome:
     @property
     def claims(self) -> tuple[DetectedClaim, ...]:
         return self.detection.claims
+
+
+@dataclass(frozen=True, slots=True)
+class Detected:
+    """#1163: one render's (or composed message's) layers (a) and (b), before layer (c)
+    (``ClaimDetector.detect``): the detection, the beats it read, and ``chosen``, the beats
+    layer (c) will read (empty with extraction ``off``, ``on`` false, or when ``gated`` flagged
+    none). ``ClaimDetector.extract`` turns it into the ``DetectionOutcome``."""
+
+    detection: Detection
+    beats: tuple[DetectBeat, ...]
+    position: Position
+    chosen: tuple[int | None, ...] = ()
+    on: bool = False
+    salt: str = "render"
+
+    @property
+    def extracts(self) -> bool:
+        """Whether layer (c) will make its call (a beat was chosen)."""
+        return bool(self.chosen)
 
 
 def locate_quote(text: str, span: str) -> tuple[int, int] | None:
@@ -431,6 +525,7 @@ def extraction_sketch(claim: ExtractedClaim, span: tuple[int, int]) -> ClaimSket
         polarity=Polarity.NEGATED if claim.polarity == "negated" else Polarity.AFFIRMED,
         span=span,
         declared=True,
+        extracted=True,
     )
 
 
@@ -642,24 +737,33 @@ class ClaimDetector:
         )
         return found_
 
-    async def _layer_c(
-        self,
-        detection: Detection,
-        beats: Sequence[DetectBeat],
-        position: Position,
-        *,
-        operation_id: str,
-        salt: str,
-    ) -> DetectionOutcome:
+    def _detected(
+        self, detection: Detection, beats: Sequence[DetectBeat], position: Position, salt: str
+    ) -> Detected:
+        """``detection`` with the beats layer (c) will read at this detector's level and mode
+        (none with extraction off; every beat under ``always``; the flagged ones under
+        ``gated``)."""
+        chosen: tuple[int | None, ...] = ()
+        if self.config.extraction_on:
+            chosen = tuple(
+                b.beat
+                for b in detection.beats
+                if self.config.extraction_mode == "always" or b.flagged
+            )
+        return Detected(
+            detection, tuple(beats), position, chosen, on=self.config.extraction_on, salt=salt
+        )
+
+    async def _layer_c(self, detected: Detected, *, operation_id: str) -> DetectionOutcome:
+        detection = detected.detection
         keys: list[int | None] = [b.beat for b in detection.beats]
-        by_key = dict(zip(keys, beats, strict=True))
+        by_key = dict(zip(keys, detected.beats, strict=True))
         speakers = {k: b.speaker for k, b in by_key.items()}
-        if not self.config.extraction_on:
+        if not detected.on:
             return DetectionOutcome(detection, dict.fromkeys(keys, "off"), speakers=speakers)
-        if self.config.extraction_mode == "always":
-            chosen = list(keys)
-        else:
-            chosen = [b.beat for b in detection.beats if b.flagged]
+        chosen = list(detected.chosen)
+        position = detected.position
+        salt = detected.salt
         states: dict[int | None, ExtractionState] = dict.fromkeys(keys, "skipped")
         sampled = False
         if self.config.extraction_mode == "gated" and len(chosen) < len(keys):
@@ -704,6 +808,27 @@ class ClaimDetector:
             answer, {beat.index: beat}, position, normalize_one=self._normalize, by_index=by_index
         )
 
+    def detect(self, beats: Sequence[DetectBeat], position: Position) -> Detected:
+        """#1163: one render's layers (a) and (b) (no model call), and the beats layer (c)
+        will read (``Detected.chosen``)."""
+        detection = detect_render(beats, position, self.env)
+        return self._detected(detection, beats, position, "render")
+
+    async def extract(
+        self,
+        detected: Detected,
+        *,
+        operation_id: str,
+        event_ids: Mapping[int, str] | None = None,
+    ) -> DetectionOutcome:
+        """#1163: layer (c) over ``detected``'s chosen beats (at most one
+        ``extraction_backstop`` call), merged into its claims."""
+        found = await self._layer_c(detected, operation_id=operation_id)
+        ids: dict[int | None, str] = dict((event_ids or {}).items())
+        found = replace(found, event_ids=ids)
+        self.outcomes.append(found)
+        return found
+
     async def render(
         self,
         beats: Sequence[DetectBeat],
@@ -712,15 +837,11 @@ class ClaimDetector:
         operation_id: str,
         event_ids: Mapping[int, str] | None = None,
     ) -> DetectionOutcome:
-        """One render's detection, all three layers its level enables."""
-        detection = detect_render(beats, position, self.env)
-        found = await self._layer_c(
-            detection, beats, position, operation_id=operation_id, salt="render"
+        """One render's detection, all three layers its level enables: ``detect``, then
+        ``extract``."""
+        return await self.extract(
+            self.detect(beats, position), operation_id=operation_id, event_ids=event_ids
         )
-        ids: dict[int | None, str] = dict((event_ids or {}).items())
-        found = replace(found, event_ids=ids)
-        self.outcomes.append(found)
-        return found
 
     async def message(
         self,
@@ -738,7 +859,7 @@ class ClaimDetector:
         # The composed message's call spends C, never a render's B (#156).
         with self.budget.charging(COMPOSED):
             found = await self._layer_c(
-                detection, [beat], position, operation_id=operation_id, salt="message"
+                self._detected(detection, [beat], position, "message"), operation_id=operation_id
             )
         found = replace(found, event_ids={} if event_id is None else {None: event_id})
         self.outcomes.append(found)
@@ -789,14 +910,17 @@ def surfaces(claim: DetectedClaim) -> bool:
     ``contradicted`` by cardinality, exclusion, implication or containment, and a direct
     polarity conflict needs the identical proposition, which an untracked argument cannot
     form. So repairing the claim buys no consistency and only destroys scene texture
-    (FR-VERIFY-11). Everything else keeps the safe disposition."""
+    (FR-VERIFY-11). #1168, #1156 (ADR-266): so is a weak relation's claim uncertain only
+    because its time does not resolve, with no other character involved
+    (``Unnormalizable.vague_time_weak``: "has kept the inn about twenty years", "will see to the
+    horse before supper"), for the same reason. Everything else keeps the safe disposition."""
     found = claim.unnormalized
     return (
         claim.layer in SURFACED_LAYERS
         and "detector" not in claim.merged
         and not claim.protected
         and found is not None
-        and found.untracked_weak
+        and (found.untracked_weak or found.vague_time_weak)
     )
 
 
@@ -842,6 +966,26 @@ def asserter_for(claim: DetectedClaim, player_id: str | None = None) -> Asserter
     return Asserter("character", claim.speaker)
 
 
+def unknowable_for(env: DetectionEnv) -> Callable[[DetectedClaim], frozenset[str]]:
+    """#1178 (ADR-263): for a claim, the entities its speaker cannot know: the speaker's
+    protected index's ``unknowable`` (named only by canon hidden from it), less every entity
+    placed in the scene and the scene's place (what is in front of it). Empty for the narrator,
+    the player, a channel outside ``UNKNOWABLE_CHANNELS`` and a speaker with no index."""
+    scene = frozenset(env.placement) | (
+        frozenset({env.scene_entity}) if env.scene_entity is not None else frozenset()
+    )
+
+    def of(claim: DetectedClaim) -> frozenset[str]:
+        if claim.speaker in (NARRATOR, PLAYER) or claim.channel not in UNKNOWABLE_CHANNELS:
+            return frozenset()
+        index = env.protected_for(claim.speaker)
+        if index is None or not index.unknowable:
+            return frozenset()
+        return index.unknowable - scene
+
+    return of
+
+
 def _licensed(claim: DetectedClaim, licensed: Callable[[DetectedClaim], bool] | None) -> bool:
     """#1060: whether ``licensed`` licenses ``claim``. #1093: never a protected-content claim
     (#978's protected values stay repaired; ADR-222: the consumer's words can still tell another
@@ -864,6 +1008,7 @@ async def verify_detected(
     cites_of: Callable[[DetectedClaim], Sequence[str]] | None = None,
     change_of: Callable[[DetectedClaim], bool] | None = None,
     licensed: Callable[[DetectedClaim], bool] | None = None,
+    unknowable_of: Callable[[DetectedClaim], frozenset[str]] | None = None,
 ) -> list[CheckedClaim]:
     """Verify every detected claim of ``outcome`` (see the module docstring); claim ids are
     ``<operation>:<n>`` from ``start``. A character's ``say`` claim (never the player's own,
@@ -874,7 +1019,8 @@ async def verify_detected(
     viewpoint; ``omniscient`` by default). ``licensed`` (#1060): whether a claim is the actor's
     echo of its own input or one a pending directive licenses (``orchestrator.verify.licensed``);
     such a claim that ends uncertain takes the ``pass`` disposition (never a protected-content
-    claim, #1093)."""
+    claim, #1093). ``unknowable_of`` (#1178, ``unknowable_for``): the entities a claim's speaker
+    cannot know, for a character's or a reactive asserter's claim."""
     checked: list[CheckedClaim] = []
     on = verifier is not None and verifier.config.on
     for n, claim in enumerate(outcome.claims, start):
@@ -1002,6 +1148,10 @@ async def verify_detected(
             giver=claim.giver,  # #519: a detected transfer's giver (the hand-over exception)
             change=claim.change_cue,  # #518: a stated change may change the actor's own fluent
             schedule_change=change_of is not None and change_of(claim),
+            # #1178: an entity its speaker cannot know denies the claim as protected content.
+            unknowable=unknowable_of(claim)
+            if unknowable_of is not None and asserter.kind in UNKNOWABLE_ASSERTERS
+            else frozenset(),
             disposition=PASSED if _licensed(claim, licensed) else None,
             # #146's resolution exemption: a claim filling an open thunk resolves it, so
             # binding the thunk to a modeled character is reconciliation's to judge (#154,
@@ -1365,8 +1515,10 @@ __all__ = [
     "SHADOW_JOB",
     "CheckedClaim",
     "ClaimDetector",
+    "Detected",
     "DetectionConfig",
     "DetectionOutcome",
+    "OpenEnv",
     "ShadowPayload",
     "apply_dependences",
     "asserter_for",
@@ -1382,9 +1534,11 @@ __all__ = [
     "locate_quote",
     "mentions_of",
     "missed_claims",
+    "open_env",
     "record_metrics",
     "shadow_owed",
     "shadow_sampled",
     "to_claims",
+    "unknowable_for",
     "verify_detected",
 ]

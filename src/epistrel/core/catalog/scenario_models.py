@@ -84,13 +84,17 @@ from epistrel.core.settings_schema import (
     CAST_LIMIT_MIN,
     DEFAULT_MAX_CHARACTERS_AT_START,
     DELIVERY_MODE_CONFLICT,
+    EARLY_DELIVERY_CONFLICT,
+    EARLY_DELIVERY_EARLY,
     MAX_AUTO_IMAGES_PER_TURN_LIMIT,
     MAX_PRIMARIES_LIMIT,
+    OBJECT_LAPSE_MINUTES_LIMIT,
     PROGRESSIVE_DELIVERY,
     TIE_BREAK_PATTERN,
     Delivery,
     DeploymentSettings,
     DirectiveSupport,
+    EarlyDelivery,
     IllustrationMode,
     PlayerView,
     PrimarySelection,
@@ -798,6 +802,12 @@ class StorySettingsDefaults(ScenarioModel):
     """What a pending ephemeral directive licenses in a structured turn's verification (#1060,
     ADR-222): ``support`` or ``selfonly``. ``null`` leaves the story's default (``support``).
     No effect under Lite, so applied to every story."""
+    object_lapse_minutes: Annotated[
+        StrictInt | None, FieldClass.configuration, Use.story_setting
+    ] = Field(default=None, ge=1, le=OBJECT_LAPSE_MINUTES_LIMIT)
+    """How long a small object a turn minted stays tracked, in story minutes since its last
+    mention (FR-VERIFY-16; #1160, ADR-255), 1 to 10,080. ``null`` leaves the story's default
+    (60). No effect under Lite, so applied to every story."""
     delivery: Annotated[Delivery | None, FieldClass.configuration, Use.story_setting] = None
     """How a structured turn is delivered (#1112, ADR-236): ``whole`` or ``progressive``.
     ``null`` leaves the story's default (``whole``). No effect under Lite, so applied to every
@@ -805,6 +815,15 @@ class StorySettingsDefaults(ScenarioModel):
     speculate: Annotated[Speculate | None, FieldClass.configuration, Use.story_setting] = None
     """Next-speaker speculation (#1117, ADR-240): ``off`` or ``on``. ``null`` leaves the
     story's default (``off``). No effect under Lite, so applied to every story."""
+    early_delivery: Annotated[EarlyDelivery | None, FieldClass.configuration, Use.story_setting] = (
+        None
+    )
+    """Early delivery of the first speaker's clean leading beats (#1164, ADR-258): ``off``,
+    ``lead`` or ``stream`` (#1158, ADR-261: the first render streams to the engine and each
+    beat is checked as it completes). ``null`` leaves the story's default (the profile's:
+    ``stream`` under the Interactive preset with progressive delivery, ADR-265). No effect
+    under Lite, so applied to every story. ``lead`` or ``stream`` without ``delivery =
+    progressive`` is refused."""
     default_output_viewpoint: Annotated[
         Slug | None, FieldClass.configuration, Use.story_setting
     ] = None
@@ -854,6 +873,14 @@ class StorySettingsDefaults(ScenarioModel):
             raise PydanticCustomError(
                 DELIVERY_MODE_CONFLICT,
                 "delivery 'progressive' needs interaction_mode 'sequential', not 'simultaneous'",
+            )
+        if self.early_delivery in EARLY_DELIVERY_EARLY and self.delivery != PROGRESSIVE_DELIVERY:
+            # #1164 (ADR-258), #1173 (ADR-261): only a progressive turn delivers before it
+            # completes.
+            raise PydanticCustomError(
+                EARLY_DELIVERY_CONFLICT,
+                "early_delivery {value} needs delivery 'progressive'",
+                {"value": repr(self.early_delivery)},
             )
         return self
 

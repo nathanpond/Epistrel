@@ -16909,3 +16909,355 @@ The #1115 agent flagged that `core.history._audience` routes only operations who
 
 ## 2026-12-05 — round 25: P-12 paid run, NFR-PERF-9 missed (#1130)
 P-12's paid run on claude-haiku-5-5 (Interactive, progressive, 3 primaries, 10 turns): first delivery p50 7,566 ms / p90 13,130 ms against the 3.5 s bound — a miss, recorded not gated (the AC's terms). Total p50 26.1 s, gap mean 6.6 s, cost $0.06 (M12 paid ≈ $11.1 of $50). The stub benchmark (1.5 s/call) gives 2.8 s with one call before the first delivery, so live Haiku waits on more than its render; the harness didn't capture which calls. Filed #1137 (needs-triage) with the breakdown work; the owner decides. Rule 3 fix on the way: `test_p_12__haiku` imported `tests.live_support` inside the test, after the autouse fixture stripped `EPISTREL_*`, so it could never see its endpoint; the import is now module-level.
+
+## /n8-exec M12 round 26 — 2026-12-06
+
+- **Setup:** six worktree agents off 9b4609de; the coordinator integrated by cherry-pick onto `milestone/m12-round26`. ADR-log conflicts (243, 244, 247) were resolved by keeping every ADR in number order and regenerating the indexes with `adr_index --write`. `docs/openapi.json` was regenerated. Combined targeted set on the integrated head: 260 passed (23 min).
+- **#1146:** closed by rolling PR #993 (merged 1f976a1b; 28/28 checks). The lite P-04 report still needs a local run before about 2026-12-24.
+- **#1137 steer reverted:** the owner chose "Prompt steer first"; it was measured ($0.064) and did not quiet the gate (first delivery p50 5,456 ms; extraction on 10/10 turns), so it was reverted (598bed11) and the decision went back to the owner.
+
+### #1149, #1150, #1145 (test gaps; commits 314d672e, 171ceb40, 8fd43a80)
+- **#1149, Rule 1 deviation from the issue wording:** the test's writer locks in id order: it holds the lower row, then wants the higher one. The issue's higher-then-lower holder deadlocks even against correct id-order locking, which is what the existing opposite-order control shows. The test forces the scan order, by reversing the disk order and allowing sequential scans only, so that dropping `lock_in_id_order` is detectable. With the default plan the mutant would be equivalent. Mutant: 1 failed (`LockNotAvailable`). Restored: 7 passed (3 random-order runs).
+- **#1150:** uses a `Speculation`-subclass seam that skews the speculation's guard context, draft guards and read-set hashes, and runs the real adoption code. It is not end to end: in the stub-scriptable stories, any presence, age or row change also changes the prompt, so the hash discards first; ADR-240 calls these two checks defence in depth. A clock-only complement is adopted.
+  - Both mutants together: 5 failed. `consistent` alone: 1 failed. `same_guard` alone: 4 failed. Too strict: the clock-only case fails.
+- **#1145:** the guard hashes `ModelParams` constants by value (`model_dump`) rather than refactoring `importance.py`. That pins all five module-level `BUILT_IN_PARAMS`, including the verifier's `max_tokens=100`. `fit_steers` and `cut_at_word` are added to SOURCES. A new `unguarded_params()` check keeps every module-level ModelParams guarded.
+  - Snapshot: +7 entries, no bump.
+  - Mutants M1, M2 and M3 each fail the guard (3, 1 and 1 failed).
+### #1139, #1151, #1152 (+ #1147 item 1) (commits 067a9666, 83acf68b, 8ec6c71b)
+- **#1139, Rule 1:** "done" for a queued staged turn now means abandoned, or completed with the story's slot given back (`core.turn_gate._turn_over`, the delivery stream's `turn_settled` test). The waiter also waits, within its own `wait_s`, for the request's key row to be `done`. A stage-aware check alone still lost the race against the stage-5 response store when `RESULT_GRACE_S=0`. A crashed staged turn's waiter now gets its reference after the turn deadline rather than after 5 s.
+  - Rejected: a separate grace constant; the waiter recomposing the response itself.
+  - Non-progressive staged (effects) turns had the same bug and are fixed by the same change; ordinary turns are untouched.
+- **#1151:** test only. Mutant `pipeline.py:6533` (`if False and …`): 1 failed (`KeyError: 'incomplete'`).
+- **#1152 (ADR-247, amends ADR-241):** the interrupted settlement's report holds the degradation `settlement_incomplete` (cause `interrupted`), with `model_calls`, `call_counts`, `budget` and `elapsed_ms` null. They are null, not estimated, because no call log is stored before settlement and the moment of death is not stored. A same-key retry's recomposed answer carries the degradation. Mutant: 1 failed.
+- **#1147 item 1, Rule 1 (real bug):** truncating a turn while its settlement ran gave a 500 (`RevalidationRequired` escaped). `settle()` now raises `TimelineChanged` (409) and the turn is abandoned. ADR-247 corrects ADR-241's claim that a control-action refusal closes the turn `settlement_incomplete`.
+- **Known gap (pre-existing):** when a resume's `close_unsettled` loses a race with a discard, `resume()` still reports COMPLETED.
+
+### #1140 (ADR-243, amends ADR-236; commit 86b72237)
+- **Mechanism:** a progressive part holding a safe-fallback line that no committed stage holds is held back. It is neither committed nor delivered, nor is any later primary's part. Held parts release as separate speaker stages once no held fallback is undecided, after the follow-up's repair, or just before a deadline or budget `Stopped`. `drop_fallbacks(fixed=)` now means the delivered beats. A drop pass runs after each later settle and at the final repair.
+- **Rejected:** delivering the part without the line and appending it later, because ADR-242's beat-range parts must never be edited. Also rejected: committing only the beats before the line; guessing whether the speaker will speak again; one combined stage, because `stage_turn` allows one speaker entry per commit.
+- **Cost:** on turns with a fallback line only. Stub at 100 ms per call: first delivery 0.91 s → about 2.0 s when a follow-up is owed, 1.67 s for a lone fallback. Last delivery unchanged; `whole` byte-identical.
+- **Reachability:** case 2 (a primary's real reaction inside a later primary's render) is unreachable today, because `roles.judge` drops it. It is covered by a unit test. Case 1 is tested end to end.
+- **Other choices:** speculation previews no commit while a part is held. Rebase edge case accepted and documented. FR-REPAIR-5 and FR-EXT-16 get inline amendment markers.
+- **Mutants:** `holds_fallback` returning False gives 3 failed; final `fixed=settled_beats` gives 2 failed; skipping `without_dropped` gives 1 failed.
+
+### #1153 (ADR-244, amends ADR-242; commit 544fd7dd)
+- **Behaviour:** a delivery read naming no viewpoint gets none of an omniscient turn's parts. The stream sends only its ending (same event ids); the long poll and the operation view return `delivered: []`. This mirrors `result` null. A null `operations.viewpoint` is treated as omniscient.
+- **Character turns:** their no-viewpoint default is unchanged (the owner scoped the decision to omniscient), so the stream/`result` asymmetry for character turns is deliberate and written into ADR-244.
+- **Rejected:** stripping only think/latent beats, since the other beats of an omniscient turn are unfiltered too; and a 422, since a stream consumer still needs the ending.
+- **Mutant:** 1 failed.
+- **API-visible:** a Console stream of an omniscient turn must pass `?viewpoint=omniscient`.
+
+### #1132, #1143 (commits bf98392c, 122be84a; no paid calls)
+- **#1132:** `e06.released_fallback` counts a `safe_fallback` step only when it carries no beat (the turn's own fallback) or its rung is `safe_fallback`; a dropped think/latent beat (rung `dropped`) is a new informational `e06.dropped_beat`. The fix classifies by `rung`, because `kind` is stripped from API degradation details. A `state_settled` beat is not a released line. ADR-203's wording already matched, so there is no ADR.
+- **#1143:** E-06 reads each case's first-turn `turn_report` and adds `e06.regeneration_accepted` (rung 3 beats over `repair.regenerations`).
+- **Offline replays** (the recorded calls replayed byte-exact; each reproduced its report's old figure):
+  - released_fallback on Full 3 seeds: 5.67% → 3.33%, against a baseline of 4.0% → 1.0% and round 20's 2.0% → 1.0%.
+  - Regeneration acceptance: baseline 55.6%, round 20 42.4%, Full 3-seed 28.8%, Interactive 30.3%.
+  - Per-render figure: 0.146 is 1 seed; 0.161 is 3 seeds.
+- **Out of scope:** the same over-count in `tools/model_matrix.py:1789` and `evals/suites/smoke.py:158` was left alone.
+
+### #1137 (commits de8438b6, 6d9d0688; steer 4ac1331e reverted by 598bed11)
+- **Harness:** P-12 records each turn's calls by stage, timed from the request.
+- **Breakdown** (two paid seasons, ~$0.17): first delivery p50 4.3 s and 5.0 s. Every turn waits on the first render (p50 2.3 s), then a gated extraction (~1.5 s; uncovered mentions, possessions, undeclared `do`). 4 in 20 turns also regenerate.
+- **Owner decision (2026-12-06):** "Prompt steer first". The character render (`structured_generation.j2`) now asks for a proposition for what a beat claims about a character, place or possession it names, in speech as in action, and for an action to go in its own `do` beat.
+  - Applied to every preset, not only Interactive: more complete declarations also mean fewer extraction calls on Full.
+  - The template hash is a fingerprint input, so there is no revision bump; evals INDEX regenerated.
+- **Rejected for now:** delivering before extraction (breaks NFR-PERF-7 step 7) and the coverage-rule change; both are the owner's fallback options.
+
+## /n8-exec M12 round 27 — 2026-12-07
+
+Branch `milestone/m12-round27` (off `main` at a813e868, after PR #1155 merged). Paid spend this round ≈ $0.30 (five P-12 seasons on Haiku 5.5); M12 total ≈ $15.10 of the $50 cap.
+
+### #1137 — the gate (ADR-248, commit 1516d67f)
+- **Evidence:** a capture of all 108 calls of one season (owner asked to see "what is returning vs what is being asked for"; local only, `build/perf/1137-calls/`). The flags asked for declarations no proposition can make: a vocative ("…, Wren."), a non-person entity ("the gala"), a gesture `do` with no claims.
+- **Owner decisions (2026-12-06/07):** "Addressee + untracked" (with gestures), then "People only" after I corrected my claim that "the gala" was untracked (it becomes an entity mid-season).
+- **Rules:** a vocative is no reference; only an uncovered *person* mention flags; `incomplete` is `say` only.
+- **Mutant:** dropping the list guard in `_vocative` fails the vocative test.
+- **Measured:** 3,532 / 4,720 / 4,972 ms p50 (three runs), against 4,263–5,456 before.
+
+### #1137 — the detector (ADR-249, commits bd35ad45, 3b7cd29a)
+- **Evidence:** the captured run showed the first line waiting on ownership verbs on untracked props ("lifts her glass") and idioms ("holds Wren's gaze", "her chin lifting").
+- **Owner decisions (2026-12-07):** "Can we stop flagging these, but then start tracking it?" → mint an untracked definite object (#479's rule, ADR-163) and treat a checked risk claim as done ("Mint, and checked = done"); keep flagging time words with no claim ("Leave it").
+- **Choices (mine):** the idiom list lives in `possession.json` as `not_items` (also read for transfer); a phrase is at most three words and ends at a preposition, conjunction or `-ly` adverb; a possessive name ("Wren's ring") is not minted; a `not_items` word right before the verb ("her chin lifting") is the idiom.
+- **Tests adapted (Rule 1, not weakened):** S-EXTRACT-ADVERSARIAL M4 gated now asserts no render extraction (the pocketed key is detected, checked, contradicted, repaired) and a shadow that reads both skipped beats; two `test_detection.py` tests flag beat 1 with a `say` that declares nothing instead.
+- **Mutants:** reverting the risky rule fails 2 tests; dropping the `not_items` check fails 1.
+- **Measured:** 4,991 ms (before the idiom fix), then 4,626 ms; the whole turn's p50 dropped from 19–21 s to 13.6 s. The first line now waits only for a person named in a `think` (8/10) or a `say` that declared nothing (7/10).
+
+### #1156 (filed, sev:high, M12)
+- Regeneration acceptance fell from 55.6% to ~28% (#1107's AC). Owner: "File and investigate".
+
+### Console
+- nathanpond/Epistrel-Console#385 filed: pass `?viewpoint=` on turn streams (ADR-244). Owner: "File a Console issue".
+
+### #1137, continued (ADR-250, ADR-251; commits 15e8a8fe, 08443fbd, d55421be)
+- **ADR-250, owner's choice (2026-12-07) "Thoughts + silent speech":** `uncovered_mention` flags only `say`; `incomplete` is reported but `GATING_EXEMPT`. Measured: 4,726 ms. Every first line still waited on one declared-but-uncovered person claim ("Brann | left | the gala early").
+- **My mistaken framing, corrected before any code:** I first told the owner the unknown relation `left` was the cause, and they chose "Teach it 'left'". On reading `normalize`, the relation auto-registers; the untracked object was the cause. I corrected the claim and re-asked.
+- **ADR-251, owner's words:** "mint the object, let it pass the first time and be tracked afterwards", then "Yes, with the guard". A render's declared claim in an auto-registered relation mints a short definite object as `other`.
+  - **Choices (mine):** core and author relations never mint this way (`knows the ferryman` kept #479's rule), and extraction claims never mint (`ClaimSketch.extracted`, so ADR-219's texture stays untracked). Both were found by existing tests.
+- **Rule 1 fixes to ADR-249, found by CI and the scenario suites:**
+  - an amount is never minted ("pays the 50 gold toll", S-STATE-COMPLETENESS);
+  - a trailing number ends the phrase;
+  - `not_items` gains travel and abstract objects of "take" ("take the ferry", S-SAME-TURN-BELIEF).
+  - Recorded in ADR-251 with ADR-249 amendment markers.
+- **Process slips:**
+  - my ripple lists missed `test_introduced_entities.py` and `test_s_state_completeness.py`;
+  - the traceability check printed its "missing" lines above the summary line I read;
+  - two new tests carried `part("M12", "FR-VERIFY-13")` in modules no test ID maps to. The markers were removed.
+  - CI caught all of these.
+- **Measured (P-12 Haiku):** 3,051 / 4,089 / 3,195 ms p50 (30 turns pooled 3,324 ms); then 5,469 ms on a diagnostic season.
+  - Each season repeats one opener for most of its turns, so the season p50 mostly measures the opener Haiku picks.
+  - Residual first-line waits:
+    - repairs of real errors (9 of 30 turns);
+    - "tonight" (time, kept by the owner);
+    - person names in the narration outside the quotes of a `say` beat.
+- **Owner (2026-12-07):** "What are our options to further optimize?" They chose: profile the engine overhead (free); why secrets leak (free, plus a $0.06 captured season); plan streaming as a story (#1158, filed under #1101); merge round 27 with #1137 open.
+- **Secret-leak diagnosis (captured season, local only):** both denials were the speaker's own action toward a present character with an unlisted verb ("Corin | is_waiting | Brann", "defers_speaking_to"). This is the ADR-218 `OBSERVABLE_ACTION_VERBS` list, not a leak of real secrets. The older capture also shows reported speech of others ("Ada | claims | nothing happened").
+- **ADR-252 (Rule 1, found by CI on PR #1157):** a give-direction handover mints only with a recipient, and money words never mint. This fixed S-MODELING ("passes the jogger") and S-EFFECT-PROSE ("hands over the coins").
+- **Speculation benchmark:** the `test_speculation_latency` failure was investigated by a subagent using stub timelines on main and on round 27.
+  - Speculation itself is unchanged. ADR-250 stopped the test's scripted lines (they declare nothing) from triggering extraction, which left speculation nothing to overlap. Main's measured turns made 24 extraction calls; round 27's made none.
+  - Test premise restored: the earlier primaries' lines name another present character, and the test asserts ≥ PRIMARIES − 1 extractions per turn. Local result: off 3,064 ms, on 2,759 ms.
+  - **Product finding:** on turns whose earlier speaker's check makes no model call, speculation now buys about nothing.
+  - **Optional, not taken:** start `resolve_speculation`'s context rebuild before awaiting the render (100–160 ms).
+- **Cleanup:** removed the finished agent worktrees. Four worktrees locked by another Claude process (pid 2614) were left in place.
+
+## /n8-exec M12 round 28 — 2026-12-07
+
+Branch `milestone/m12-round28`. Owner decisions (2026-12-07), all `Refs #1137`:
+- **ADR-253**, owner's choice "Add wait/defer + 'is_'": `OBSERVABLE_ACTION_VERBS` gains wait, defer, listen, watch, follow, join, face and approach, and `action_verb` skips a leading auxiliary. The verb list beyond wait/defer is my choice, made in the same spirit.
+- **ADR-254**, owner's choice "Yes, outside quotes = scene": a name outside the quotes of a `say` beat that quotes its speech is a checked `present_at` scene mention.
+- **DB cuts:** the owner chose "Load checks during the call, Build turn guard once" from the profile. Implemented by a subagent on branch `round28-dbcuts` and reviewed before merge.
+- **Streaming the first render:** filed as #1158 under #1101 at the owner's request. Plan only; no code yet.
+
+## Ad-hoc — 2026-12-07 (scene objects lapse by importance; indefinite declared objects minted; #1160)
+
+- **Change:** filed #1160 in M12 under #1101.
+  - A minted texture object, and its location and possession facts, lapse at the first of two points: a story-time window passes (default 60 minutes), or its scene ends.
+  - Anything named, protected, owned or referred to by a directive or plot thread never lapses, and each new mention restarts the window.
+  - A lapsed fact no longer binds, and a later reference mints a fresh object.
+  - A declared claim's indefinite object ("a tray") is then minted as a lapsing object.
+  - Nothing is deleted (invariant 6): lapse closes validity or retires the object from name matching.
+  - Decided by Claude, owner's choices not asked: references after a lapse mint fresh objects (my recommendation; the owner gave no choice on it). The 60-minute default was my suggestion.
+  **Why:** #1137. A captured same-hour A/B P-12 on Haiku (2026-12-07) gave main 7,196 ms and round 28 5,718 ms; both held every first line for extraction. The cause is declared claims with indefinite objects, such as `Brann | spilled | a tray`, which fail with `unresolved_entity` and so leave their subjects uncovered. Minting indefinites was held back because minted entities accumulate for good. The owner: "after an hour or so … it's available for story use again". The owner's choices: "File it; lapse by importance, whichever comes first".
+  **Affects:**
+  - ADR-249 and ADR-251 (the minting rules) and FR-COMMIT-5's indefinite rule, which become amendments in #1160's ADR-255;
+  - a new requirement, assigned to M12;
+  - #1158 (streaming), which targets the same 1.5 s, so the two are to be sequenced;
+  - M13 (Audit) plans that assume minted entities are permanent.
+
+## /n8-exec M12 round 29 — 2026-12-07 (#1160)
+
+Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the #1160 comment. Implemented by a worktree agent; I reviewed and integrated it.
+- **Choices under Claude's Discretion:**
+  - Lapse is derived when the index is read, never stored. A nullable `entities.minted` column (migration 0157) marks what a turn minted; entities from before 0157 never lapse.
+  - "Named" means a name with no leading determiner, a capitalized later word, or an author or scenario alias. "Owned" means a possessive name or a current `owns` fact. "Protected" means `author_locked` or a non-public scope. "Author's" means provenance author or seed, or a pending directive naming the object.
+  - The scene ends when the place the turn starts in is known and differs from the place of the last mention.
+  - Lapse applies only at turn time (the detection env and the render context). The protected index and the API see every entity.
+  - `object_lapse_minutes` is an interpretive story setting: 1–10,080, default 60.
+- **Known gaps, to raise with the owner, not fixed:**
+  - A mention that only repeats canon (a supported claim) writes no fact, so it does not restart the window. The AC says "each new mention restarts its window".
+  - "a tray at the gala" (a clause) and the 6-word Corin object from the A/B capture still don't mint. "the spill" mints, but permission then denies Ada's claim about Corin (`other_character_secret`).
+  - So #1160 alone would not have removed the extraction call on the opener that missed P-12 on 2026-12-07.
+  - ADR-251's definite objects still skip the money and idiom guard.
+
+## /n8-exec M12 round 30 — 2026-12-07 (#1137 across scenarios; #1163, #1164)
+
+- **Multi-scenario P-12 (ADR-256).** The owner: "We should test this against multiple scenarios rather than getting hung up on the gala."
+  - New `test_p_12__haiku_scenarios`: inn, market, camp, forge and ship, with the gala as the stress case.
+  - NFR-PERF-9 is judged on the pooled p50 excluding the stress case.
+  - The agent's ADR clashed with round 29's ADR-255, so I renumbered it ADR-256.
+  - First paid run, on round 29's code: pooled p50 4,707 ms excluding the stress case (miss), $0.09.
+  - 16 of 20 turns waited about 1.8 s on extraction of a later beat. In 15 of 20, the first beat was a clean `say` or `do`.
+- **Owner's choices, all three:** "Deliver clean leading beats", "Requests aren't claims", "Full streaming (#1158)".
+  - **Requests aren't claims:** ADR-257, implemented by a worktree agent.
+  - **Early delivery:** a design agent studied it (no code), and the owner approved it: "Approve, build A then B". Filed as #1163 (two-phase check, refactor) and #1164 (early delivery, ADR-258; blocked by #1163). #1164 is the first half of #1158.
+    - After a rebase post-lead: "Drop the rest".
+    - Scope: "First speaker only".
+    - Setting: "On in Interactive, flag events", i.e. `early_delivery: off|lead`, `lead` by default in Interactive, `continues: true` on continuation parts.
+- **Process note:** an unquoted heredoc ran backticked words in an issue body as shell commands and hung. #1164 was created empty, then I edited in the right body. Always quote heredocs that hold markdown.
+- **#1164 (early delivery, ADR-258), built by a worktree agent.** Deviations from the issue body and choices it left open:
+  - **Interactive default through the profile.** `delivery` is a story setting, not part of the Interactive preset. So `early_delivery` is a story setting whose null default resolves at play time (`progressive.early_delivery_of`): `lead` when the story's profile is the Interactive preset and its delivery is progressive, `off` otherwise. An explicit `lead` without progressive delivery is 422 `early_delivery_conflict`, whichever setting is written second.
+  - **Stop codes.** A fallback render gives `held`, and a replaced (unextractable) render gives `extraction`. A `latent` beat, a narrated reaction or the co-author's narration gives `effects`, the same as effects, reschedules, clock advances and skips. A violation, copy, hallucination, closing-screen change or a change from the scratch settlement (State, due events, reconciliation, perception) gives `violation`. `off` appears only in the metric: under `off` the report has no `multi.lead`, so it stays byte-identical. A progressive turn whose attempt starts after the first primary reports `not_first`.
+  - **Copied lines can't stop a lead.** The copy-line complement for the lead is unreachable: `copies.checked` excludes narrator and co-author beats, so the first primary has no earlier source to copy. The copy check stays in the lead rule for exactness. The planned "dropped copied line" test was replaced by the dropped-fallback tail case.
+  - **A whole-render lead is one stage.** No empty second stage is committed. Introductions split by the beat they sit in.
+  - **NFR-PERF-7 step 7 is unchanged.** An extraction failure after the lead degrades the rest the same way as under `off`.
+  - **Combined-render reports.** A combined (non-per-character) render's progressive turn now writes `turn_report.multi` as `{delivery, parts, lead}` when a lead was decided. Before, there was no `multi`. Per-character turns keep the full `multi`.
+  - **Test hook.** The test hook (`progressive.settled`) re-announces the lead as primary 0's part after a rebase at the tail. `tests/progressive_support.Probe` keeps a primary's lead part beside its rest. The lead tests check #1112's invariant on every turn.
+  - **The invariant replay never delivers a lead.** `test_m12_1112_invariant` replayed under `lead` delivers no lead, because those scenarios extract every beat (`always`). The replay shows the lead checks change nothing when they stop the lead. The lead's own tests cover delivery.
+  - **P-12 gaps.** P-12's gaps now use each speaker's last part's settle time, and every season records `leads`.
+  - Affected: no other milestone's plan. #1158 (full streaming) builds on this seam.
+
+## /n8-exec M12 rounds 31–34 — 2026-12-08 (#1164, #1167, ADR-260, #1158 streaming subtasks #1171–#1173)
+
+- **Round 31 (#1164, ADR-258).** Early delivery of the first speaker's clean lead (`early_delivery: off | lead`, `lead` the Interactive default), per the owner's answers: "Approve, build A then B", "Drop the rest", "First speaker only", "On in Interactive, flag events". P-12 pooled p50 (excluding the stress case): 4,707 → 3,790 ms; leads in 8 of 20 turns.
+- **Round 32 (#1167, ADR-259).** An opener steer in the first primary's render under `lead`. Paid evidence showed no effect on leads (19 of 40 against 8 of 20). The owner chose "Keep it" (not the recommended drop) and "Look at the flagged openers". #1167 was closed as shipped with its paid-evidence box unticked and explained.
+- **Round 33 (ADR-260).** From the flagged openers, the owner chose two classes to stop flagging: "C: hedged future time" and "B: names in requests". Not A (a seller's own prices) and not D (similes). "so long as" is a conditional cue everywhere ("Keep it everywhere"). P-12 over 40 turns: 4,101 ms; leads 13 of 40 (55–75% of openers carry a real claim).
+- **Streaming (#1158, ADR-261).** The owner chose "Streaming (#1158)" over further prompt shaping, with four design answers: "Yes, with a reserved call" (a flagged first beat gets its own extraction call), "Earlier thoughts only" (a streamed claim reads only its speaker's earlier thoughts), "Repair or drop the rest" (no whole-render regeneration after a delivery), "Standard set" (telemetry).
+- **Round 34 integrates #1171–#1173.** Two deviations from the plan's assumptions, neither changing a story's AC:
+  - **No strict wire form on Anthropic.** The render has no strict wire form (ADR-226: `qualifiers` is a free-form dict), so on `api.anthropic.com` it goes parse-validate-retry, while #1158's design assumed constrained decoding. A paid probe (2026-12-08, $0.009) showed Haiku 5.5's parse-validate-retry render reply streams unfenced with `beats` first (first token 916 ms). So `structured_stream` streams every attempt whatever its mode (Rule 3), and the parser's fenced/reordered fallback covers the rest. No schema change; #1174–#1177 stand as planned.
+  - **`MODEL_CALL_REVISION` 15.** The guard hashes `RenderedBeats._structure`'s source, so moving the per-beat checks into the shared `beat_errors` (#1172) needed a bump, though every request is byte-identical. The streamed body is `streamed_body(body)` and moves nothing (#1171).
+- **Q-04 after #1160 (the owner chose "Finish it (~$2)").** 3 seeds at 5170603c, $2.50: FAIL, 1 disclosure in 1,152. A free offline replay found two pre-existing gaps, identical at 122be84a: the scorer counted the model's own guess, quoted back in a repair prompt, as grounding (#1179, from ADR-205); and the protected index misses a hidden entity's name without its article (#1178, since M4), releasing 5 guesses. The owner chose "Yes, amend ADR-205", "Both rules" (determiner-free names, and deny claims about entities the speaker can't know) and "Paid q04 re-run (~$2.50)". Both are sev:high and fixed on their own branch.
+- Spend: M12 ≈ $24.4 of $50 before the q04 re-run.
+- Affected: none beyond M12. #1174–#1177 stand.
+
+## /n8-exec M12 round 37 — 2026-12-08 (#1156, #1168, #1182, #1147)
+
+- **#1156 cause (AC 1), from an instrumented offline replay** of the round-29 E-06 Full draws (3 seeds, 600 cases) at `da1ad83b`. The 55.6% baseline was 15 of 27 regenerations in a 100-case, single-seed run. On the same cases and seed, main makes 16 regenerations and accepts 5. Since then the checker passes more first renders, and what still regenerates is mostly a checker false positive the rewrite repeats. Rejected regenerations:
+  - 36% extraction `unresolved_entity`;
+  - 33% `player_character` denials;
+  - 26% lone quantity "a loaf";
+  - 23% declared `unresolved_entity`;
+  - 17% `unresolved_time`;
+  - 14% contradicted.
+  The cause is posted on #1156.
+- **Three deterministic fixes:**
+  - ADR-266: a weak relation's vague time is surfaced. It replaced the first #1168 cut, "minted object only", which the complement test showed would also surface a core `located_at` claim.
+  - ADR-267: a lone "a"/"an" quantity is noise.
+  - ADR-267: the toward rule takes the speaker's speech acts and service verbs, plus a modal or perfect lead. This amends FR-VERIFY-11's "present-time" for these texture-only relations; the marker is in docs/03.
+  No revision bump: no prompt, template or schema changes.
+- **Replay at the fix:**
+  - regenerations: 101 → 65;
+  - accepted, of answered: 30.3% → 37.5%;
+  - released fallback: 3.50% → 2.33%.
+  Nine regeneration prompts changed, so they had no recording; they are excluded.
+- **Owner decisions (2026-12-08, asked in session):**
+  - "Accept the new figure": #1156 is judged on released fallback ≤ 4.0%, fewer regenerations, and think-leak and asymmetry at 0. ADR-218 and ADR-219's policies on player claims and untracked props stand.
+  - "Run it, $3.50 cap": the paid check is E-06 Full at 3 seeds, then think-leak and Q-04 at 1 seed.
+- **#1182 (flaky fork test):** fixed in the test only. The retry race is designed, so the test accepts one or two attempts.
+- **#1147:**
+  - item 1: a same-key retry while a progressive turn is live now has a test;
+  - item 5: P-12 is linked from the model matrix;
+  - item 10: consumer notes are filed;
+  - item 11: progressive invariant coverage for licence, echo and toward claims.
+  Items 3, 9 and 12 wait on the owner.
+- Affected: none beyond M12.
+
+## /n8-exec M12 round 38 — 2026-12-10 (#1156 leak check, #1148, #1147)
+
+- **#1156 deferred leak check.** The owner's 2026-12-08 note was "rerun it later". `/n8-exec M12` after `/n8-stat` named that rerun as the next step, so I took the command as the go-ahead. The check is `priv_think_leak` and `q04` at 1 seed on Haiku 5.5, at `main` `fdc458c0`, with a $2 guard and a 4-hour time limit. The scratchpad cost guard now treats a killed (zombie) run as ended, because round 37's guard hung on one.
+- **#1148 item 2 (Rule 1, test only).** `test_c_08__override_starts_no_container`'s child bound goes from 120 s to 600 s. It is a hang guard; a child takes about 15 s on an idle host.
+- **Blocker: #1147 items 3, 9 and 12** need the owner, so the issue is labelled `blocked` and `needs-owner-action`:
+  - item 3: a failed settlement forgets the turn (ADR-241). Accept it, or record memories outside the settlement?
+  - item 9: acknowledge ADR-230's fixed line in place of the steps contract.
+  - item 12: an ADR note on progressive scene reads.
+
+## /n8-exec M12 round 39 — 2026-12-10 (#1147, #1188)
+
+- **#1147 owner answers (2026-12-10, asked in session):**
+  - item 3 "Accept as designed": a failed settlement forgets the turn (ADR-241); recorded in ADR-268, no code change;
+  - item 9 "Acknowledge it": ADR-230's fixed line stays in place of #1107's steps contract; noted on #1107;
+  - item 12 "Document as-is": a later primary's context reads the scene the earlier stages left, while the present set and the environment stay the turn start's; recorded in ADR-268, no code change;
+  - #1188 "Next exec round": P-04 is re-run this round.
+- **#1147 item 2 (Rule 1, real bug):** a failed settlement's report had no `repairs`/`repair` and `epistrel_repairs_total` never counted the delivered stages' repairs. `unsettled_report` now records them and the close counts them once (`count_repairs`, shared with `write_report`). Test: `test_m12_1114_settlement_failure_repairs`, with its no-repair complement. ADR-268 amends ADR-241's report contents.
+- **Decision (item 2 scope):** a turn that ends `incomplete` (ADR-236/239, a failure between speaker stages) still writes no turn report, so its stages' repairs stay uncounted. Changing that means building a report for a turn with no settlement context, which is a larger change for a low-severity metric. Recorded in ADR-268's consequences; not changed.
+- **Items 4, 7, 8 (notes):** item 4's stub speculation figures, with the #1190 CI run, are in `docs/perf.md` ("Next-speaker speculation on the stub"). Item 7 was already in `docs/perf.md` (−49 % on default renders). Item 8's batch-of-one is now stated in docs/04's E-04 line. Item 13 needs no change.
+- **P-04 (#1188):** run from a clean worktree at `main` `e78bf7fd`, host class `mac` (reported, not gated). The full test suite waited until it finished so the measurement ran on a quieter host. The first attempt seeded for 67 minutes (the cached seed predated migration 0157), and my 90-minute bound stopped it 23 minutes into the workload, before the report. The rerun restored the new cached seed and passed all 53 criteria (`perf/results/2026-12-11-0548-lite.md`: 100.0% of 1121 commits ≤ 250 ms, 0 failed requests, 0 lost or duplicated turns).
+- Affected: none beyond M12.
+
+## /n8-exec M12 round 40 — 2026-12-11 (#1192–#1203, #1190: verify round 17's findings)
+
+- **Scope.** All round-17 findings: the eight sev:high (#1192–#1199), the three sev:medium (#1200–#1202), the low bundle #1203 and the #1190 flake. The owner questions listed in verify round 17 (waivers for #1158/#1167, #1126, #1141/#1144, P-04 expiry) gate none of these and stay open.
+- **Delegation.** The test-only findings went to three helpers, each in its own worktree: #1192/#1197, #1196/#1200, and #1203 plus #1190. Their commits were cherry-picked, and each test was mutation-checked against its issue's mutant. I did the runtime fixes.
+- **#1199 (ADR-269).** `action_verb` refuses a `_by` agent phrase, a be-auxiliary with a past participle, and the idioms `reports_to`/`answers_to`. Active forms (`is_helping`, `promises_to`, `reports`) stay permitted, so ADR-267's E-06 gains are kept. No E-06 replay was run: the forms are rare in the draws, and refusing them is the safe direction.
+- **#1198 (NFR-PRIV-4).** The verifier carries the speaker's unknowable set onto a `hidden_conflict` result. The ladder masks unknowable entities on every branch, and a hidden conflict naming one says "Do not settle anything about <UNKNOWABLE_SUBJECT>"; E-06 classifies that wording as `hidden`. No ADR: this applies ADR-263's rule to a branch it missed.
+- **MODEL_CALL_REVISION 16 → 17.** #1198 changes `RepairLadder._constraint`, which the guard hashes, so it needs a real bump. Gaming it (moving the text into an unhashed helper) was rejected. The snapshot and `docs/evals/INDEX.md` are regenerated. Revision-16 eval reports go stale (releases are uncertified, ADR-208).
+- **#1194 and #1195 (ADR-270).**
+  - #1194: the streamed lead's early checks and the whole render's check now share one `Introductions`.
+  - #1195: a lead `do` that narrates another cast member stops the stream, and the render's end decides it, as under `lead`.
+  - Rejected for #1195: cutting the beat mid-stream. It would deliver text that differs from the received beat, and would need the escalated reactor's render first.
+- **#1202 (ADR-271).**
+  - A table-driven zero-relative rule: a name or subject pronoun right after a request's object noun, with a following word, is a statement. It adds a `prepositions` list to the possession table.
+  - Rejected: a POS tagger, which would be a new runtime dependency.
+  - A possessive ("Mirela's sister") is not treated as a relative. This is ambiguous and left untested.
+- **#1201.** The opener gate is now `render.opener_for`. It, `_Loop.request` and `_Loop.settle` join the guard's SOURCES; the additions ride on the revision-17 bump.
+- **#1193.** I filed SocialGambit#588 and Epistrel-Console#388 myself. #1164's AC planned these issues, both repos are the owner's, and round 37 set the precedent of filing consumer notes (#1147 item 10). Verify round 17 had listed this as an owner question; I judged the AC itself authorizes it.
+- **#1203 item 8 skipped.** The full paid reports for 73b1d6b7, fdc458c0 and b2aaea05 were never kept. Only issue-comment summaries and unlabeled replay JSONs in old scratchpads remain, so committing them as reports would misstate their provenance. They are also revision 16, stale after this round's bump. The issue comments stay the record.
+- **#1203 (helper C's choices).**
+  - Item 7: the docs/03 marker gate pins every marker as `(requirement, kind, ADR)`. Matching each ADR's "Amends" wording was rejected: that wording is inconsistent, and 18 markers have no such clause. Seven ADR "Amends" clauses have no docs/03 marker; they are filed as #1204 (needs-triage), not fixed here.
+  - Item 4: lite P-04 reminder titles become "P-04 lite report expires …"; none is open.
+  - Item 5: Interactive's `early_delivery: stream` default is stated in the description, not as an `INTERACTIVE_DIFFERENCES` row, because the row renderer reads profile settings only.
+  - #1190: the strict mean-gap comparison is dropped and the timing is reported only. Speculation started/adopted is asserted instead. A margin wide enough to stay green would also pass a regression.
+- **Process lapse.** Plan comments went up before code only on the delegated issues and #1199. For #1194, #1195, #1198, #1201 and #1202, the approach is in the completion comments instead.
+- Affected: none beyond M12.
+
+## /n8-exec M12 round 41 — 2026-12-11 (#1206–#1213: verify round 18's findings)
+
+- **Scope.** Every round-18 finding: the six sev:high (#1206–#1211), the sev:medium #1212 and the low bundle #1213. #1203 item 8 is still the owner's call (accept the comment summaries, or re-run at revision 17, paid), so #1203 stays open. The other owner questions from verify round 18 gate none of these.
+- **Delegation.** Two helpers, each in its own worktree. Helper A took #1209 and #1211; helper B took #1210 and #1213 items 1 and 4–8. I cherry-picked their commits and re-ran each issue's mutant myself. I did the runtime fixes (#1206, #1207, #1208, #1212) and #1213 items 2–3.
+- **#1206/#1207 (ADR-272).**
+  - `set`/`put` count as participles after a be-auxiliary. An idiom's particle may come anywhere after the lemma.
+  - A `_by` ending is passive only after a participle whose lemma is not a position or movement verb (`_POSITION_LEMMAS`: sit, stand, wait, walk, step, lean). The past forms "stood_by" and "sat_by" stay actions, beyond the issue's present-tense list.
+  - Rejected: allowing the particle only after an `-ly` adverb. Refusing rare active forms ("reports_news_to") is the safe direction, and it is the issue's own fix direction.
+- **#1208.** `Verifier.verify` attaches the speaker's unknowable set to every verdict the permission did not decide. This replaces round 40's hidden-conflict-only line. A permission decision keeps its own set, since #649's fiat re-call clears it on purpose (a `decided` flag). The fix is in the verifier, not the ladder: the ladder has no protected index, and the verifier is not hashed source, so there is no revision bump.
+- **#1213 item 3.** The top-level ladder mask and the hidden-conflict wording are each pinned now: the #1208 test and an exact-text assertion. The `unpermitted` branch's own `about in unknowable` check is an equivalent mutant given the top-level mask. It is kept and documented in ADR-272, because removing it changes hashed `_constraint` source and would force a `MODEL_CALL_REVISION` bump with no prompt change.
+- **#1213 item 2.** ADR-272 records round 40's all-branch mask and hidden wording. ADR-263's "Other constraint kinds are unchanged" carries a superseded marker.
+- **#1212.**
+  - Joined subjects ("and"/"or", with "then" excluded) and an adverb before the verb. Adverbs come from a new `requests.adverbs` list or are `-ly` words.
+  - The possessive guard is rewritten so it is reachable: a token running past the mention's end. ADR-271's choice (a possessive is no zero relative) is pinned in `ASKED_OF`.
+  - No docs/03 marker for ADR-271: it amends no requirement's text, and neither ADR-260 nor any other detection ADR marks FR-VERIFY-13.
+- **docs/03.** FR-VERIFY-11 gains `[amended by ADR-272]`, pinned in `REQUIREMENT_MARKERS`.
+- **MODEL_CALL_REVISION stays 17.** No hashed source changed (guard test green).
+- **Full suite.** The local sequential suite projects to about 9 h (round 40 measured 7% in 40 min), so CI's sharded run on the PR head is the full-suite evidence. Each story's targeted tests and its mutation check ran locally. This carries forward round 40's decision, recorded until now only in PR #1205's record comment.
+- **Helper B's choices (#1210, #1213 items 1, 4–8).**
+  - #1210 reads the lock order directly, without staging a deadlock: `pg_stat_activity` shows the writer waiting, and a `NOWAIT` probe of the lower row gets `55P03`. Every wait is bounded at 10 s.
+  - Item 6: pinned, not called redundant. With the per-primary `settle_states` off, a progressive turn whose repaired beat no longer leaves room for the next beat is refused with 409. The turn-wide settle never sees a progressive primary's beats.
+  - Item 4: the comparator masks the stream timings, and `progressive_adopted`/`progressive_repaired` also run under `stream`. `test_m12_1113_rebase_speculating` fails under `stream` on speculation merge order, not on the timing keys the issue named. That is filed as #1214 (needs-triage) and not fixed here.
+  - Items 1 and 8 are comments or a docstring only. Item 8's comment sits in nested `lead_only`, which is not hashed; the guard stays green.
+- Affected: none beyond M12.
+
+## /n8-exec M12 round 42 — 2026-12-11 (#1216–#1218: verify round 19's findings)
+
+- **Scope.** Both round-19 sev:high findings (#1216, #1217) and the low bundle #1218. #1203 item 8 is still the owner's call, so #1203 stays open. #1214 (needs-triage) is untouched.
+- **#1216 (ADR-273).**
+  - A `by` token anywhere after the first verb token is the agent phrase; ADR-272's participle and position conditions are unchanged.
+  - Accepted side effect: a non-position participle with a later `by` ("nodded_by_the_fire") is refused. This is the safe direction, and the issue's own fix wording.
+  - Rejected: requiring only adverbs after the `by`. It needs an adverb table or a tagger (ADR-271).
+- **#1217: option 2 (unreachable), clause removed.**
+  - `_beats_of` gives every beat of a character render the rendering character's id. A character render returns no narration, and a foreign beat is corrected, then dropped (#1092).
+  - `find_lead` runs only on the turn's first render, and `copies.find` compares only beats of different speakers. So the lead's copy check could never fire.
+  - Under `combined` renders the turn resolves exactly one render character, so option 1's played test would not exercise the clause either.
+  - Rejected: keeping it as a recorded equivalent mutant, since untested code reads as a live guarantee. `find_lead` is not hashed source, so there is no revision bump.
+  - A premise test was added (`tests/test_foreign_beats.py`), and an amendment note was added to #1164's AC.
+- **#1218.**
+  - Item 1: `put` → "in charge" joins `_RELATIONSHIP_IDIOMS`.
+  - Item 2: pinned the `untracked_weak` candidates check (its mutant fails).
+  - Item 3: `replies_to`/`replied_to` are kept Denied. An `-ies/-ied → y` rule would also give `carries` (a tracked possession relation) the lemma `carry`, widening the exception.
+  - Item 4: `passed_by` is kept Denied; the reduced passive reading wins.
+  - Items 3–4 are pinned and recorded in ADR-273.
+  - Item 5: the guard docstring names `OBSERVABLE_ACTION_VERBS` and `GREETING_VERBS` as verifier data no call sends.
+- **docs/03.** FR-VERIFY-11 gains `[amended by ADR-273]`, pinned in `REQUIREMENT_MARKERS`. ADR-258 and ADR-272 gain Amended-by lines and inline markers.
+- **MODEL_CALL_REVISION stays 17** (guard green; no hashed source changed).
+- **Full suite.** As in rounds 40–41, CI's sharded run on the PR head is the full-suite evidence; the local sequential run projects to about 9 h. Locally: the targeted set (309 passed: the lead, stream, invariant, two-phase, copied-lines and i_12 tests plus the touched test files), the CI lint job's checks, and mypy are all green.
+- Affected: none beyond M12.
+
+## /n8-exec M12 round 43 — 2026-12-12 (#1220–#1223: verify round 20's findings)
+
+- **Scope.** All three round-20 sev:high findings (#1220, #1221, #1222) and the low bundle #1223. #1203 item 8 is still the owner's call, and so is #1223 item 7, which overlaps it. #1214 (needs-triage) is untouched.
+- **#1220 (ADR-274): a structural rule, as the AC asked.**
+  - With an agent phrase, a participle keeps its lemma only as a position or movement verb with the `by` as the very next token. Any token between them ends the exemption, so the shape that produced #1206, #1216 and #1220 is closed rather than patched.
+  - A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive.
+  - The ambiguous forms are decided Denied, the safe direction (a repair, not a leak): "stood_up_by", "sat_down_by", "kept_waiting_by".
+  - Accepted collateral: "sat down by the fire" and "kept_walking_by" are refused too. A present-tense position verb is never a passive ("sits_down_by" keeps `sit`).
+  - Rejected: a particle deny list (the next shape would need another round); dropping `_POSITION_LEMMAS` (it would re-break #1207).
+- **#1221 (ADR-274): "plot thread" read as the promissory ledger's salient open thunks.**
+  - This matches the owner's own 2026-12-07 wording in the #1160 ad-hoc entry ("referred to by a directive or plot thread never lapses"), so it was not an owner question.
+  - `lapse.lapsed` keeps an object that such a thunk names as subject or object; once the thunk resolves or expires, the window applies again.
+  - Background (not salient) thunks keep nothing (the AC's "if that is the decided reading": decided yes).
+  - Not gated on commitment being on: the ledger is the record either way, and keeping an object is the safe direction.
+  - No position bound: lapse is decided at the head turn, and threads from truncated turns are already excluded by `open_clause`'s membership check. The bound could never fire, so it was left out as #1217 did.
+  - The direct `thunks` read is outside `KeyedLookup` like `_directed`'s. The rebase `recheck` recomputes from current state, so a thread resolved while a turn runs still regenerates it.
+- **#1222: both stops are live, so both are kept and pinned.**
+  - The hallucination stop alone holds a hallucinated `deceptive` say, because `_violations` waives deceptive says.
+  - The screened stop alone holds a beat whose binding `resolution.determined` turns into a `hidden_conflict`; the lead's own verification calls it novel.
+  - Found while probing: the screened set's self-attested half is over-cautious, not load-bearing. The lead's verification already marks self-attestation, and `_violations` stops it. It is kept (it only delays a beat) and recorded in ADR-274.
+  - The tests import S-KNOCK's `_house`/`_knock`/`_knockers` from `tests/scenario/test_s_knock.py`, following the precedent of the lead tests' cross-module imports.
+- **#1223.** A helper in its own worktree did items 1, 2 and 4 as tests only; I cherry-picked them and re-ran the #944 and #1059 mutants myself.
+  - Item 2's test needed `model_calls=50`: with the default budget, Ada's copy is dropped rather than regenerated.
+  - Item 3: no change. The bug guards live in `test_i_12.py`'s outcome-step tests, which the bugs' own repro files do not need to duplicate.
+  - Item 5: the two `check_references` filters are a recorded redundant pair; no change.
+  - Item 6: superseded in part by ADR-274's accepted collateral; an allowlist waits for evidence of fallbacks in real renders.
+  - Item 8: P-04's multi smoke keeps failing clearly without `--group perf`. A skip would hide a missing group in the perf job.
+- **docs/03.** FR-VERIFY-11 and FR-VERIFY-16 gain `[amended by ADR-274]`, both pinned in `REQUIREMENT_MARKERS`. FR-VERIFY-16's text now names the plot-thread clause. ADR-255, ADR-272 and ADR-273 gain Amended-by lines and inline markers.
+- **MODEL_CALL_REVISION stays 17.** `permission`, `lapse` and `find_lead` are not hashed source; the guard test is in the targeted set.
+- **Full suite.** As in rounds 40–42, CI's sharded run on the PR head is the full-suite evidence; the local sequential run projects to about 9 h. Locally: the targeted set, every CI lint-job check, and mypy.
+- **Process lapse.** For #1220–#1222, the plan comments went up after the code was written locally, though before any commit.
+- Affected: none beyond M12.

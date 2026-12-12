@@ -89,6 +89,9 @@ entities = Table(
     Column("created_by_operation_id", ulid_type(), nullable=True),
     # FR-PROP-7 (#171, migration 0076): the entity a merge folds this one into (M7; unset).
     Column("merged_into", ulid_type(), nullable=True),
+    # FR-VERIFY-16 (#1160, migration 0157): a turn minted it (``core.verify.introduce``), so it
+    # lapses by importance (``core.resolution.lapse``); an author's or a scenario's never does.
+    Column("minted", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("gender IS NULL OR gender IN ('masculine', 'feminine')", name="gender"),
 )
 Index("ix_entities_story_id", entities.c.story_id)

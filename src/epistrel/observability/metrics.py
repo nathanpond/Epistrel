@@ -21,6 +21,10 @@ The registry holds:
   stage;
 - ``epistrel_turn_first_delivery_seconds`` (``observability.stages``, #1115, NFR-PERF-9): each
   structured turn's time to first delivery, no labels;
+- ``epistrel_turn_first_beat_seconds`` (``observability.stages``, #1177, ADR-261): under
+  ``early_delivery: stream``, each turn whose first render streamed, its time to the first
+  complete beat, no labels; and ``epistrel_model_stream_total{outcome}`` (``models.metrics``):
+  the calls asked to stream, by how each came (``used``, ``fallback``, ``unsupported``);
 - ``epistrel_quarantines_total{reason}`` (``author`` or ``repeated_implication``) and
   ``epistrel_sanitizes_total``: #145's mutation primitives (``core.mutation``);
 - ``epistrel_thunks_total{event}`` (``introduced``, ``resolved``, ``expired``),
@@ -64,6 +68,10 @@ The registry holds:
 - ``epistrel_speculation_total{outcome}`` (#1117, ADR-240): next-speaker speculations, by
   outcome: ``adopted`` (the early render kept), ``discarded`` (its prompt differed, it failed,
   or it needed what it may not do) or ``unafforded`` (the remainder or the deadline refused it);
+- ``epistrel_progressive_lead_total{outcome}`` (#1164, ADR-258): each progressive turn's early
+  delivery of its first speaker's leading beats, by outcome: ``delivered``, or the code that
+  stopped it (``extraction``, ``violation``, ``effects``, ``narrator``, ``no_visible``,
+  ``held``, ``off``, ``not_first``);
 - ``epistrel_turn_degradation_total{step}`` (#456): each degradation step a committed turn took
   (NFR-PERF-7's and every other stage's, the names its ``degradation`` lists), counted at the
   turn's commit (``count_degradation``); a name outside the identifier grammar is ``other``;
@@ -210,6 +218,13 @@ SPECULATIONS = Counter(
     "Next-speaker speculations in sequential turns (#1117, ADR-240), by outcome: adopted (the "
     "early render was kept), discarded (its prompt differed, it failed, or it needed work it "
     "may not do), or unafforded (the unreserved remainder or the deadline refused it).",
+    ("outcome",),
+)
+PROGRESSIVE_LEADS = Counter(
+    "epistrel_progressive_lead",
+    "Progressive turns' early delivery of the first speaker's clean leading beats (#1164, "
+    "ADR-258), by outcome: delivered, or the code that stopped it (extraction, violation, "
+    "effects, narrator, no_visible, held, off, not_first).",
     ("outcome",),
 )
 CHARACTERS_MODELED = Counter(
@@ -769,6 +784,7 @@ __all__ = [
     "PERCEPTION_REPAIR_REASONS",
     "PLAYER_AUTHORITY",
     "PRIMARIES_REDUCED",
+    "PROGRESSIVE_LEADS",
     "QUARANTINES",
     "REGENERATION_CODES",
     "REGENERATION_OTHER",

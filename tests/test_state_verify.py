@@ -263,3 +263,30 @@ def test_a_stated_balance_is_a_state_value_claim() -> None:
         DetectionEnv(registry=vs.REGISTRY, basis=TimeBasis(), context_for=lambda _speaker: CONTEXT),
     )
     assert not [c for c in without.claims if c.proposition is not None]
+
+
+def test_a_lone_singular_article_is_no_amount() -> None:
+    """#1156 (ADR-267): a lone quantity counted only by "a" or "an" ("wrap you a loaf", "reaches
+    for a cup", "stake a coin on") is an indefinite noun phrase, not a claim. Complement: "two
+    cups" and "a dozen loaves" are still lone quantity claims, and a stated balance counted by
+    an article is still the State's ``state_value`` claim (decided first)."""
+    plain = DetectionEnv(registry=vs.REGISTRY, basis=TimeBasis(), context_for=lambda _s: CONTEXT)
+    indefinite = [
+        DetectBeat(1, "say", "Let me wrap you a loaf for the road.", MIRA),
+        DetectBeat(2, "do", "Mira reaches for a cup and wipes it dry.", MIRA),
+        DetectBeat(3, "say", "Nothing I'd stake a coin on.", MIRA),
+    ]
+    found = detect_render(indefinite, (3, 0), plain)
+    assert not [c for c in found.claims if c.category == "quantity"], found.claims
+    amounts = [
+        DetectBeat(1, "do", "Mira sets two cups on the counter.", MIRA),
+        DetectBeat(2, "narration", "A dozen loaves cool by the oven.", NARRATOR),
+    ]
+    found = detect_render(amounts, (3, 0), plain)
+    lone = sorted(c.beat or 0 for c in found.claims if c.category == "quantity")
+    assert lone == [1, 2], found.claims
+    balance = [DetectBeat(1, "narration", "Cal has a coin left in his purse.", NARRATOR)]
+    found = detect_render(balance, (3, 0), _env())
+    (claim,) = [c for c in found.claims if c.category == "quantity"]
+    assert claim.proposition is not None
+    assert claim.proposition.predicate_id == STATE_VALUE

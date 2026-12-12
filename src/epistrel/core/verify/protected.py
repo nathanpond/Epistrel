@@ -35,6 +35,20 @@ a word, #414) with one compiled alternation, longest term first. Unlike erasure 
 common-word or candidate rule (ADR-154): every whole-word folded match of a protected term is a
 hit, a lowercase common word included.
 
+**A name without its determiner** (#1178, ADR-263). An entity name (or alias) that starts with
+a ``DETERMINERS`` word ("the spare key") also protects the rest of it ("spare key"), so "a
+spare key", "his spare key" and a bare "spare key" are hits as "the spare key" is
+(``name_forms``). The rest is protected alone only when it is at least two words, or one word
+that is not on the erasure common-word list (``core.erasure.matcher.is_common``): "the locket"
+protects "locket", but "the key" never protects a lone "key", nor "the stranger" "stranger".
+
+**What the speaker cannot know** (#1178, ADR-263). ``ProtectedIndex.unknowable`` is the set of
+entities whose names a hidden fact protects: an entity a current canon fact hidden from the
+speaker names, that no fact the speaker may read names, that is not in the cast, not the
+speaker and not known through a ``same_as`` it holds (the ``known`` set below). The permission
+check denies a claim with such an argument as ``protected_content``, whatever its wording
+(``core.verify.permission``, ``PermissionFacts.unknowable``).
+
 **Once per turn.** ``load_protected_index`` builds a viewpoint's index at plan time, capped at
 the deployment's ``protected_index_max`` terms (thunk candidates first, then hidden canon,
 newest first; ``truncated`` reports the cut). The index's ``digest`` is remembered for the
@@ -80,7 +94,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from epistrel.core.erasure.matcher import WORD_CHAR, fold, fold_offsets, nfc
+from epistrel.core.erasure.matcher import WORD_CHAR, fold, fold_offsets, is_common, nfc
 from epistrel.core.propositions.model import (
     Granularity,
     Instant,
@@ -105,6 +119,15 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MIN_TERM_CHARS = 2
+
+DETERMINERS: frozenset[str] = frozenset(
+    {
+        "the", "a", "an", "this", "that", "these", "those",
+        "his", "her", "its", "their", "our", "my", "your", "some",
+    }
+)  # fmt: skip
+"""#1178 (ADR-263): the leading words a protected name also matches without
+(``name_forms``)."""
 
 _ONES = [
     "zero",
@@ -287,6 +310,7 @@ class ProtectedIndex:
         *,
         truncated: bool = False,
         pairs: Iterable[ProtectedPair] = (),
+        unknowable: Iterable[str] = (),
     ) -> None:
         by_folded: dict[str, ProtectedTerm] = {}
         for term in terms:
@@ -302,6 +326,8 @@ class ProtectedIndex:
         self._pair_patterns = [
             (pair, _alternation(pair.left), _alternation(pair.right)) for pair in self.pairs
         ]
+        self.unknowable: frozenset[str] = frozenset(unknowable)
+        """#1178 (ADR-263): the entities the speaker cannot know (see the module docstring)."""
 
     def __len__(self) -> int:
         return len(self.terms) + len(self.pairs)
@@ -311,8 +337,15 @@ class ProtectedIndex:
         """A hash of the terms and what they protect (the rebase re-check compares it)."""
         pairs = sorted((t.folded, t.ref_kind, t.ref_id) for t in self.terms)
         identities = sorted((p.folded, p.ref_id) for p in self.pairs)
+        unknowable = sorted(self.unknowable)
         body = json.dumps(
-            [pairs, self.truncated, *([identities] if identities else [])], separators=(",", ":")
+            [
+                pairs,
+                self.truncated,
+                *([identities] if identities or unknowable else []),
+                *([unknowable] if unknowable else []),
+            ],
+            separators=(",", ":"),
         )
         return hashlib.sha256(body.encode()).hexdigest()
 
@@ -386,9 +419,11 @@ def build_index(
     *,
     max_terms: int,
     pairs: Sequence[ProtectedPair] = (),
+    unknowable: Iterable[str] = (),
 ) -> ProtectedIndex:
     """The index of ``candidates`` (thunk values, kept first) then ``hidden`` (canon, newest
-    first), cut at ``max_terms`` distinct terms, with the hidden identities' ``pairs``."""
+    first), cut at ``max_terms`` distinct terms, with the hidden identities' ``pairs`` and the
+    entities the speaker cannot know (``unknowable``, #1178; never cut)."""
     kept: dict[str, ProtectedTerm] = {}
     truncated = False
     for term in (*candidates, *hidden):
@@ -398,7 +433,7 @@ def build_index(
             truncated = True
             break
         kept[term.folded] = term
-    return ProtectedIndex(kept.values(), truncated=truncated, pairs=pairs)
+    return ProtectedIndex(kept.values(), truncated=truncated, pairs=pairs, unknowable=unknowable)
 
 
 def term(text: str, ref_kind: str, ref_id: str, proposition: Proposition | None) -> ProtectedTerm:
@@ -430,11 +465,25 @@ def _entities_of(p: Proposition) -> list[str]:
     return found
 
 
+def name_forms(name: str) -> list[str]:
+    """``name`` and, when it starts with one of ``DETERMINERS``, the rest of it (#1178,
+    ADR-263): at least two words, or one that is not a common word (``matcher.is_common``).
+    "the spare key" is also "spare key"; "the locket" also "locket"; "the key" only itself."""
+    words = name.split()
+    if len(words) < 2 or fold(words[0]) not in DETERMINERS:
+        return [name]
+    rest = words[1:]
+    if len(rest) == 1 and is_common(rest[0]):
+        return [name]
+    return [name, " ".join(rest)]
+
+
 def _names(index: EntityIndex, entity_id: str) -> list[str]:
     entry = index.get(entity_id)
     if entry is None:
         return []
-    return [entry.canonical_name, *(alias for alias, _ in entry.aliases)]
+    names = [entry.canonical_name, *(alias for alias, _ in entry.aliases)]
+    return list(dict.fromkeys(form for name in names for form in name_forms(name)))
 
 
 CanonReads = dict[tuple[str, tuple[int, int] | None], list["FactRef"]]
@@ -526,6 +575,7 @@ async def load_protected_index(
         known |= {b for a, b in held if a in known} | {a for a, b in held if b in known}
     hidden_terms: list[ProtectedTerm] = []
     pairs: list[ProtectedPair] = []
+    unknowable: set[str] = set()
     for ref in hidden_refs:
         fact = decoded.get(ref.id)
         if fact is None:  # closed between the two reads: no longer canon
@@ -548,6 +598,8 @@ async def load_protected_index(
         for entity in _entities_of(p):
             if entity not in known:
                 texts += _names(index, entity)
+                if index.get(entity) is not None:
+                    unknowable.add(entity)  # #1178: named only by canon hidden from it
         hidden_terms += [term(t, "fact", fact.id, p) for t in texts]
     hidden_terms += await _belief_terms(conn, story_id, viewpoint, known, index, cast)
     pairs += await state_pairs(conn, story_id, viewpoint, through_position=through_position)
@@ -568,7 +620,9 @@ async def load_protected_index(
             if candidate.entity_id is not None and candidate.entity_id not in known:
                 texts += _names(index, candidate.entity_id)
             candidate_terms += [term(x, "thunk", thunk.id, proposition) for x in texts]
-    built = build_index(candidate_terms, hidden_terms, max_terms=max_terms, pairs=pairs)
+    built = build_index(
+        candidate_terms, hidden_terms, max_terms=max_terms, pairs=pairs, unknowable=unknowable
+    )
     if read_set is not None:
         _remember(
             read_set,
@@ -946,6 +1000,7 @@ register_rebase_check(recheck)
 
 __all__ = [
     "DEFAULT_PROTECTED_INDEX_MAX",
+    "DETERMINERS",
     "CanonReads",
     "PrivateRecord",
     "ProtectedIndex",
@@ -956,6 +1011,7 @@ __all__ = [
     "load_private_records",
     "load_protected_index",
     "match_thoughts",
+    "name_forms",
     "number_words",
     "ordinal_words",
     "recheck",

@@ -37,9 +37,16 @@ its prose was declared. ``detect_render(beats, …)`` (once per render, every be
   ``DetectionEnv.states``): then it is that State's ``state_value`` claim
   (``core.states.verify.state_claim``). A negation cue back to the clause start makes a claim
   ``negated``; a question, a conditional or a modal suppresses the clause (nothing is asserted).
-  A word the tables list is a noun, not a verb, after a determiner or a possessive ("her
-  pocket"). A hit whose argument is an unresolved common noun ("the key" with no such entity) is
-  noise and never becomes a claim: only resolved-entity and literal sketches proceed.
+  So does a request or an offer in a ``say`` or ``think`` beat (ADR-257, ``_requested``): a
+  possession or transfer verb in its base form asked for ("Hand me the lantern", "Dov, hold
+  this", "let me take that", "can you pass the salt") or offered ("I'll throw in the wick")
+  states no change of hands; "Here, take it" is a handover happening now and is read as before.
+  ADR-260: in speech, a time phrase about the future that is hedged ("in an hour, give or take")
+  or a forecast by a time ("we'll make the spring by noon") is an estimate, counted as noise
+  (``_estimate``), and a hedge's own words ("give or take") are no verb. A word the tables list
+  is a noun, not a verb, after a determiner or a possessive ("her pocket"). A hit whose argument
+  is an unresolved common noun ("the key" with no such entity) is noise and never becomes a
+  claim: only resolved-entity and literal sketches proceed.
 
 Layer (c), the ``extraction_backstop`` model, is the Orchestrator's
 (``orchestrator.verify.extraction``), as is the decision to run it (``extraction_mode``).
@@ -51,15 +58,29 @@ as a new claim. A claim that fills an open thunk's slot names it (``matched_thun
 ``fills``): #150 hands it to ``core.commit.lifecycle.depend`` (the dependence) once the beat
 survives verification.
 
-**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES``; when it
-is a ``say``/``think`` beat with an uncovered entity mention (``UNCOVERED_MENTION``, #478: a
-named entity that is not the speaker or the scene and that no declared proposition or detector
-claim of the beat covers; in these channels the mention becomes no claim, so a beat that
-declared ``Linda located_at tavern`` and says "Cal and I were married once." is otherwise never
-read); or when it is a ``say``/``do`` beat that declared no proposition (an incomplete
-structural parse, ``INCOMPLETE``). ``gated`` extraction runs only on flagged beats. An
-uncovered mention in a scene channel (``do``, narration, ``latent``, a message) does not flag:
-it is already a ``present_at`` claim that is checked.
+**Gating input.** A beat is ``flagged`` when a detector hit one of ``RISK_CATEGORIES`` and the
+hit became no proposition, or found protected content (ADR-249: a risk claim that normalized is
+checked like any claim, so it is not also sent to extraction; an ownership or handover verb's
+untracked definite object, "her glass", is minted as #479 mints an extraction's, and an idiom,
+"holds her gaze", claims nothing; ADR-257: a request or an offer, "Hand me the lantern", is no
+hit that flags); when it
+is a ``say`` beat (ADR-250: not a ``think``) with an uncovered person mention
+(``UNCOVERED_MENTION``, #478: a
+named person who is not the speaker and whom no declared proposition or detector claim of the
+beat covers; in these channels the mention becomes no claim, so a beat that declared ``Linda
+located_at tavern`` and says "Cal and I were married once." is otherwise never read; ADR-260:
+not a person in the scene named inside a request to the hearer, "Give Mirela a hand",
+``_asked_of``); or when
+it is a ``say`` beat that declared no proposition (an incomplete structural parse,
+``INCOMPLETE``: since ADR-250 reported, but it sends the beat to no extraction by itself).
+``gated`` extraction runs only on flagged beats. An uncovered mention in a
+scene channel (``do``, narration, ``latent``, a message) does not flag: it is already a
+``present_at`` claim that is checked. ADR-248 (#1137) narrowed both flags to what a declaration
+can cover: a name said to its hearer (a vocative: "Nothing happened, Wren.") is no reference; a
+place, item, organization or event mentioned in speech or thought flags nothing (what is
+claimed about owning, handing over, amounts and times is the risk detectors'); and a ``do``
+beat is not incomplete for declaring nothing (a gesture has no proposition), as a narration
+beat never was.
 
 **Seeds** (``detect_seed``, #149's publish check and genesis): the same detectors over a seed's
 text, speaker ``narrator``, at position 0, with no protected content; an unresolved capitalized
@@ -151,13 +172,24 @@ ELAPSED = "elapsed"
 (``BeatDetection.elapsed``): no claim and no flag; ``core.states.completeness.undeclared_skips``
 reads it as an undeclared skip when the beat declares no time advance."""
 INCOMPLETE = "incomplete"
-"""The flag of a ``say``/``do`` beat that declared no proposition."""
+"""The flag of a ``say`` beat that declared no proposition: reported, but it sends the beat to
+no extraction by itself (``GATING_EXEMPT``, ADR-250)."""
 UNCOVERED_MENTION = "uncovered_mention"
-"""The flag of a ``say``/``think`` beat naming an entity that no declared proposition, no
-detector claim, the speaker nor the scene covers (#478): that mention becomes no claim, so only
-extraction can read what the beat says about the entity."""
-STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say", "do"})
-"""The beats whose structure must declare their propositions (empty: an incomplete parse)."""
+"""The flag of a ``say`` beat (ADR-250: not a ``think``) naming a person that no declared
+proposition, no detector claim, the speaker nor the scene covers (#478): that mention becomes no
+claim, so only extraction can read what the beat says about them. A name said to its hearer
+(a vocative: "…, Wren.") and a place, item, organization or event flag nothing (ADR-248)."""
+STRUCTURED_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The beats whose structure must declare their propositions (empty: an incomplete parse). A
+``do`` beat is not one (ADR-248, #1137): like a narration beat, what it names is a checked
+``present_at`` claim and what it does a detector reads; a gesture declares nothing."""
+FLAGGED_MENTION_KINDS: frozenset[str] = frozenset({"person"})
+"""The entity kinds whose uncovered mention flags a ``say`` beat (ADR-248)."""
+MENTION_FLAG_CHANNELS: frozenset[str] = frozenset({"say"})
+"""The channels whose uncovered person mention flags the beat (ADR-250: a private ``think`` is
+not one; its mention is still counted)."""
+GATING_EXEMPT: frozenset[str] = frozenset({INCOMPLETE})
+"""Flags a beat reports that do not by themselves send it to ``gated`` extraction (ADR-250)."""
 SCENE_CHANNELS: frozenset[str] = frozenset({"do", "narration", "latent", "message"})
 """The beats whose uncovered mention says the entity takes part in the scene (``present_at``);
 in ``say`` and ``think`` a mention is the speaker's reference, a hit with no claim."""
@@ -511,7 +543,8 @@ class BeatDetection:
 
     @property
     def flagged(self) -> bool:
-        return bool(self.flags)
+        """Whether ``gated`` extraction reads the beat: a flag other than ``GATING_EXEMPT``."""
+        return any(f not in GATING_EXEMPT for f in self.flags)
 
     @property
     def incomplete(self) -> bool:
@@ -683,6 +716,8 @@ class _Beat:
     sketches: list[tuple[str, ClaimSketch, tuple[int, int]]] = field(default_factory=list)
     givers: dict[int, str] = field(default_factory=dict)
     """#519: a transfer sketch's giver, by its index in ``sketches``."""
+    requests: set[int] = field(default_factory=set)
+    """ADR-257: the token indices of verbs read as a request or an offer (no claim, no flag)."""
 
     def hit(self, category: str) -> None:
         self.hits[category] = self.hits.get(category, 0) + 1
@@ -779,8 +814,346 @@ def _after_word(beat: _Beat, end: int, clause: int, words: Sequence[str]) -> Men
     return None
 
 
+_IDIOM = "\x00idiom"
+"""``_untracked``'s answer for a phrase that names no item ("her gaze")."""
+_DEFINITE = frozenset(
+    {"the", "her", "his", "my", "your", "their", "its", "our", "this", "that", "these", "those"}
+)
+_PHRASE_ENDS = frozenset(
+    {
+        "from", "to", "on", "onto", "into", "in", "at", "with", "off", "down", "up", "away",
+        "back", "out", "over", "and", "or", "but", "as", "again", "then", "without", "toward",
+        "towards", "across", "through", "by", "for", "of", "under", "behind", "beside", "near",
+        "before", "after", "so", "until", "around", "against", "between", "like", "while",
+    }
+)  # fmt: skip
+
+
+@cache
+def _not_items() -> frozenset[str]:
+    """The possession table's ``not_items``: heads that name no item ("gaze", "chin", "sip")."""
+    return frozenset(_table("possession").get("not_items", ()))
+
+
+@cache
+def _money_words() -> frozenset[str]:
+    """ADR-252: money nouns, never minted as an item (``possession.json``'s ``money_words``)."""
+    return frozenset(_table("possession").get("money_words", ()))
+
+
+def _numeric(word: str) -> bool:
+    return word[:1].isdigit() or word in _number_words()
+
+
+def no_item(words: Sequence[str]) -> bool:
+    """Whether a noun phrase's words (after its determiner) name nothing to mint as an object:
+    an idiom's head (the possession table's ``not_items``: "a chance", "a sip", ADR-249), an
+    amount (a digit or a number word, ADR-251) or money (``money_words``, ADR-252). FR-VERIFY-16
+    (#1160): a declared indefinite object keeps these guard rails."""
+    if not words:
+        return False
+    head = words[-1]
+    return head in _not_items() or head in _money_words() or any(_numeric(w) for w in words)
+
+
+def _untracked(beat: _Beat, start: int, end: int, clause: int) -> str | None:
+    """ADR-249 (#1137): what follows an ownership or handover verb when no tracked item does.
+    ``_IDIOM`` when the phrase's head names no item ("holds Wren's gaze", "takes a slow sip");
+    a definite phrase's text to mint (#479: "her glass" → "the glass"), which ``normalize``
+    turns into a new item when nothing the story holds matches; else ``None`` (an indefinite
+    "a glass", an amount "the 50 gold toll", or nothing at all, as before: the hit can become
+    no claim). A body part or the like right before the verb ("her chin lifting") is the idiom
+    too."""
+    before = [t for t in beat.tokens if t.end <= start and t.clause == clause]
+    if before and before[-1].word in _not_items():
+        return _IDIOM
+    after = [t for t in beat.tokens if t.start >= end and t.clause == clause]
+    if not after:
+        return None
+    first = after[0]
+    definite = first.word in _DEFINITE
+    possessed = first.word.endswith(("'s", "s'"))
+    words: list[str] = []
+    for t in after[1:] if definite or possessed or first.word in _DETERMINERS else after:
+        if t.word in _PHRASE_ENDS or t.word.endswith("ly") or len(words) == 3:
+            break
+        if any(_usable(m) and m.span[0] < t.end and t.start < m.span[1] for m in beat.mentions):
+            break
+        if words and _numeric(t.word):
+            break  # "the stairs two at a time": a number after the noun starts another phrase
+        words.append(t.word)
+    if not words:
+        return None
+    if words[-1] in _not_items():
+        return _IDIOM
+    if any(_numeric(w) for w in words) or words[-1] in _money_words():
+        return None  # an amount or money ("the 50 gold toll", "the coins") is no item: the
+        # quantity detectors and State effects own it (ADR-252)
+    return "the " + " ".join(words) if definite else None
+
+
+REQUEST_CATEGORIES: frozenset[str] = frozenset({"possession", "transfer"})
+"""ADR-257 (#1137): the verb tables whose verb in a request or an offer claims nothing."""
+REQUEST_CHANNELS: frozenset[str] = frozenset({"say", "think"})
+"""ADR-257: the channels whose words are the speaker's own, so a request or an offer is theirs.
+A ``do`` beat's bare verb ("take the lantern", a player's input) is the act itself."""
+_QUOTES = frozenset('"“”')
+
+
+@cache
+def _requests() -> Mapping[str, frozenset[str]]:
+    """ADR-257: the possession table's ``requests`` word lists (leads, openers, offers,
+    coordinators, handover)."""
+    raw: Mapping[str, Sequence[str]] = _table("possession").get("requests", {})
+    return {k: frozenset(v) for k, v in raw.items()}
+
+
+def _utterance(beat: _Beat, at: int) -> int:
+    """The index of the first token of ``tokens[at]``'s sentence, or of the quotation it is in
+    when one opens inside the sentence (``she says, "Hand me…"``)."""
+    sentence = beat.tokens[at].sentence
+    i = at
+    while i > 0 and beat.tokens[i - 1].sentence == sentence:
+        if any(c in _QUOTES for c in beat.text[beat.tokens[i - 1].end : beat.tokens[i].start]):
+            break
+        i -= 1
+    return i
+
+
+def _requested(beat: _Beat, lemma: Lemma, start: int, end: int, at: int) -> bool:
+    """ADR-257 (#1137): whether the verb at ``tokens[at]`` is asked for or offered, not done: a
+    base form (``lemma.lemma``: "hand", never "hands" or "handed") whose clause holds an offer
+    or a question asking for it before it ("I'll throw in the wick", "can you hand me…"), opens
+    with an opener ("let me take that"), or that opens its sentence or quotation with only
+    leads ("please", "just", "don't") and comma-set capitalized address ("Dov, hand me…")
+    before it: an imperative. An imperative led by a handover word ("Here, take it") is an act
+    happening now, not a request. A base form right after a coordinator follows an earlier
+    request of its sentence ("hand me the map and hold the lantern"). ADR-260: an earlier
+    comma-set clause opening with a ``subordinators`` word may come before an imperative
+    ("Juno, if you want something useful, go lend Tobin a hand")."""
+    if " ".join(beat.text.casefold()[start:end].split()) != lemma.lemma:
+        return False
+    cues = _requests()
+    token = beat.tokens[at]
+    first = _utterance(beat, at)
+    clause = [t.word for t in beat.tokens[first:at] if t.clause == token.clause]
+    if any(_phrase_in(clause, p) for p in cues.get("offers", ())):
+        return True
+    leads = cues.get("leads", frozenset())
+    k = 0
+    while k < len(clause) and clause[k] in leads:
+        k += 1
+    opened = clause[k:]
+    if any(opened[: len(p.split())] == p.split() for p in cues.get("openers", ())):
+        return True
+    joined = at > first and beat.tokens[at - 1].word in cues.get("coordinators", ())
+    if joined and any(first <= r < at for r in beat.requests):
+        return True
+    if opened:
+        return False
+    handover = cues.get("handover", frozenset())
+    opening: dict[int, str] = {}
+    for t in beat.tokens[first:at]:
+        opening.setdefault(t.clause, t.word)
+    subordinate = cues.get("subordinators", frozenset())
+    leading = {c for c, w in opening.items() if c != token.clause and w in subordinate}
+    for t in beat.tokens[first:at]:
+        if t.clause in leading:
+            continue  # ADR-260: "if you want something useful, go lend …"
+        if t.word in handover:
+            return False  # "Here, take it": a handover happening now
+        address = t.clause != token.clause and beat.text[t.start].isupper() and t.word != "i"
+        if t.word not in leads and not address:
+            return False
+    return True
+
+
+@cache
+def _forecasts() -> Mapping[str, frozenset[str]]:
+    """ADR-260: the time table's ``forecasts`` word lists (future_rules, forecasts, hedges,
+    deadlines)."""
+    raw: Mapping[str, Any] = tables().time.get("forecasts", {})
+    return {k: frozenset(v) for k, v in raw.items() if isinstance(v, list)}
+
+
+def _hedge_tokens(beat: _Beat) -> set[int]:
+    """ADR-260 (#1137): the token indices of the beat's several-word hedges ("give or take"):
+    a verb there is the hedge's word, not a verb of the sentence."""
+    words = [t.word for t in beat.tokens]
+    found: set[int] = set()
+    for phrase in _forecasts().get("hedges", frozenset()):
+        parts = phrase.split()
+        if len(parts) < 2:
+            continue
+        for i in range(len(words) - len(parts) + 1):
+            if words[i : i + len(parts)] == parts:
+                found.update(range(i, i + len(parts)))
+    return found
+
+
+def _utterance_end(beat: _Beat, at: int) -> int:
+    """The index past the last token of ``tokens[at]``'s sentence, or of the quotation it is in
+    when one closes inside the sentence (``_utterance``'s other end)."""
+    sentence = beat.tokens[at].sentence
+    i = at + 1
+    while i < len(beat.tokens) and beat.tokens[i].sentence == sentence:
+        if any(c in _QUOTES for c in beat.text[beat.tokens[i - 1].end : beat.tokens[i].start]):
+            break
+        i += 1
+    return i
+
+
+def _subject_word(beat: _Beat, t: _Token) -> bool:
+    """ADR-260: whether ``t`` opens a clause with a subject of its own (a pronoun, a
+    determiner or a name: "she's hurt", "the tide turned", "Halvard says"), so the clause states
+    something rather than asking for it."""
+    head = t.word.split("'")[0]
+    subjects = _requests().get("subjects", frozenset())
+    return head in subjects or t.word in _DETERMINERS or beat.text[t.start].isupper()
+
+
+def _name_starts(beat: _Beat, t: _Token) -> bool:
+    return any(_usable(m) and m.span[0] == t.start for m in beat.mentions)
+
+
+def _name_ends(beat: _Beat, t: _Token) -> bool:
+    return any(_usable(m) and m.span[1] == t.end for m in beat.mentions)
+
+
+def _vocative_at(beat: _Beat, t: _Token) -> bool:
+    return any(
+        m.span[0] == t.start and m.kind is not MentionKind.PRONOUN and _vocative(beat, m)
+        for m in beat.mentions
+    )
+
+
+_FUNCTION_CUES = ("prepositions", "coordinators", "leads", "subordinators", "relatives")
+"""#1202: the ``requests`` word lists that are no part of a noun phrase."""
+
+
+def _subject_end(beat: _Beat, k: int, end: int) -> int | None:
+    """#1202 (ADR-271): the index of the last token of the name or ``subjects`` pronoun that
+    ``tokens[k]`` opens, or ``None`` when it opens neither or the name is a possessive ("the
+    bread Mirela's sister baked" reads Mirela's: the token runs on past the name)."""
+    t = beat.tokens[k]
+    if t.word in _requests().get("subjects", frozenset()):
+        return k
+    starts = [m for m in beat.mentions if _usable(m) and m.span[0] == t.start]
+    if not starts:
+        return None
+    stop = max(m.span[1] for m in starts)
+    for j in range(k, end):
+        if beat.tokens[j].end >= stop:
+            return j if beat.tokens[j].end == stop else None
+    return None
+
+
+def _adverb(word: str) -> bool:
+    """#1212 (ADR-272): an adverb between a zero relative's subject and its verb ("the letter
+    Mirela once wrote"): a ``requests`` ``adverbs`` word or an ``-ly`` word."""
+    return word in _requests().get("adverbs", frozenset()) or (
+        len(word) > 4 and word.endswith("ly")
+    )
+
+
+def _zero_relative(beat: _Beat, i: int, verb: int, end: int) -> bool:
+    """#1202 (ADR-271): whether ``tokens[i]`` opens a relative clause with no relative word
+    after the request's object ("hand Tobin the letter Mirela wrote", "the knife he used"): a
+    name (not a possessive) or a ``subjects`` pronoun right after a noun of a noun phrase the
+    request opened (the words from its last determiner after the verb up to it hold no
+    preposition, coordinator, lead, subordinator or relative: "a hand so long as Halvard" is
+    not one), with a word of the clause after it that is no such function word. ADR-272
+    (#1212): the subject may be several joined by "and"/"or" ("the letter Mirela and Halvard
+    wrote"), and an adverb may stand before that word ("the letter Mirela once wrote") when the
+    word after the adverb is no function word and opens no subject ("the bread Mirela once she
+    is back" is not one)."""
+    cues = _requests()
+    if i - 1 <= verb:
+        return False  # right after the verb: its indirect object ("give Mirela the key")
+    t = beat.tokens[i]
+    stop = _subject_end(beat, i, end)
+    if stop is None:
+        return False
+    joins = cues.get("coordinators", frozenset()) - {"then"}
+    while (
+        stop + 2 < end
+        and beat.tokens[stop + 1].word in joins
+        and beat.tokens[stop + 1].clause == t.clause
+        and (joined := _subject_end(beat, stop + 2, end)) is not None
+    ):
+        stop = joined  # #1212: "Mirela and Halvard", "Mirela or Halvard"
+    after = stop + 1
+    if after >= end or beat.tokens[after].clause != t.clause:
+        return False  # "pass the bread, Mirela" or a name ending the request
+    function = frozenset().union(*(cues.get(k, frozenset()) for k in _FUNCTION_CUES), _DETERMINERS)
+    word = beat.tokens[after].word
+    if _adverb(word) and after + 1 < end and beat.tokens[after + 1].clause == t.clause:
+        nxt = beat.tokens[after + 1]
+        if nxt.word not in function and not _subject_word(beat, nxt):
+            word = nxt.word  # #1212: "Mirela once wrote"
+    if word in function:
+        return False
+    opened = [k for k in range(verb + 1, i) if beat.tokens[k].word in _DETERMINERS]
+    if not opened:
+        return False
+    noun = [beat.tokens[k].word for k in range(opened[-1] + 1, i)]
+    return bool(noun) and not function.intersection(noun)
+
+
+def _asked_of(beat: _Beat, mention: Mention) -> bool:
+    """ADR-260 (#1137): whether a present person named in a ``say`` beat is named inside a
+    request to the hearer, not referred to by a statement: the mention follows a verb ADR-257
+    read as asked for or offered (``_Beat.requests``) in the same sentence or quotation, and
+    the rest of that sentence after the verb is the request's: a clause after it opens with a
+    ``subordinators`` word ("before Halvard eats the lot of it", "while you're at it"), a
+    coordinated or led request with no subject of its own ("and keep an eye on the sky"), or a
+    name said to the hearer; and no ``relatives`` word ("who", "since") or "that" before a
+    subject opens a statement inside it. A name of someone not in the scene, or a sentence with
+    a statement beside the request ("Mirela took the bread, so give Tobin a hand", "Give Mirela
+    a hand, she's hurt"), is read as before, as is any name when no scene is known."""
+    present = beat.context.present
+    if mention.entity_id is None or present is None or mention.entity_id not in present:
+        return False
+    at = _token_at(beat.tokens, mention.span[0])
+    if at is None:
+        return False
+    first = _utterance(beat, at)
+    verbs = [r for r in beat.requests if first <= r < at]
+    if not verbs:
+        return False
+    cues = _requests()
+    subordinate = cues.get("subordinators", frozenset())
+    coordinators = cues.get("coordinators", frozenset())
+    joining = coordinators | cues.get("leads", frozenset())
+    relatives = cues.get("relatives", frozenset())
+    end = _utterance_end(beat, at)
+    for i in range(min(verbs) + 1, end):
+        t = beat.tokens[i]
+        nxt = beat.tokens[i + 1] if i + 1 < end else None
+        if t.word in relatives or (t.word == "that" and nxt and _subject_word(beat, nxt)):
+            return False  # "the key that Halvard lost": a statement about someone
+        same = t.clause == beat.tokens[i - 1].clause
+        if same and _zero_relative(beat, i, min(verbs), end):
+            return False  # #1202: "the letter Mirela wrote", a statement about someone
+        if same and t.word in coordinators and nxt and _subject_word(beat, nxt):
+            listed = _name_ends(beat, beat.tokens[i - 1]) and _name_starts(beat, nxt)
+            if not listed:  # "… and Halvard will steer"; a list "Mirela and Tobin" is not
+                return False
+        if same or t.word in subordinate:
+            continue
+        if _vocative_at(beat, t):
+            continue
+        j = i
+        while j < end and beat.tokens[j].word in joining:
+            j += 1
+        if j == i or (j < end and _subject_word(beat, beat.tokens[j])):
+            return False  # a clause of its own beside the request: a statement
+    return True
+
+
 def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
     taken: list[tuple[int, int]] = []
+    hedged = _hedge_tokens(beat) if beat.channel in REQUEST_CHANNELS else set()
     hits = []
     for table, lemma, pattern in _verb_patterns():
         for match in pattern.finditer(beat.text.casefold()):
@@ -803,6 +1176,19 @@ def _verb_hits(beat: _Beat, registry: Registry, env: DetectionEnv) -> None:
         taken.append((start, end))
         token = beat.tokens[at]
         beat.hit(table.category)
+        if beat.channel in REQUEST_CHANNELS and at in hedged:
+            beat.noise += 1  # ADR-260: "give or take" is a hedge, nothing changes hands
+            continue
+        if (
+            table.category in REQUEST_CATEGORIES
+            and beat.channel in REQUEST_CHANNELS
+            and _requested(beat, lemma, start, end, at)
+        ):
+            # ADR-257: asked for or offered, nothing changes hands. Read before the question
+            # cue, so "Could you give Mirela a hand?" is a request whose names ADR-260 reads.
+            beat.requests.add(at)
+            beat.noise += 1
+            continue
         if _suppressed(beat.text, beat.tokens, at):
             beat.noise += 1
             continue
@@ -871,11 +1257,14 @@ def _sketch(
     polarity: Polarity,
     span: tuple[int, int],
     qualifiers: Mapping[str, Any] | None = None,
+    *,
+    obj_text: str | None = None,
 ) -> ClaimSketch:
     return ClaimSketch(
         relation_text=relation,
         subject_id=subject,
         object_id=obj,
+        object_text=obj_text,
         polarity=polarity,
         span=span,
         qualifiers=dict(qualifiers or {}),
@@ -977,6 +1366,17 @@ def _verb_claims(
     if category == "transfer":
         return _transfer(beat, table, lemma, subject, end, token, polarity, span, item_kinds)
     objects = _following(beat, end, token.clause, item_kinds, skip={subject})
+    if not objects and category == "possession":
+        found = _untracked(beat, start, end, token.clause)
+        if found is None:
+            return False
+        if found == _IDIOM:
+            beat.noise += 1  # "holds her gaze": no possession, no claim (ADR-249)
+            return True
+        sketch = _sketch(subject, table.predicate, None, polarity, span, obj_text=found)
+        beat.sketches.append((category, sketch, span))
+        beat.used.add(subject)
+        return True
     if not objects:
         return False
     obj = str(objects[0].entity_id)
@@ -1003,15 +1403,21 @@ def _transfer(
         giver_m = _after_word(beat, end, token.clause, giver_cues)
         giver = None if giver_m is None else str(giver_m.entity_id)
         items = _following(beat, end, token.clause, item_kinds, skip={subject, giver or ""})
+        named = None
         if not items:
-            return False
-        item = str(items[0].entity_id)
-        beat.sketches.append(("transfer", _sketch(subject, "holds", item, polarity, span), span))
+            named = _untracked(beat, span[0], end, token.clause)
+            if named is None:
+                return False
+            if named == _IDIOM:
+                beat.noise += 1  # no item changes hands (ADR-249)
+                return True
+        item = str(items[0].entity_id) if items else None
+        held = _sketch(subject, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
         if giver is not None and polarity is Polarity.AFFIRMED:
-            beat.sketches.append(
-                ("transfer", _sketch(giver, "holds", item, Polarity.NEGATED, span), span)
-            )
-        beat.used |= {subject, item, *([giver] if giver else [])}
+            given = _sketch(giver, "holds", item, Polarity.NEGATED, span, obj_text=named)
+            beat.sketches.append(("transfer", given, span))
+        beat.used |= {subject, *([item] if item else []), *([giver] if giver else [])}
         return True
     recipient_m = _after_word(beat, end, token.clause, recipient_cues)
     people = _following(beat, end, token.clause, None, skip={subject})
@@ -1027,18 +1433,26 @@ def _transfer(
         others = [m for m in people if m not in items]
         recipient = None if not others else str(others[0].entity_id)
     items = [m for m in items if str(m.entity_id) != recipient]
+    named = None
     if not items:
-        return False
-    item = str(items[0].entity_id)
+        if recipient is None:
+            return False  # ADR-252: "passes the jogger", "hands over the coins": no handover
+        named = _untracked(beat, span[0], end, token.clause)
+        if named is None:
+            return False
+        if named == _IDIOM:
+            beat.noise += 1  # no item changes hands (ADR-249)
+            return True
+    item = str(items[0].entity_id) if items else None
     if recipient is not None:
         if polarity is Polarity.AFFIRMED:
             beat.givers[len(beat.sketches)] = subject
-        beat.sketches.append(("transfer", _sketch(recipient, "holds", item, polarity, span), span))
+        held = _sketch(recipient, "holds", item, polarity, span, obj_text=named)
+        beat.sketches.append(("transfer", held, span))
     if polarity is Polarity.AFFIRMED:
-        beat.sketches.append(
-            ("transfer", _sketch(subject, "holds", item, Polarity.NEGATED, span), span)
-        )
-    beat.used |= {subject, item, *([recipient] if recipient else [])}
+        given = _sketch(subject, "holds", item, Polarity.NEGATED, span, obj_text=named)
+        beat.sketches.append(("transfer", given, span))
+    beat.used |= {subject, *([item] if item else []), *([recipient] if recipient else [])}
     return True
 
 
@@ -1114,6 +1528,9 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
     ``time_is`` claim of the scene's place."""
     for expression in find_time_expressions(beat.text):
         beat.hit("time")
+        if _estimate(beat, expression.span[0], expression.rule):
+            beat.noise += 1  # ADR-260: "in an hour, give or take" is an estimate, no claim
+            continue
         clause = _clause_of(beat, expression.span[0])
         taken = False
         for i, (category, sketch, span) in enumerate(beat.sketches):
@@ -1132,6 +1549,9 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
         if at is not None and _unreliable_reading(beat.tokens, at):
             beat.noise += 1  # #643: what a stopped watch reads, not the time
             continue
+        if _estimate(beat, match.start(), None):
+            beat.noise += 1  # ADR-260: "we'll make the spring by noon" is no time_is claim
+            continue
         said = " ".join(match.group().split())
         found.append(
             (
@@ -1146,6 +1566,32 @@ def _times(beat: _Beat, scene_entity: str | None) -> list[tuple[str, ClaimSketch
             )
         )
     return found
+
+
+def _estimate(beat: _Beat, start: int, rule: str | None) -> bool:
+    """ADR-260 (#1137): whether the time phrase at ``start`` of a ``say`` or ``think`` beat is a
+    hedged estimate of the future, not a claim: about the future (a ``future_rules`` expression
+    of #139's grammar, "in an hour", "tomorrow", or a ``forecasts`` word before it in its
+    sentence, "we'll", "we can") and hedged (a ``hedges`` phrase anywhere in its sentence,
+    "give or take", "if the weather holds", "I reckon", or a forecast by a time: a ``deadlines``
+    word right before it, "we'll make the spring by noon"). A past or present time ("We docked
+    at noon.", "It's about noon.") and an unhedged schedule ("The ship leaves at dawn.", "We'll
+    be there in an hour.") are read as before. The time table's ``forecasts``."""
+    if beat.channel not in REQUEST_CHANNELS:
+        return False
+    at = _token_at(beat.tokens, start)
+    if at is None:
+        return False
+    lists = _forecasts()
+    sentence = beat.tokens[at].sentence
+    before = [t.word for t in beat.tokens[:at] if t.sentence == sentence]
+    words = [t.word for t in beat.tokens if t.sentence == sentence]
+    forecast = any(_phrase_in(before, f) for f in lists.get("forecasts", ()))
+    if not (forecast or rule in lists.get("future_rules", frozenset())):
+        return False
+    if any(_phrase_in(words, h) for h in lists.get("hedges", ())):
+        return True
+    return forecast and bool(before) and before[-1] in lists.get("deadlines", frozenset())
 
 
 def _unreliable_reading(tokens: Sequence[_Token], at: int) -> bool:
@@ -1297,6 +1743,46 @@ def _clock_statements(
     return found
 
 
+_OPENERS = frozenset("\"'\u201c\u2018(")
+_ENDERS = frozenset(".!?;:")
+_AFTER_VOCATIVE = frozenset(",.!?;:\"'\u201d\u2019)\u2014\u2013-")
+
+
+def _vocative(beat: _Beat, mention: Mention) -> bool:
+    """ADR-248 (#1137): whether ``mention`` is a name said to its hearer, not a reference to them:
+    set off by a comma before it and the clause's end or a comma after it ("…, Wren." "I was
+    there, Wren, same as you."), or opening a sentence with a comma after it ("Wren, listen.")
+    when another name does not follow that comma (a list: "Brann, Corin and I left")."""
+    start, end = mention.span
+    before = beat.text[:start].rstrip()
+    after = beat.text[end:].lstrip()
+    if after[:1] in ("'", "\u2019") and after[1:2].isalpha():
+        return False  # a possessive or contraction ("Ada's right"): a reference
+    if before.endswith(","):
+        return not after or after[0] in _AFTER_VOCATIVE
+    opens = not before or before[-1] in _OPENERS or before[-1] in _ENDERS
+    if not (opens and after.startswith(",")):
+        return False
+    rest = end + (len(beat.text[end:]) - len(after)) + 1
+    following = beat.text[rest:]
+    nxt = rest + (len(following) - len(following.lstrip()))
+    return not any(m.span[0] == nxt for m in beat.mentions if m.kind is not MentionKind.PRONOUN)
+
+
+_QUOTED = re.compile('"[^"]*"|\u201c[^\u201d]*\u201d')
+
+
+def _narrated(beat: _Beat, span: tuple[int, int]) -> bool:
+    """ADR-254 (#1137): a ``say`` beat whose text quotes its speech ("Ada sets down her glass and
+    looks from Brann to Corin. \u201cNothing happened.\u201d") narrates the scene outside the
+    quotes: a mention there is a scene mention, as in ``do``. A ``say`` beat with no quotes is
+    speech throughout."""
+    if beat.channel != "say":
+        return False
+    quoted = [q.span() for q in _QUOTED.finditer(beat.text)]
+    return bool(quoted) and not any(a <= span[0] and span[1] <= b for a, b in quoted)
+
+
 def _mentions(
     beat: _Beat, covered: set[str], scene_entity: str | None, *, seed: bool
 ) -> list[tuple[str, ClaimSketch | Unnormalizable, tuple[int, int]]]:
@@ -1328,10 +1814,29 @@ def _mentions(
             continue
         if entity == scene_entity:
             continue
+        scene = beat.channel in SCENE_CHANNELS or _narrated(beat, m.span)
+        if not scene and _vocative(beat, m):
+            continue  # said to its hearer, no reference (ADR-248); a later mention still counts
+        if (
+            not scene
+            and beat.channel in MENTION_FLAG_CHANNELS
+            and _kind_of(beat, entity) in FLAGGED_MENTION_KINDS
+            and _asked_of(beat, m)
+        ):
+            # ADR-260: named in a request to the hearer ("Give Mirela a hand"): counted, no
+            # reference to extract; a later mention of the same person still counts.
+            beat.hit("entity_mention")
+            beat.noise += 1
+            continue
         seen.add(entity)
         beat.hit("entity_mention")
-        if beat.channel not in SCENE_CHANNELS:
-            beat.uncovered = True  # a reference with no claim: only extraction can read it
+        if not scene:
+            # A reference with no claim: only extraction can read it, when it names a person
+            # (ADR-248: a place, item, organization or event flags nothing).
+            if beat.channel in MENTION_FLAG_CHANNELS and _kind_of(beat, entity) in (
+                FLAGGED_MENTION_KINDS
+            ):
+                beat.uncovered = True
             continue
         if scene_entity is None or seed:
             continue
@@ -1433,6 +1938,9 @@ def _detect_beat(
         if tracked is not None:
             found_claims.append(_claim(index, beat, category, sketch, tracked))
             continue
+        if category == "quantity" and _singular_article(work.text, sketch):
+            work.noise += 1  # #1156 (ADR-267): "a loaf" is an indefinite noun, not an amount
+            continue
         found = _normalize_one(sketch, beat.speaker, position, env, context)
         if isinstance(found, Unnormalizable) and sketch.literal is None:
             work.noise += 1  # an unresolved common noun: noise, never a claim
@@ -1483,7 +1991,9 @@ def _detect_beat(
             )
             continue
         claims.append(claim)
-        if claim.category in RISK_CATEGORIES:
+        # ADR-249: a risk claim that normalized is checked like any claim and sends the beat to
+        # no extraction; protected content, and a hit that became no proposition, still do.
+        if claim.category in RISK_CATEGORIES and (claim.protected or claim.proposition is None):
             work.risky.add(claim.category)
     for i, claim in enumerate(claims):
         if claim.proposition is None:
@@ -1507,6 +2017,18 @@ def _detect_beat(
         flags=tuple(flags),
         elapsed=elapsed,
     )
+
+
+def _singular_article(text: str, sketch: ClaimSketch) -> bool:
+    """#1156 (ADR-267): whether a lone quantity is counted only by "a" or "an" ("wrap you a
+    loaf", "reaches for a cup", "stake a coin on"): an indefinite noun phrase, not an amount.
+    It is no claim, unless it states a State's balance (``_state_value``, decided first). A
+    quantity next to a possession, transfer or consumption verb is that claim's qualifier and
+    is unchanged, and "a dozen loaves" or "two cups" are still amounts."""
+    if sketch.span is None:
+        return False
+    words = text[sketch.span[0] : sketch.span[1]].casefold().split()
+    return len(words) == 2 and words[0] in ("a", "an")
 
 
 def _state_value(beat: _Beat, sketch: ClaimSketch, env: DetectionEnv) -> Proposition | None:
@@ -1749,8 +2271,11 @@ __all__ = [
     "DETECTOR_CATEGORIES",
     "ELAPSED",
     "ELAPSED_PATTERNS",
+    "FLAGGED_MENTION_KINDS",
+    "GATING_EXEMPT",
     "INCOMPLETE",
     "LAYERS",
+    "MENTION_FLAG_CHANNELS",
     "MESSAGE",
     "RISK_CATEGORIES",
     "SCENE_CHANNELS",
@@ -1773,6 +2298,7 @@ __all__ = [
     "detect_seed",
     "elapsed_spans",
     "merge",
+    "no_item",
     "parse_number",
     "parse_quantities",
     "quantity_spans",

@@ -13,6 +13,8 @@ ladder asks the ``regeneration`` purpose (``RegeneratedBeat``) for a concrete am
   is 200, and the clock did not move (the complement: no ``world_clock`` change row).
 - ``test_generation_clock_change__dropped``: the same rule on the ``generation`` render: the
   render's clock change is corrected once, then dropped, and the turn commits its other effect.
+- ``test_streamed_clock_change__dropped`` (#1213 item 5): the same through a streamed first
+  render (``early_delivery = stream``, no narrator).
 - ``test_client_clock_set__still_reserved``: a client's own set of ``world_clock`` through the
   States API is still 422 ``reserved_state`` (that path is unchanged).
 """
@@ -34,7 +36,7 @@ from tests.auth_support import auth_settings
 from tests.event_support import rows
 from tests.respond_support import body, respond, respond_client
 from tests.story_support import WRITE, override
-from tests.structured_turn_support import beat
+from tests.structured_turn_support import beat, turn_report
 
 pytestmark = pytest.mark.integration
 
@@ -191,6 +193,51 @@ async def test_generation_clock_change__dropped(
         mira = ms.render_prompts(stub, "Mira")
         assert len(mira) == 2
         assert CLOCK_CORRECTION in mira[1]
+        assert _effect_states(played) == ["gold"]
+        assert CLOCK_EFFECT_DROPPED in played["degradation"]
+        assert await es.gold_of(engine, story, cal) == 700
+        assert await _turn_clock_changes(engine, story) == []
+
+
+STREAMED = {"delivery": "progressive", "early_delivery": "stream"}
+"""#1213 item 5: progressive delivery with the first render streamed (ADR-261, ADR-265)."""
+SAYS = "I'll take the cloak."
+
+
+async def test_streamed_clock_change__dropped(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    states_delivered: None,
+    clock_delivered: None,
+    drained_embedding_jobs: None,
+) -> None:
+    """#1213 item 5 (#996): the ``generation`` rule through a streamed first render. Every
+    other case here renders the narrator first, so under ``early_delivery = stream`` the turn
+    falls back to ``lead``; here Cal only says something (no narrator), so Mira's render is the
+    turn's first and it streams (``multi.lead.stream`` ``used``). The beat carrying the
+    effects is no lead (``stop`` ``effects``), so nothing commits before the whole reply is
+    validated; her clock change is corrected once, then dropped (``clock_effect_dropped``), the
+    turn is 200, commits her gold change, and the clock did not move."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, cal = await _shop(client, engine)
+        patched = await client.patch(f"/stories/{story}/settings", json=STREAMED, headers=WRITE)
+        assert patched.status_code == 200, patched.text
+        stub.reset()
+        ms.renders_for(stub, "Mira", es.render(beat("do", CONCRETE, effects=[_gold(cal), CLOCK])))
+        answer = await respond(client, story, body(cal, SAYS))
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        # No narrator: Mira's render was the turn's first, and it streamed.
+        assert not [p for p in _calls(stub, "generation") if es.NARRATOR_MARKER in p]
+        lead = (await turn_report(engine, story))["multi"]["lead"]
+        assert (lead["mode"], lead["stream"]) == ("stream", "used"), lead
+        # The beat carrying the clock change (and the gold) never delivers early.
+        assert (lead["delivered"], lead["stop"]) == (False, "effects"), lead
+        mira = ms.render_prompts(stub, "Mira")
+        assert len(mira) == 2
+        assert CLOCK_CORRECTION in mira[1]
+        assert CONCRETE in [b["text"] for b in played["beats"]]
         assert _effect_states(played) == ["gold"]
         assert CLOCK_EFFECT_DROPPED in played["degradation"]
         assert await es.gold_of(engine, story, cal) == 700

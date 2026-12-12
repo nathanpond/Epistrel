@@ -12,30 +12,40 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from epistrel.core.canon.facts import Mention
+from epistrel.core.membership import Position as NarrativePosition
+from epistrel.core.propositions import store
 from epistrel.core.propositions.model import (
     Granularity,
     Instant,
     Interval,
+    Layer,
     LiteralKind,
     Polarity,
+    Predicate,
     Proposition,
 )
 from epistrel.core.propositions.vocabulary import CORE_BY_NAME
+from epistrel.core.readset import StructuredReadSet
+from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import load_index
 from epistrel.core.resolution.entities import (
     NARRATOR,
     EntityEntry,
     EntityIndex,
     ResolutionContext,
+    resolve_reference,
 )
 from epistrel.core.resolution.time import TimeBasis
 from epistrel.core.states import StateDefinition
 from epistrel.core.states import verify as sv
+from epistrel.core.verify import speech_acts
 from epistrel.core.verify.detect import (
     UNCOVERED_MENTION,
     DeclaredClaim,
@@ -48,25 +58,50 @@ from epistrel.core.verify.detect import (
     tables,
     unresolved,
 )
-from epistrel.core.verify.permission import EntityInfo
+from epistrel.core.verify.introduce import Introductions, declared_object
+from epistrel.core.verify.normalize import ClaimSketch, Unnormalizable, normalize
+from epistrel.core.verify.permission import (
+    Asserter,
+    Basis,
+    Denied,
+    EntityInfo,
+    PermissionFacts,
+    Permitted,
+    Reason,
+    owner_of,
+    permission,
+)
 from epistrel.core.verify.protected import (
     PrivateRecord,
     build_index,
     load_protected_index,
+    name_forms,
     term,
 )
-from epistrel.core.verify.rules import VerdictKind, VerdictReason
+from epistrel.core.verify.rules import Verdict, VerdictKind, VerdictReason
+from epistrel.core.visibility import Visibility
+from epistrel.evals.suites.e06_conformance import constraint_class
 from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.registry import ExtractionResult
 from epistrel.orchestrator.models.stub import StubAdapter
+from epistrel.orchestrator.repair.ladder import UNKNOWABLE_SUBJECT, RepairLadder
+from epistrel.orchestrator.verify import extraction
 from epistrel.orchestrator.verify.extraction import (
+    CheckedClaim,
     ClaimDetector,
     DetectionConfig,
     detection_report,
     verify_detected,
 )
-from epistrel.orchestrator.verify.verifier import RecordsSource, Verifier, VerifyConfig
+from epistrel.orchestrator.verify.verifier import (
+    RecordsSource,
+    SpeechAct,
+    Verifier,
+    VerifyConfig,
+    VerifyResult,
+)
 from tests import canon_support
+from tests import detection_support as ds
 from tests import partition_support as parts
 from tests import state_support as ss
 from tests import verify_support as vs
@@ -268,9 +303,14 @@ async def test_u_22__all_declared() -> None:
     assert outcome.extraction == {1: "skipped"}
     assert not outcome.called
 
+    # ADR-248: a `do` is never incomplete; ADR-249: a possession claim the detector could
+    # check is checked, not sent to extraction. A `say` that declared nothing still is.
     bare = DetectBeat(1, "do", "She pockets the key.", LINDA)
     flagged = detect_render([bare], (3, 0), env())
-    assert flagged.beats[0].flags == ("possession", "incomplete")
+    assert flagged.beats[0].flags == ()
+    assert [c.category for c in flagged.claims] == ["possession"]
+    spoken = DetectBeat(1, "say", "I pocketed the key.", LINDA)
+    assert detect_render([spoken], (3, 0), env()).beats[0].flags == ("incomplete",)
 
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
@@ -476,10 +516,11 @@ async def test_u_22__uncovered_mention_gates_extraction() -> None:
 
 @pytest.mark.part("M4", "FR-VERIFY-13")
 async def test_u_22__uncovered_mention_flag() -> None:
-    """The ``uncovered_mention`` flag (#478): an uncovered mention in ``say`` or ``think`` flags
-    the beat; a mention a declared proposition covers, the speaker's own name or the scene's
-    place does not; and in a scene channel (``do``, narration) the uncovered mention is a
-    ``present_at`` claim that is checked, so it flags nothing either."""
+    """The ``uncovered_mention`` flag (#478): an uncovered mention in ``say`` flags the beat (in a
+    private ``think`` it is counted but flags nothing, ADR-250); a mention a declared
+    proposition covers, the speaker's own name or the scene's place does not; and in a scene
+    channel (``do``, narration) the uncovered mention is a ``present_at`` claim that is checked,
+    so it flags nothing either."""
     flagged = detect_render(
         [
             _declares_linda_at_tavern(1, "say", "Marcus is my cousin."),
@@ -488,7 +529,8 @@ async def test_u_22__uncovered_mention_flag() -> None:
         (3, 0),
         env(),
     )
-    assert [b.flags for b in flagged.beats] == [(UNCOVERED_MENTION,), (UNCOVERED_MENTION,)]
+    assert [b.flags for b in flagged.beats] == [(UNCOVERED_MENTION,), ()]
+    assert flagged.beats[1].hits == {"entity_mention": 1}
 
     marcus_at_tavern = Proposition(
         subject_id=MARCUS,
@@ -510,6 +552,507 @@ async def test_u_22__uncovered_mention_flag() -> None:
     assert [c.category for c in unflagged.claims if c.beat == 3 and c.layer == "detector"] == [
         "entity_mention"
     ]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__narration_outside_the_quotes_is_scene() -> None:
+    """ADR-254 (#1137): a ``say`` beat that quotes its speech narrates the scene outside the
+    quotes: a person named there is a checked scene mention (``present_at``), as in ``do``, and
+    flags nothing; a name inside the quotes, or in a ``say`` beat with no quotes, still flags."""
+    beats = [
+        _declares_linda_at_tavern(1, "say", 'Linda looks at Marcus. "Nothing happened."'),
+        _declares_linda_at_tavern(2, "say", 'Linda shrugs. "Ask Marcus about it."'),
+        _declares_linda_at_tavern(3, "say", "Linda looks at Marcus. Nothing happened."),
+        _declares_linda_at_tavern(4, "say", "Linda looks at Marcus. \u201cNothing.\u201d"),
+    ]
+    found = detect_render(beats, (3, 0), env())
+    assert [b.flags for b in found.beats] == [(), (UNCOVERED_MENTION,), (UNCOVERED_MENTION,), ()]
+    scene = [
+        c.beat for c in found.claims if c.layer == "detector" and c.category == "entity_mention"
+    ]
+    assert scene == [1, 4]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_name_said_to_its_hearer_is_no_reference() -> None:
+    """ADR-248 (#1137): a person's name said to them (a vocative: "…, Marcus." "I was there,
+    Marcus, same as you." "Marcus, listen.") is no reference, so it does not flag the beat;
+    the same name used as a reference does ("Marcus is my cousin.", a possessive, a list, or a
+    later mention after a vocative one)."""
+    said_to = [
+        "Nothing happened that you need to worry about, Marcus.",
+        "I was there, Marcus, same as you.",
+        "Marcus, listen to me.",
+        '"Nothing happened, Marcus," she says.',
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(said_to)]
+    assert [b.flags for b in detect_render(beats, (3, 0), env()).beats] == [()] * len(said_to)
+
+    references = [
+        "Marcus is my cousin.",
+        "Well, Marcus's ring is gone.",
+        "Marcus, Linda and I left early.",
+        "Nothing happened, Marcus. Marcus never forgave me.",
+    ]
+    beats = [_declares_linda_at_tavern(i + 1, "say", t) for i, t in enumerate(references)]
+    found = detect_render(beats, (3, 0), env()).beats
+    assert [UNCOVERED_MENTION in b.flags for b in found] == [True] * len(references)
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__only_a_person_mention_flags() -> None:
+    """ADR-248 (#1137): an uncovered mention of a place or an item in ``say`` or ``think`` flags
+    nothing (what is claimed about owning, handing over, amounts and times is the risk
+    detectors'); an uncovered mention of a person in ``say`` still does (#478)."""
+    things = [
+        _declares_linda_at_tavern(1, "say", "The key is old."),
+        _declares_linda_at_tavern(2, "think", "The key never mattered."),
+    ]
+    assert [b.flags for b in detect_render(things, (3, 0), env()).beats] == [(), ()]
+    people = [_declares_linda_at_tavern(1, "say", "Marcus is old.")]
+    assert [b.flags for b in detect_render(people, (3, 0), env()).beats] == [(UNCOVERED_MENTION,)]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_gesture_declares_nothing() -> None:
+    """ADR-248 (#1137): a ``do`` beat that declares no proposition is not ``incomplete`` (a
+    gesture has none; its mentions are checked ``present_at`` claims, as a narration beat's
+    are), while a ``say`` beat that declares none still is."""
+    gesture = DetectBeat(1, "do", "She glances at Marcus and folds her arms.", LINDA)
+    speech = DetectBeat(2, "say", "Fine.", LINDA)
+    found = detect_render([gesture, speech], (3, 0), env())
+    assert [b.flags for b in found.beats] == [(), ("incomplete",)]
+    assert [c.category for c in found.claims if c.beat == 1] == ["entity_mention"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_untracked_item_is_minted_not_flagged() -> None:
+    """ADR-249 (#1137): an ownership or handover verb whose object the story does not track
+    yet mints it (#479) when the phrase is definite ("her glass" → "the glass"): the claim is
+    checked like any claim and the beat is not flagged. Without the turn's introductions the
+    hit becomes no claim and flags, as an indefinite object ("a glass") always does."""
+    intro = Introductions()
+    beats = [
+        DetectBeat(1, "do", "Linda lifts her glass from the tray.", LINDA),
+        DetectBeat(2, "do", "Linda hands the lantern to Marcus.", LINDA),
+    ]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [(), ()]
+    assert sorted(e.canonical_name for e in intro.minted.values()) == ["the glass", "the lantern"]
+    glass, lantern = sorted(intro.minted, key=lambda i: intro.minted[i].canonical_name)
+    held = [(c.beat, c.proposition) for c in found.claims if c.proposition is not None]
+    assert [(b, p.subject_id, p.object_id, p.polarity) for b, p in held] == [
+        (1, LINDA, glass, Polarity.AFFIRMED),
+        (2, MARCUS, lantern, Polarity.AFFIRMED),
+        (2, LINDA, lantern, Polarity.NEGATED),
+    ]
+
+    alone = detect_render(beats[:1], (3, 0), env())
+    assert alone.beats[0].flags == ("possession",)
+    assert [c.category for c in alone.claims] == []
+    some = Introductions()
+    vague = DetectBeat(1, "do", "Linda takes a glass from the tray.", LINDA)
+    assert detect_render([vague], (3, 0), env(introductions=some)).beats[0].flags == ("possession",)
+    assert some.minted == {}
+    paid = DetectBeat(1, "do", "Linda pays the 50 gold toll at the gate.", LINDA)
+    detect_render([paid], (3, 0), env(introductions=some))
+    assert some.minted == {}  # an amount is no item to mint
+    for text in (
+        "Linda passes the jogger on the path.",  # no recipient: no handover (ADR-252)
+        "Linda hands over the coins.",
+        "Linda takes the coins from the table.",  # money is a tracked value, never an item
+    ):
+        detect_render([DetectBeat(1, "do", text, LINDA)], (3, 0), env(introductions=some))
+        assert some.minted == {}, text
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__an_idiom_holds_nothing() -> None:
+    """ADR-249 (#1137): an ownership verb whose object is in the possession table's
+    ``not_items`` ("holds Marcus's gaze", "lifts her chin", "takes a slow sip", "her chin
+    lifting", "take the ferry") claims no possession: no claim, no flag and nothing minted;
+    "holds the lantern" still claims one."""
+    intro = Introductions()
+    idioms = [
+        "Linda holds Marcus's gaze.",
+        "Linda lifts her chin.",
+        "Linda takes a slow sip.",
+        "Linda looks at Marcus, her chin lifting just a fraction.",
+        "Linda says they will take the ferry.",  # travel, not a thing held (S-SAME-TURN-BELIEF)
+        "Linda takes the stairs two at a time.",
+    ]
+    beats = [DetectBeat(i + 1, "do", t, LINDA) for i, t in enumerate(idioms)]
+    found = detect_render(beats, (3, 0), env(introductions=intro))
+    assert [b.flags for b in found.beats] == [()] * len(idioms)
+    assert [c.category for c in found.claims if c.category != "entity_mention"] == []
+    assert intro.minted == {}
+    held = detect_render(
+        [DetectBeat(1, "do", "Linda holds the lantern.", LINDA)], (3, 0), env(introductions=intro)
+    )
+    assert [c.category for c in held.claims] == ["possession"]
+    assert [e.canonical_name for e in intro.minted.values()] == ["the lantern"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__silent_speech_and_private_thought_are_not_read() -> None:
+    """ADR-250 (#1137): under ``gated`` extraction a ``say`` beat that declares nothing is
+    reported ``incomplete`` but not read by itself, and a person named in a ``think`` flags
+    nothing; a ``say`` naming a person no claim covers is still read (#478)."""
+    beats = [
+        DetectBeat(1, "say", "Fine. It was a long night.", LINDA),
+        _declares_linda_at_tavern(2, "think", "If Marcus pushes, he will crack first."),
+        _declares_linda_at_tavern(3, "say", "Marcus is my cousin."),
+    ]
+    detection = detect_render(beats, (3, 0), env())
+    assert [b.flags for b in detection.beats] == [("incomplete",), (), (UNCOVERED_MENTION,)]
+    assert [b.flagged for b in detection.beats] == [False, False, True]
+
+    models = _RecordingModels()
+    config = DetectionConfig(structured=True, level="entailment", extraction_mode="gated")
+    detector = ClaimDetector(config, env(), models=cast(Any, models), budget=TurnBudget())
+    outcome = await detector.render(beats, (3, 0), operation_id="op-silent")
+    assert outcome.extraction == {1: "skipped", 2: "skipped", 3: "ran"}
+    (_, inputs) = models.calls[0]
+    assert [b.text for b in inputs.beats] == ["Marcus is my cousin."]
+
+
+_HANDS = frozenset({"possession", "transfer"})
+
+
+def _hands(text: str, channel: str = "say") -> tuple[set[str], set[str]]:
+    """ADR-257: the possession and transfer flags and detector claims of one ``channel`` beat
+    of Linda's."""
+    found = detect_render([DetectBeat(1, channel, text, LINDA)], (3, 0), env())
+    flags = set(found.beats[0].flags) & _HANDS
+    claims = {str(c.category) for c in found.claims if c.layer == "detector"} & _HANDS
+    return flags, claims
+
+
+REQUESTS_AND_STATEMENTS = [
+    # an imperative, its base verb first (after "please", "just", "don't", an address)
+    ("Give me a count before we decide anything.", "Marcus gave me a count before we decided."),
+    ("Bring the map over here where the light's better.", "I brought the map over."),
+    ("Hold it steady while I lean over.", "I hold it steady while you lean over."),
+    ("Hand me the lantern.", "Marcus hands me the lantern."),
+    ("Please take the key.", "I take the key."),
+    ("Just take the key.", "I just took the key."),
+    ("Then hand me the key.", "Then Marcus handed me the key."),
+    ("And take the key with you.", "And I took the key with me."),
+    ("Don't give him the coins.", "I gave him the coins."),
+    ("Never hand him the key.", "She hands over the lantern."),
+    ("Marcus, hand me the key.", "Marcus hands me the key."),
+    ("Dov, hand me the lantern.", "Dov hands me the lantern."),
+    ('Linda says, "Hand me the key."', 'Linda says, "Marcus handed me the key."'),
+    # "let me / let's / let us" opening the clause
+    ("Let me take the key.", "He let me take the key."),
+    ("Let's take the key.", "We took the key."),
+    ("Let us take the key.", "We take the key."),
+    # a question asking for it
+    ("Can you hand me the key.", "You handed me the key."),
+    ("Will you pass me the key.", "You passed me the key."),
+    ("Could you hand me the key?", "You hand me the key."),
+    # an offer or an intention
+    ("Ten, and I'll throw in the wick.", "Marcus throws in the wick."),
+    ("I will give you the key.", "I give you the key."),
+    ("I'd give you the key.", "I'd given you the key."),
+    ("I would give you the key.", "I gave you the key."),
+    ("I can hold the key for you.", "I held the key for you."),
+    ("I could hold the key for you.", "I am holding the key for you."),
+    ("Shall I take the key?", "I took the key."),
+    ("Should I take the key.", "I take the key."),
+    ("Want me to carry the key?", "I carried the key."),
+    ("I'm going to take the key.", "I'm taking the key."),
+    ("I'm gonna take the key.", "I took the key."),
+    # a second verb joined to a request
+    ("Hand me the key and hold the lantern.", "I took the key and held the lantern."),
+    ("Hand me the key, then hold the lantern.", "I took the key, then held the lantern."),
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+@pytest.mark.parametrize(("request_form", "statement"), REQUESTS_AND_STATEMENTS)
+def test_u_22__a_request_or_offer_claims_nothing(request_form: str, statement: str) -> None:
+    """ADR-257 (#1137): a possession or transfer verb asked for or offered in speech states no
+    change of hands, so it raises no possession or transfer flag and no claim: an imperative
+    (after "please", "just", "don't", "never" or a name said to the hearer), "let me / let's /
+    let us", a question asking for it ("can / could / would / will you …"), and an offer or an
+    intention ("I'll / I will / I'd / I would / I can / I could", "shall I / should I / want
+    me to", "I'm going to / gonna"), and a verb joined to one ("… and hold the lantern"). The
+    statement form of the same verb, done or ongoing, in any person, still flags or claims as
+    before."""
+    assert _hands(request_form) == (set(), set()), request_form
+    flags, claims = _hands(statement)
+    assert flags or claims, statement
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__the_requests_of_the_run_flag_nothing() -> None:
+    """ADR-257 (#1137): the requests and offers that flagged beats of the multi-scenario P-12
+    run flag no possession or transfer; "Here, take it" is a handover happening now and still
+    flags, and in a ``do`` beat a bare verb is the act itself ("Take the key." claims)."""
+    run = [
+        "Give me a count before we decide anything.",
+        "Bring the map over here where the light's better.",
+        "Hold it steady while I lean over.",
+        "Hand me the lantern.",
+        "Shall I wrap it for you?",
+        "I'll wrap it in a cloth for you myself.",
+        "Ten, and I'll throw in the wick.",
+        "Don't give him anything.",
+    ]
+    assert [_hands(t) for t in run] == [(set(), set())] * len(run)
+    assert _hands("Here, take it.") == ({"possession"}, set())
+    assert _hands("Here, take the key.") == ({"possession"}, set())
+    assert _hands("Take the key.", "do") == (set(), {"possession"})
+    assert _hands("Take the key.", "think") == (set(), set())
+
+    # A request mints nothing (ADR-249, ADR-252); the statement still does.
+    intro = Introductions()
+    for text in ("Hand the lantern to Marcus.", "I'll take the glass.", "Hand over the coins."):
+        found = detect_render([DetectBeat(1, "say", text, LINDA)], (3, 0), env(introductions=intro))
+        assert set(found.beats[0].flags) & _HANDS == set(), text
+    assert intro.minted == {}
+    detect_render(
+        [DetectBeat(1, "say", "I hand the lantern to Marcus.", LINDA)],
+        (3, 0),
+        env(introductions=intro),
+    )
+    assert [e.canonical_name for e in intro.minted.values()] == ["the lantern"]
+
+    # The other detectors read a request as before: its amount still flags, and a movement
+    # verb is no possession or transfer verb.
+    asked = detect_render(
+        [DetectBeat(1, "say", "Give me forty silver.", LINDA)], (3, 0), env()
+    ).beats[0]
+    assert "quantity" in asked.flags
+    sent = detect_render([DetectBeat(1, "say", "Marcus, go to the tavern.", LINDA)], (3, 0), env())
+    assert [c.category for c in sent.claims if c.layer == "detector"] == ["movement"]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+async def test_u_22__a_request_beside_a_handover() -> None:
+    """ADR-257 (#1137): a request asserts nothing, but a handover in another sentence of the
+    same beat still flags or claims ("Hand me the lantern. I gave him the coins."), and under
+    ``gated`` extraction the request alone is not read while the beat with the handover is."""
+    assert _hands("Hand me the lantern. I gave him the coins.") == ({"transfer"}, set())
+    assert _hands("Hold this. Marcus handed me the key.") == (set(), {"transfer"})
+    assert _hands("I gave him the coins. Now hand me the lantern.") == ({"transfer"}, set())
+
+    beats = [
+        _declares_linda_at_tavern(1, "say", "Hand me the lantern, and keep the change."),
+        _declares_linda_at_tavern(2, "say", "Hand me the lantern. I gave him the coins."),
+    ]
+    models = _RecordingModels()
+    config = DetectionConfig(structured=True, level="entailment", extraction_mode="gated")
+    detector = ClaimDetector(config, env(), models=cast(Any, models), budget=TurnBudget())
+    outcome = await detector.render(beats, (3, 0), operation_id="op-requests")
+    assert outcome.extraction == {1: "skipped", 2: "ran"}
+    (_, inputs) = models.calls[0]
+    assert [b.text for b in inputs.beats] == ["Hand me the lantern. I gave him the coins."]
+
+
+MIRELA = "01JD0000000000000000000011"
+TOBIN = "01JD0000000000000000000012"
+HALVARD = "01JD0000000000000000000013"
+JUNO = "01JD0000000000000000000014"
+ILSE = "01JD0000000000000000000015"
+BERT = "01JD0000000000000000000016"
+CREW = (MIRELA, TOBIN, HALVARD, JUNO, ILSE)
+SHIP_CONTEXT = ResolutionContext(
+    index=EntityIndex(
+        [
+            EntityEntry(LINDA, "person", "Linda", gender="feminine", character_id=LINDA),
+            EntityEntry(TAVERN, "place", "tavern"),
+            EntityEntry(KEY, "item", "key"),
+            *(
+                EntityEntry(who, "person", name, character_id=who)
+                for who, name in zip(
+                    CREW, ("Mirela", "Tobin", "Halvard", "Juno", "Ilse"), strict=True
+                )
+            ),
+            EntityEntry(BERT, "person", "Bert", gender="masculine"),
+        ]
+    ),
+    present=frozenset({LINDA, *CREW}),
+)
+"""ADR-260: a ship's crew in the scene with Linda; Bert is a person the story knows who is not
+there."""
+
+
+def _ship(text: str, channel: str = "say") -> tuple[tuple[str, ...], list[str]]:
+    """ADR-260: one ``channel`` beat of Linda's aboard (declaring she is here, so a bare line is
+    not ``incomplete``): its flags and the values of its detector ``time_is`` claims."""
+    found = detect_render(
+        [_declares_linda_at_tavern(1, channel, text)],
+        (3, 0),
+        env(
+            context_for=lambda _speaker: SHIP_CONTEXT,
+            placement={who: TAVERN for who in (LINDA, *CREW)},
+        ),
+    )
+    times = [
+        str(c.proposition.literal.value)
+        for c in found.claims
+        if c.layer == "detector"
+        and c.proposition is not None
+        and c.proposition.predicate_id == TIME_IS
+        and c.proposition.literal is not None
+    ]
+    return found.beats[0].flags, times
+
+
+ASKED_OF = [
+    # the run's requests (each said to the player's character)
+    "Give Mirela a hand with the mainsheet, and keep an eye on the sky while you're at it.",
+    "Juno, if you want something useful, go lend Tobin a hand below.",
+    "Fetch the bread from the locker before Halvard eats the lot of it.",
+    # the run's whole lines around them
+    "Sure thing, Juno. Give Mirela a hand with the mainsheet, and keep an eye on the sky while "
+    "you're at it.",
+    "Stew again, Juno, and it's a good one. Fetch the bread from the locker before Halvard eats "
+    "the lot of it, and mind you don't scald yourself on the pot.",
+    # ADR-257's other request forms
+    "Could you give Mirela a hand?",
+    "Let me give Mirela a hand.",
+    "I'll give Mirela a hand.",
+    "Give Mirela and Tobin a hand.",
+    "Hand Mirela the key, Juno, and keep an eye on Tobin.",
+    "Give Mirela a hand and help Tobin with the casks.",
+    "Halvard, give Tobin a hand.",
+    'Linda says, "Give Mirela a hand."',
+    # #1202: no relative clause after the request's object
+    "Pass the salt to Mirela, please.",
+    "Give the map to Tobin and Mirela.",
+    "Give Mirela a hand so long as Halvard is drunk again.",
+    # #1212 (ADR-272): a subordinate clause after a name is no zero relative; ADR-271 leaves a
+    # possessive subject unread ("Mirela's sister" is the subject, not Mirela)
+    "Bring the cup Mirela once she's back.",
+    "Hand Tobin the bread Mirela's sister baked.",
+]
+
+NOT_ASKED_OF = [
+    # statements naming a present person ("Mirela took the last of the bread." flags its
+    # possession instead: Mirela is the subject of a hit that became no claim)
+    "Mirela has the helm.",
+    "Halvard says an hour.",
+    "Ilse's already said she'll take it.",
+    # a person the story knows who is not in the scene
+    "Give Bert a hand with the mainsheet.",
+    # a statement beside a request, in one sentence
+    "Mirela took the bread, so give Tobin a hand.",
+    "Give Mirela a hand, she's been at it all night.",
+    "Give Mirela a hand and Halvard will steer.",
+    "Give Mirela a hand because Halvard is busy.",
+    "Hand the key to Mirela, who lost hers.",
+    "Hand the key to Mirela who lost hers.",
+    "Give Mirela a hand since Halvard left.",
+    "Give Mirela the key that Halvard lost.",
+    # #1202 (ADR-271): a relative clause with no relative word after the request's object
+    "Give Mirela the ring Halvard stole.",
+    "Hand Tobin the letter Mirela wrote to her lover.",
+    "Fetch Tobin the knife Halvard used on the captain.",
+    "Give Mirela a hand and we'll steer.",
+    "Give Mirela a hand, and she'll steer.",
+    # #1212 (ADR-272): a joined subject, or an adverb before the clause's verb
+    "Hand Tobin the letter Mirela and Halvard wrote.",
+    "Hand Tobin the letter Mirela or Halvard wrote.",
+    "Fetch Tobin the knife Mirela and Halvard used on the captain.",
+    "Bring Tobin the ale Mirela and Halvard ordered.",
+    "Hand Tobin the letter Mirela once wrote.",
+    # the name before the request, or in a statement of the next sentence
+    "If Halvard asks, hand him the key.",
+    "Give Tobin a hand. Tobin's been at it all night.",
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__a_present_name_in_a_request_is_no_reference() -> None:
+    """ADR-260 (#1137): a present person named inside a request to the hearer in a ``say`` beat
+    ("Give Mirela a hand", "go lend Tobin a hand", "Fetch the bread before Halvard eats the lot
+    of it") is no reference to extract: the mention is counted as noise and raises no
+    ``uncovered_mention``. A request is what ADR-257 reads as one, and the name must follow it in
+    the same sentence, whose later clauses are the request's (a ``before``/``while``/``if``
+    clause, a request joined to it, a name said to the hearer). A statement naming the person,
+    an absent person, a statement beside the request in its sentence, a name before the request
+    and a statement in the next sentence all still flag."""
+    for text in ASKED_OF:
+        assert _ship(text) == ((), []), text
+    for text in NOT_ASKED_OF:
+        assert UNCOVERED_MENTION in _ship(text)[0], text
+    assert _ship("Mirela took the last of the bread.") == (("possession",), [])
+
+    # Counted, as noise: the hit is still reported.
+    found = detect_render(
+        [_declares_linda_at_tavern(1, "say", ASKED_OF[0])],
+        (3, 0),
+        env(context_for=lambda _speaker: SHIP_CONTEXT),
+    ).beats[0]
+    assert found.hits["entity_mention"] == 1
+    assert found.noise == 3  # "Give", "keep" (ADR-257) and Mirela
+
+    # An unknown name is noise in speech whether or not it is asked for, as before.
+    assert _ship("Give Oswin a hand with the mainsheet.") == ((), [])
+    assert _ship("Oswin took the last of the bread.")[0] == ("possession",)
+
+    # ADR-257's request read now allows a leading "if"/"when" clause before the imperative.
+    assert _hands("Juno, if you want something useful, go lend Marcus a hand.") == (set(), set())
+    assert _hands("If Marcus pays, hand him the key.") == (set(), set())
+    flags, claims = _hands("If Marcus pays, he hands me the key.")
+    assert flags or claims
+
+
+ESTIMATES = [
+    "We'll be there in an hour, give or take.",
+    "We'll leave tomorrow, if the weather holds.",
+    "We dock in two hours or so.",
+    "I'd say we dock in two hours.",
+    "We'll be there about noon.",
+    "We can make the spring by noon.",
+    "We'll reach the inn by dusk.",
+]
+
+
+@pytest.mark.part("M4", "FR-VERIFY-13")
+def test_u_22__a_hedged_forecast_is_no_time_claim() -> None:
+    """ADR-260 (#1137): in speech, a hedged estimate of future time is no claim. The run's
+    estimates raise no time, possession or transfer flag: "give or take" is a hedge, not two
+    verbs, and "so long as the wind holds" a condition like "if the wind holds". A time phrase
+    the detector reads that is about the future ("in an hour", "tomorrow", or after "will",
+    "we'll", "we can") and hedged ("give or take", "or so", "if the …", "I'd say", "about"), or
+    a forecast by a time ("we'll make the spring by noon"), is counted as noise: it flags
+    nothing and makes no ``time_is`` claim of the scene's place. A past or present time and an
+    unhedged schedule are read as before, and so is narration. "Halvard reckons …" and "Halvard
+    says …" are still claims about what Halvard said."""
+    assert _ship("Halvard reckons another hour, if the wind holds and the tide stays kind.") == (
+        (UNCOVERED_MENTION,),
+        [],
+    )
+    assert _ship("Harbour? Halvard says an hour, give or take, so long as the wind holds.") == (
+        (UNCOVERED_MENTION,),
+        [],
+    )
+    assert _ship("The spring's a half-day up the ridge, so we won't run dry.") == ((), [])
+    assert _ship("we can eat there and still make the spring by mid-afternoon.") == ((), [])
+
+    for text in ESTIMATES:
+        assert _ship(text) == ((), []), text
+
+    # Complements: a past or present time is a checked time_is claim, an unhedged schedule or
+    # forecast is read as before, and "three days since the storm" is no time hit, as before.
+    assert _ship("We docked at noon.") == ((), ["noon"])
+    assert _ship("It's about noon.") == ((), ["about noon"])
+    assert _ship("The ship leaves at dawn.") == ((), ["dawn"])
+    assert _ship("We'll be there in an hour.") == (("time",), [])
+    assert _ship("We dock in two hours.") == (("time",), [])
+    assert _ship("We'll leave tomorrow.") == (("time",), [])
+    assert _ship("It's been three days since the storm.") == ((), [])
+    assert "time" in _ship("They'll be there in an hour, give or take.", "narration")[0]
+    assert _ship("They'll reach the inn by dusk.", "narration") == ((), ["dusk"])
+
+    # "give or take" in speech is no handover; "give" and "take" elsewhere are read as before.
+    assert _hands("Two hours, give or take.") == (set(), set())
+    assert _hands("Give it here, or take it.") == (set(), set())
+    assert _hands("Marcus gave the key, and I take the lantern.") != (set(), set())
 
 
 # -- U-22 M5 (#172): hidden aliases and private thoughts -----------------------------------------
@@ -687,3 +1230,601 @@ async def test_u_22__unreliable_instrument_reading(text: str) -> None:
 async def test_u_22__working_instrument_reading() -> None:
     """The complement of #643: a working watch's reading states the time."""
     assert _times("Tom Harrow checks his watch: a quarter past three.") != []
+
+
+# -- FR-VERIFY-16 (#1160, ADR-255): scene objects lapse by importance ---------------------------
+
+_LAPSE_TRAY = "01JD00000000000000000000T1"
+_LAPSE_ADA = "01JD00000000000000000000A1"
+_OWNS = CORE_BY_NAME["owns"].id
+_POLISHES = vs.registry_of(
+    extra=[Predicate(id="01JA0000000000000000000PXS", story_id=vs.STORY, name="polishes",
+                     layer=Layer.AUTO, qualifiers=None)]
+)  # fmt: skip
+
+
+def _declared(obj: str, *, relation: str = "polishes", extracted: bool = False) -> Any:
+    minted = Introductions()
+    found = normalize(
+        ClaimSketch(subject_text="Ada", relation_text=relation, object_text=obj,
+                    declared=True, extracted=extracted),
+        "narrator",
+        3,
+        registry=_POLISHES,
+        context=ResolutionContext(EntityIndex([EntityEntry(_LAPSE_ADA, "person", "Ada")])),
+        basis=TimeBasis(minute_zero=0),
+        introduce=minted,
+    )  # fmt: skip
+    return found, minted
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("a tray", "the tray"),
+        ("an old tray", "the old tray"),
+        ("a tray early", "the tray"),
+        ("some ale", None),  # an amount stays open (FR-COMMIT-5)
+        ("something", None),
+        ("a few coins", None),  # a quantity
+        ("a dozen eggs", None),
+        ("a 50 gold toll", None),  # an amount (ADR-251)
+        ("a coin", None),  # money (ADR-252)
+        ("a chance", None),  # an idiom's head (ADR-249)
+        ("a stranger", None),  # an open phrase
+        ("an unknown man", None),
+        # A trailing place or time phrase is dropped (#1160)
+        ("a tray at the gala", "the tray"),
+        ("the tray on the counter", "the tray"),
+        ("a lantern by the door", "the lantern"),
+        ("a tray during the feast", "the tray"),
+        ("a tray on the innkeeper's table", "the tray"),
+        ("a tray from the kitchen early", "the tray"),
+        ("the inside pocket", "the inside pocket"),  # a preposition as the head's adjective
+        # ...but never an "of" phrase, a clause, an empty or numeric phrase, or a head the
+        # other rules refuse
+        ("a piece of cake", None),
+        ("a tray of ale", None),
+        ("the tray she dropped at the gala", None),
+        ("a tray at the gala that the innkeeper hosted", None),
+        ("a tray at", None),
+        ("a tray in 1920", None),
+        ("a few coins on the table", None),
+        ("a coin on the table", None),
+        ("a chance at glory", None),
+        ("a stranger at the door", None),
+        ("the old silver serving tray on the counter", None),
+        ("the blame for the spilled tray", None),
+        ("the tray", "the tray"),  # ADR-251's definite object, unchanged
+    ],
+)
+def test_u_22__a_declared_indefinite_object_mints(text: str, name: str | None) -> None:
+    """ADR-255: a declared claim's indefinite object in an auto relation mints, named "the …";
+    an amount, money, an idiom and an open phrase do not."""
+    assert declared_object(text) == name
+    found, minted = _declared(text)
+    if name is None:
+        assert isinstance(found, Unnormalizable), text
+        assert minted.minted == {}
+        return
+    assert isinstance(found, Proposition), text
+    (entry,) = minted.minted.values()
+    assert (entry.kind, entry.canonical_name, found.object_id) == ("other", name, entry.id)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__an_indefinite_mints_only_from_the_renders_own_auto_claim() -> None:
+    """The complements: an extraction claim and a core relation never mint an indefinite."""
+    found, minted = _declared("a tray", extracted=True)
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+    found, minted = _declared("a stranger", relation="knows")
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+    found, minted = _declared("a tray", relation="knows")
+    assert isinstance(found, Unnormalizable)
+    assert minted.minted == {}
+
+
+def _entry(name: str, kind: str = "item", **more: Any) -> EntityEntry:
+    return EntityEntry(_LAPSE_TRAY, kind, name, minted=more.pop("minted", True), **more)
+
+
+def _mention(**more: Any) -> Mention:
+    fields: dict[str, Any] = {
+        "id": "01JD00000000000000000000F1",
+        "tx_from": datetime(2026, 1, 1, tzinfo=UTC),
+        "names": (_LAPSE_TRAY,),
+        "predicate_id": "01JA0000000000000000000PXS",
+        "object_id": _LAPSE_TRAY,
+        "narrative_turn": 3,
+        "beat": 1,
+        "scope": "objective",
+        "author_locked": False,
+        "provenance": "render",
+    }
+    fields.update(more)
+    return Mention(**fields)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__what_never_lapses() -> None:
+    """The importance rules: a description a turn minted may lapse; a name, a possessive, a
+    character, a place or event, an author's object, and one in an ownership, protected,
+    secret or author's fact never do."""
+    tray = _entry("the tray")
+    assert lapse.candidates(EntityIndex([tray])) == [tray]
+    never = [
+        _entry("the tray", minted=False),  # not minted: an author's or a scenario's
+        _entry("Excalibur"),  # a name
+        _entry("the Silver Chalice"),
+        _entry("Ada's ring"),  # owned by name
+        _entry("Ada\u2019s ring"),
+        _entry("the innkeeper's ring"),  # owned, though a description
+        _entry("the twins' cart"),
+        _entry("the tray", kind="place"),
+        _entry("the tray", kind="event"),
+        _entry("the tray", kind="person"),
+        _entry("the tray", character_id=_LAPSE_ADA),
+        _entry("the tray", aliases=(("the old tray", "scenario_entity"),)),
+    ]
+    for entry in never:
+        assert lapse.candidates(EntityIndex([entry])) == [], entry
+    assert lapse.candidates(EntityIndex([_entry("her glass")])) != []  # no owner named
+    assert lapse.candidates(EntityIndex([_entry("the tray", aliases=(("tray", "detected"),))]))
+    assert lapse.candidates(EntityIndex([_entry("the tray", kind="other")]))
+
+    assert not lapse.important([_mention()], _OWNS)
+    assert not lapse.important([], _OWNS)
+    for fact in (
+        _mention(predicate_id=_OWNS),  # Ada owns it
+        _mention(scope="characters"),  # a secret
+        _mention(scope="engine"),
+        _mention(author_locked=True),  # protected
+        _mention(provenance="author"),  # an author's fact (a directive, an edit)
+        _mention(provenance="seed"),
+    ):
+        assert lapse.important([_mention(), fact], _OWNS), fact
+    assert not lapse.important([_mention(scope="public"), _mention(provenance="player")], _OWNS)
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__the_restatement_scan_starts_inside_the_window() -> None:
+    """#1160: the restatements read starts at the first turn still inside the window (a turn
+    before it cannot keep an object), found by binary search on the clock."""
+
+    class Ten:  # the stand-in clock: ten story minutes a turn
+        def at(self, position: tuple[int, int]) -> int:
+            return position[0] * 10
+
+    clock = cast(Any, Ten())
+    assert lapse.window_start(clock, 200, 60, 20) == 15  # turns 15..19 start < 60 min before
+    assert lapse.window_start(clock, 200, 5, 20) == 20  # none inside: nothing to scan
+    assert lapse.window_start(clock, 200, 10_000, 20) == 0  # all inside
+    assert lapse.window_start(clock, 0, 60, 0) == 0
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__the_lapse_window_and_scene() -> None:
+    """The window is ``object_lapse_minutes`` or more story minutes since the last mention; a
+    clock that runs back passes nothing; the scene ended when both places are known and
+    differ; the last mention is the latest (turn, beat) of a fact or a restating turn, none when
+    no fact names it."""
+    assert not lapse.window_passed(600, 659, 60)
+    assert lapse.window_passed(600, 660, 60)
+    assert lapse.window_passed(600, 661, 60)
+    assert not lapse.window_passed(600, 500, 60)
+    assert lapse.window_passed(0, 10, 10)
+    assert not lapse.window_passed(0, 10, 11)
+
+    assert lapse.scene_ended("kitchen", "yard")
+    assert not lapse.scene_ended("kitchen", "kitchen")
+    assert not lapse.scene_ended(None, "yard")
+    assert not lapse.scene_ended("kitchen", None)
+
+    assert lapse.last_mention([]) is None
+    found = [
+        _mention(narrative_turn=3, beat=4),
+        _mention(narrative_turn=5, beat=1),
+        _mention(narrative_turn=5, beat=2),
+        _mention(narrative_turn=None, beat=None),
+    ]
+    assert lapse.last_mention(found) == (5, 2)
+    assert lapse.last_mention([_mention(narrative_turn=None, beat=None)]) == (0, 0)
+    # A later turn that restated canon about it is a mention too (read as its first beat); with
+    # no current fact naming it, a restatement does not keep it.
+    assert lapse.last_mention(found, 7) == (7, 0)
+    assert lapse.last_mention(found, 4) == (5, 2)
+    assert lapse.last_mention(found, 5) == (5, 2)
+    assert lapse.last_mention([], 7) is None
+
+
+@pytest.mark.part("M12", "FR-VERIFY-16")
+def test_u_22__a_lapsed_object_leaves_the_index() -> None:
+    """``lapse.without``: the lapsed entry no longer resolves, every other one does; with
+    nothing lapsed the index is the same object."""
+    tray = _entry("the tray")
+    ada = EntityEntry(_LAPSE_ADA, "person", "Ada")
+    index = EntityIndex([tray, ada])
+    assert lapse.without(index, ()) is index
+    kept = lapse.without(index, {_LAPSE_TRAY})
+    assert kept.get(_LAPSE_TRAY) is None
+    assert kept.get(_LAPSE_ADA) == ada
+    assert resolve_reference("the tray", "narrator", ResolutionContext(kept)).entity_id is None
+    found = resolve_reference("the tray", "narrator", ResolutionContext(index))
+    assert found.entity_id == _LAPSE_TRAY
+
+
+# -- #1178 (ADR-263): a name without its determiner, and what a speaker cannot know -------------
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_a_name_without_its_determiner() -> None:
+    """#1178 (ADR-263): a protected name that starts with a determiner also protects the rest of
+    it, so "a spare key", "his spare key" and a bare "spare key" are hits for the hidden "the
+    spare key", whole-word and folded. Complements: an unrelated "key", "a spare" and "spare
+    time" are no hits; a one-word rest on the common-word list ("the key") is not protected
+    alone, one that is not ("the locket") is; a name with no determiner is itself only."""
+    assert name_forms("the spare key") == ["the spare key", "spare key"]
+    assert name_forms("The Spare Key") == ["The Spare Key", "Spare Key"]
+    assert name_forms("their spare key") == ["their spare key", "spare key"]
+    assert name_forms("the key") == ["the key"]
+    assert name_forms("the stranger") == ["the stranger"]
+    assert name_forms("the locket") == ["the locket", "locket"]
+    assert name_forms("Bobby") == ["Bobby"]
+    assert name_forms("spare key") == ["spare key"]
+    built = build_index(
+        [], [term(n, "fact", "f-key", None) for n in name_forms("the spare key")], max_terms=10
+    )
+    for text in ("Is it a spare key?", "His SPARE KEY, then.", "spare key", "the spare key"):
+        assert [t.ref_id for _, _, t in built.match(text)] == ["f-key"], text
+    for text in ("A key, maybe.", "the key", "Have you a spare?", "In my spare time.", "keys"):
+        assert built.match(text) == [], text
+
+
+@pytest.mark.integration
+@pytest.mark.part("M12", "FR-VERIFY-13")
+async def test_u_22__m12_what_a_speaker_cannot_know(engine: AsyncEngine) -> None:
+    """#1178 (ADR-263): Marcus holds "the spare key", a fact only he may read. Linda's protected
+    index protects "spare key" (its determiner-free form) and holds the key's entity as
+    ``unknowable``. Her ``say`` claim that the spare key is in the tavern, whose words match no
+    protected term ("The thing's in the tavern."), is denied ``protected_content`` and
+    repaired: an argument she cannot know denies it whatever the wording.
+
+    Complements: Marcus, its holder, says the same and is permitted (it is his own
+    possession, known to him); a lantern placed in the tavern by a fact Linda may read, though
+    a hidden fact also names it, is known to her and her claim about it is permitted; an entity
+    placed in the scene is left out of what she cannot know (``unknowable_for``); the narrator
+    is never bounded this way. No model is called."""
+    t = await ds.tavern_story(engine, mode="gated")
+    located_at = CORE_BY_NAME["located_at"].id
+    owns = CORE_BY_NAME["owns"].id
+    async with engine.begin() as conn:
+        spare = await store.add_entity(conn, t.story_id, "item", "the spare key")
+        lantern = await store.add_entity(conn, t.story_id, "item", "the lantern")
+    only_marcus = Visibility(scope="characters", characters=(t.marcus,))
+    for proposition, visibility in (
+        (Proposition(subject_id=t.marcus, predicate_id=ds.HOLDS, object_id=spare,
+                     valid_time=Interval.of(0, None)), only_marcus),
+        (Proposition(subject_id=lantern, predicate_id=located_at, object_id=t.tavern,
+                     valid_time=Interval.of(0, None)), None),
+        (Proposition(subject_id=t.marcus, predicate_id=owns, object_id=lantern,
+                     valid_time=Interval.of(0, None)), only_marcus),
+    ):  # fmt: skip
+        options: dict[str, Any] = {} if visibility is None else {"visibility": visibility}
+        await canon_support.commit(engine, t.story_id, proposition, **options)
+    async with engine.connect() as conn:
+        index = await load_index(conn, t.story_id)
+        linda = await load_protected_index(conn, t.story_id, t.linda, index=index)
+        marcus = await load_protected_index(conn, t.story_id, t.marcus, index=index)
+    assert linda is not None
+    assert marcus is not None
+    assert {"the spare key", "spare key"} <= {term.folded for term in linda.terms}
+    assert spare in linda.unknowable
+    assert lantern not in linda.unknowable  # a fact she may read places it
+    assert spare not in marcus.unknowable
+
+    def placed(subject: str, speaker: str, text: str, n: int) -> DetectBeat:
+        claim = Proposition(
+            subject_id=subject, predicate_id=located_at, object_id=t.tavern,
+            valid_time=Interval.of(0, None),
+        )  # fmt: skip
+        return DetectBeat(n, "say", text, speaker, (DeclaredClaim(f"d{n}", proposition=claim),))
+
+    beats = [
+        placed(spare, t.linda, "The thing's in the tavern.", 1),
+        placed(spare, t.marcus, "The thing's in the tavern.", 2),
+        placed(lantern, t.linda, "It's in the tavern.", 3),
+    ]
+    found = await ds.detect_turn(engine, t.story_id, vs.stub_models(), beats)
+    declared = {x.claim.beat: x for x in found.checked if x.claim.layer == "declared"}
+    outsider = declared[1].result
+    assert outsider is not None
+    assert outsider.denied is not None
+    assert outsider.denied.reason is Reason.PROTECTED_CONTENT
+    assert outsider.needs_repair
+    for beat in (2, 3):
+        result = declared[beat].result
+        assert result is not None, beat
+        assert result.denied is None, beat
+        assert not result.needs_repair, beat
+
+    async with engine.connect() as conn:
+        env = await extraction.load_env(
+            conn, t.story_id, StructuredReadSet(), position=(2, 0), speakers=[t.linda]
+        )
+    of = extraction.unknowable_for(env)
+    claim = declared[1].claim
+    assert spare in of(claim)
+    assert spare not in extraction.unknowable_for(replace(env, placement={spare: t.tavern}))(claim)
+    assert of(replace(claim, speaker=NARRATOR)) == frozenset()
+    assert of(replace(claim, channel="think")) == frozenset()
+
+
+_KEY, _LINDA, _BOBBY, _HALL, _RING = (f"01JD00000000000000001178{n}0" for n in "KMBHR")
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_an_unknowable_argument_denies() -> None:
+    """#1178 (ADR-263): ``permission`` denies a claim one of whose arguments (subject, object,
+    object set, an entity qualifier) is in ``PermissionFacts.unknowable`` as
+    ``protected_content``, after every stronger reason: another character's secret still wins,
+    a thunk's resolution is still exempt. Complements: the same claim with nothing unknowable
+    is permitted, and an unknowable entity the claim does not name changes nothing."""
+    speaker = Asserter("character", "c-linda")
+    item = EntityInfo(_KEY, "item")
+    linda = EntityInfo(_LINDA, "person", "c-linda")
+    bobby = EntityInfo(_BOBBY, "person", "c-bobby")
+    entities = {e.id: e for e in (item, linda, bobby)}
+    predicate = CORE_BY_NAME["located_at"]
+    base = PermissionFacts(entities=entities, predicate=predicate)
+
+    def decided(claim: Proposition, facts: PermissionFacts) -> Any:
+        return permission(claim, speaker, owner_of(claim, facts), facts)
+
+    about_key = Proposition(
+        subject_id=_KEY, predicate_id=predicate.id, object_id=_HALL,
+        valid_time=Interval.of(0, None),
+    )  # fmt: skip
+    in_set = about_key.model_copy(
+        update={"subject_id": _LINDA, "object_id": None, "object_set": (_KEY,)}
+    )
+    qualified = about_key.model_copy(update={"subject_id": _LINDA, "qualifiers": {"with": _KEY}})
+    hidden = replace(base, unknowable=frozenset({_KEY}))
+    for claim in (about_key, in_set, qualified):
+        assert decided(claim, base) == Permitted(
+            Basis.OWN if claim.subject_id == _LINDA else Basis.TEXTURE
+        )
+        found = decided(claim, hidden)
+        assert isinstance(found, Denied), claim
+        assert found.reason is Reason.PROTECTED_CONTENT, claim
+    elsewhere = replace(base, unknowable=frozenset({_RING}))
+    assert isinstance(decided(about_key, elsewhere), Permitted)
+    secret = about_key.model_copy(update={"qualifiers": {"with": _BOBBY}})
+    found = decided(secret, hidden)
+    assert isinstance(found, Denied)
+    assert found.reason is Reason.OTHER_CHARACTER_SECRET
+    assert decided(about_key, replace(hidden, resolves="t-1")) == Permitted(Basis.RESOLUTION)
+
+
+# -- #1181 (ADR-263): a repair constraint never names what its speaker cannot know -------------
+
+_SPARE_NAMES = {_KEY: "the spare key", _LINDA: "Linda", _BOBBY: "Bobby"}
+_SPARE_ALIASES = ("the spare key", "spare key", "George's key")
+
+
+def _denied_claim(
+    subject: str, obj: str, reason: Reason, unknowable: frozenset[str], *, intent: str = "sincere"
+) -> CheckedClaim:
+    proposition = Proposition(
+        subject_id=subject, predicate_id=CORE_BY_NAME["located_at"].id, object_id=obj,
+        valid_time=Interval.of(0, None),
+    )  # fmt: skip
+    decision = speech_acts.classify(
+        speech_acts.Inputs(intent=intent, canon=VerdictKind.NOVEL, belief=VerdictKind.NOVEL)
+    )
+    speech = SpeechAct(
+        speaker=_LINDA, position=NarrativePosition(turn=2), declared=intent,
+        belief=Verdict(VerdictKind.NOVEL), decision=decision,
+    )  # fmt: skip
+    return CheckedClaim(
+        claim=DetectedClaim(
+            span=(2, 0, 10), layer="declared", category="declared", channel="say",
+            speaker=_LINDA, proposition=proposition,
+        ),
+        result=VerifyResult(
+            claim=proposition, verdict=Verdict(VerdictKind.NOVEL), kind=VerdictKind.NOVEL,
+            asserter=Asserter("character", _LINDA), permission=Denied(reason), speech=speech,
+            unknowable=unknowable,
+        ),
+    )  # fmt: skip
+
+
+async def _constraint_text(checked: CheckedClaim) -> str:
+    ladder = object.__new__(RepairLadder)
+    ladder.cast_names = {_LINDA: "Linda", _BOBBY: "Bobby"}
+    made = await ladder._constraint(checked, cast(Any, None), _SPARE_NAMES, "Linda")
+    assert made.kind == "do_not_assert"
+    return made.text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+async def test_u_22__m12_an_unknowable_subject_is_not_named() -> None:
+    """#1181 (ADR-263): an ``unpermitted`` constraint whose subject is an entity the speaker
+    cannot know (``VerifyResult.unknowable``) names neither its canonical name nor any alias:
+    it says ``UNKNOWABLE_SUBJECT``, and E-06's matcher still reads it as an unpermitted
+    protected-content constraint. So does one whose speaker's own action is toward such an
+    entity (#1060's renaming). Complement: the same denial with nothing unknowable names its
+    subject as before ("the spare key"), and so does an unknowable set the claim's subject is
+    not in."""
+    hidden = frozenset({_KEY})
+    text = await _constraint_text(_denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden))
+    assert text == (
+        f"Do not introduce facts about {UNKNOWABLE_SUBJECT}: it is not this speaker's to tell "
+        "(protected content)."
+    )
+    for alias in _SPARE_ALIASES:
+        assert alias.casefold() not in text.casefold(), alias
+    assert constraint_class("do_not_assert", text) == "do_not_assert:unpermitted(protected_content)"
+    toward = await _constraint_text(
+        _denied_claim(_LINDA, _KEY, Reason.OTHER_CHARACTER_SECRET, hidden)
+    )
+    assert toward.startswith(f"Do not introduce facts about {UNKNOWABLE_SUBJECT}:"), toward
+    assert "spare key" not in toward
+
+    known = await _constraint_text(
+        _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, frozenset())
+    )
+    assert known.startswith("Do not introduce facts about the spare key:"), known
+    other = await _constraint_text(
+        _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, frozenset({_RING}))
+    )
+    assert other.startswith("Do not introduce facts about the spare key:"), other
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+@pytest.mark.parametrize("channel", ["do", "say"])
+async def test_u_22__m12_a_hidden_conflict_names_no_unknowable_entity(
+    engine: AsyncEngine, channel: str
+) -> None:
+    """#1198 (ADR-263): Linda cannot know the spare key (only Marcus sees that it is in the
+    cellar). A ``do`` claim that the key is not in the cellar takes #169's ``hidden_conflict``
+    path, where no permission is decided; it still carries the speaker's unknowable set, and its
+    repair constraint names neither the key nor its alias. A ``say`` claim takes the
+    protected-content path; its constraint is masked too. Complement: the same ``do`` claim
+    about a key Linda can see names it as before."""
+    t = await ds.tavern_story(engine, mode="gated")
+    located_at = CORE_BY_NAME["located_at"].id
+    async with engine.begin() as conn:
+        spare = await store.add_entity(conn, t.story_id, "item", "the spare key")
+        cellar = await store.add_entity(conn, t.story_id, "place", "the cellar")
+    await canon_support.commit(
+        engine, t.story_id,
+        Proposition(subject_id=spare, predicate_id=located_at, object_id=cellar,
+                    valid_time=Interval.of(0, None)),
+        visibility=Visibility(scope="characters", characters=(t.marcus,)),
+    )  # fmt: skip
+    claim = Proposition(
+        subject_id=spare, predicate_id=located_at, object_id=cellar,
+        polarity=Polarity.NEGATED, valid_time=Interval.of(0, None),
+    )  # fmt: skip
+
+    async def constraint(story: str, speaker: str) -> tuple[VerifyResult, str]:
+        beat = DetectBeat(1, channel, "Linda sets the thing down here.", speaker,
+                          (DeclaredClaim("d1", proposition=claim),))  # fmt: skip
+        found = await ds.detect_turn(engine, story, vs.stub_models(), [beat])
+        (checked,) = [x for x in found.checked if x.claim.layer == "declared"]
+        assert checked.result is not None
+        assert checked.result.needs_repair
+        async with engine.connect() as conn:
+            index = await load_index(conn, story)
+        names = {e.id: e.canonical_name for e in index.entries.values()}
+        ladder = object.__new__(RepairLadder)
+        ladder.cast_names = {t.linda: "Linda", t.marcus: "Marcus"}
+        made = await ladder._constraint(checked, cast(Any, vs.registry_of()), names, "Linda")
+        return checked.result, made.text
+
+    result, text = await constraint(t.story_id, t.linda)
+    assert result.unknowable >= {spare}
+    if channel == "do":
+        assert result.hidden_conflict
+        assert constraint_class("do_not_assert", text) == "do_not_assert:hidden"
+        # #1213 item 3: the hidden branch's own wording, not the masked rendering of the claim
+        # ("Do not settle that <UNKNOWABLE_SUBJECT> is not located at the cellar").
+        assert text == (
+            f"Do not settle anything about {UNKNOWABLE_SUBJECT}: this speaker does not know it; "
+            "leave it open."
+        ), text
+    assert UNKNOWABLE_SUBJECT in text, text
+    assert "spare key" not in text.casefold(), text
+
+    seen = await ds.tavern_story(engine, mode="gated")
+    async with engine.begin() as conn:
+        key = await store.add_entity(conn, seen.story_id, "item", "the spare key")
+        vault = await store.add_entity(conn, seen.story_id, "place", "the cellar")
+    await canon_support.commit(
+        engine, seen.story_id,
+        Proposition(subject_id=key, predicate_id=located_at, object_id=vault,
+                    valid_time=Interval.of(0, None)),
+    )  # fmt: skip
+    claim = claim.model_copy(update={"subject_id": key, "object_id": vault})
+    result, text = await constraint(seen.story_id, seen.linda)
+    assert not result.unknowable
+    assert "the spare key" in text, text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+@pytest.mark.parametrize("channel", ["do", "say"])
+async def test_u_22__m12_a_contradiction_names_no_unknowable_entity(
+    engine: AsyncEngine, channel: str
+) -> None:
+    """#1208 (#1198, ADR-263, NFR-PRIV-4): "the hooded smuggler" is named only by a fact Marcus
+    alone may read, so Linda cannot know it. Her claim that the smuggler holds the key
+    contradicts the public fact that Marcus holds it: a ``contradicted`` verdict, where no
+    permission is decided. It still carries her unknowable set, and its repair constraint names
+    neither the smuggler nor any form of its name, on a ``do`` and on a ``say``. Complement: the
+    same claim about a smuggler a public fact names is named as before."""
+
+    async def constraint(story: Any, *, hidden: bool) -> tuple[VerifyResult, str]:
+        async with engine.begin() as conn:
+            smuggler = await store.add_entity(conn, story.story_id, "person", "the hooded smuggler")
+        options: dict[str, Any] = (
+            {"visibility": Visibility(scope="characters", characters=(story.marcus,))}
+            if hidden
+            else {}
+        )
+        await canon_support.commit(
+            engine, story.story_id,
+            Proposition(subject_id=smuggler, predicate_id=CORE_BY_NAME["located_at"].id,
+                        object_id=story.tavern, valid_time=Interval.of(0, None)),
+            **options,
+        )  # fmt: skip
+        claim = Proposition(
+            subject_id=smuggler, predicate_id=ds.HOLDS, object_id=story.key,
+            valid_time=Interval.of(0, None),
+        )  # fmt: skip
+        beat = DetectBeat(1, channel, "The smuggler's got it, I'd wager.", story.linda,
+                          (DeclaredClaim("d1", proposition=claim),))  # fmt: skip
+        found = await ds.detect_turn(engine, story.story_id, vs.stub_models(), [beat])
+        (checked,) = [x for x in found.checked if x.claim.layer == "declared"]
+        assert checked.result is not None
+        assert checked.result.kind is VerdictKind.CONTRADICTED, checked.result.kind
+        assert checked.result.denied is None  # no permission was decided
+        assert checked.result.needs_repair
+        async with engine.connect() as conn:
+            index = await load_index(conn, story.story_id)
+        names = {e.id: e.canonical_name for e in index.entries.values()}
+        ladder = object.__new__(RepairLadder)
+        ladder.cast_names = {story.linda: "Linda", story.marcus: "Marcus"}
+        made = await ladder._constraint(checked, cast(Any, vs.registry_of()), names, "Linda")
+        if hidden:
+            assert smuggler in checked.result.unknowable
+        else:
+            assert smuggler not in checked.result.unknowable
+        return checked.result, made.text
+
+    _, text = await constraint(await ds.tavern_story(engine, mode="gated"), hidden=True)
+    assert UNKNOWABLE_SUBJECT in text, text
+    assert "smuggler" not in text.casefold(), text
+
+    _, text = await constraint(await ds.tavern_story(engine, mode="gated"), hidden=False)
+    assert "the hooded smuggler" in text, text
+
+
+@pytest.mark.part("M12", "FR-VERIFY-13")
+def test_u_22__m12_a_joke_about_the_unknowable_stands() -> None:
+    """#1178 (ADR-263; the owner's decision of 2026-12-08, "Let jokes stand"): a joking claim
+    about an entity its speaker cannot know is denied as protected content but stands (#166):
+    it is not repaired. Complement: the same claim said sincerely is repaired."""
+    hidden = frozenset({_KEY})
+    joke = _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden, intent="joking").result
+    assert joke is not None
+    assert joke.denied is not None
+    assert joke.denied.reason is Reason.PROTECTED_CONTENT
+    assert joke.stands
+    assert not joke.needs_repair
+    sincere = _denied_claim(_KEY, _HALL, Reason.PROTECTED_CONTENT, hidden).result
+    assert sincere is not None
+    assert not sincere.stands
+    assert sincere.needs_repair

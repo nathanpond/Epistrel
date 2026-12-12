@@ -64,7 +64,10 @@ OPERATION_DESCRIPTION = (
     "`response`. Every other operation has a null `label` and no stages."
     "\n\nA committed turn reports its final `degradation` (step codes), `model_calls`, "
     "`budget` and `elapsed_ms` once its report is written (a progressive turn's after its "
-    "settlement); they are null before that and for every other operation."
+    "settlement); they are null before that and for every other operation. A progressive "
+    "turn whose settlement was interrupted (its process stopped) reports `degradation` "
+    "with `settlement_incomplete`, and its `model_calls`, `budget` and `elapsed_ms` stay "
+    "null: they were never stored."
     "\n\nAn operation that captured a read set reports `read_set`: `keys_count` (the query "
     "keys a structured turn's verdict, precondition and blocker lookups recorded, empty "
     "results included; 0 for a Lite turn), `retrieved_count` (rows read as generation context "
@@ -77,9 +80,12 @@ OPERATION_DESCRIPTION = (
     "otherwise it is null."
     "\n\nA progressive turn (`delivery: progressive`, #1115) reports `delivered`: the parts "
     "it has delivered so far, each `{character_id, beats, message_part, timeline_revision}` "
-    "(a speaker stage's beats for the read's viewpoint, or the turn's own output viewpoint "
-    "when the read names none; the follow-up narrator's part, once the turn completed, has "
-    "`character_id` null), the same parts `GET /operations/{id}/stream` sends. With `wait` "
+    "(a speaker stage's beats for the read's viewpoint, or a character turn's own output "
+    "viewpoint when the read names none; the follow-up narrator's part, once the turn "
+    "completed, has `character_id` null), the same parts `GET /operations/{id}/stream` sends. "
+    "An omniscient turn's parts go only to a read naming `?viewpoint=omniscient` (FR-RESP-12: "
+    "omniscient output is never a default); a read naming no viewpoint gets `delivered: []`, "
+    "as it gets `result` null. With `wait` "
     f"({delivery.WAIT_MIN_S} to {delivery.WAIT_MAX_S} seconds) the read is a long poll: it "
     "answers as soon as the turn delivers a part after the `since_delivered`-th (default: as "
     "many as when the read began) or ends, or when the wait ends, with `delivered` set for "
@@ -180,6 +186,12 @@ class DeliveredPartBody(BaseModel):
     beats: list[ItemModel]
     message_part: str
     timeline_revision: int | None
+    continues: bool = Field(
+        default=False,
+        description="#1164 (ADR-258): true on a first speaker's second part, sent after its "
+        "early-delivered lead (`early_delivery: lead` or `stream`): the same primary continuing, "
+        "not a new speaker.",
+    )
 
     @classmethod
     def of(cls, part: delivery.Part) -> DeliveredPartBody:
@@ -188,6 +200,7 @@ class DeliveredPartBody(BaseModel):
             beats=[item_model(b) for b in part.beats],
             message_part=part.message_part,
             timeline_revision=part.timeline_revision,
+            continues=part.continues,
         )
 
 
@@ -406,8 +419,11 @@ STREAM_DESCRIPTION = (
     "delivered}`, for a turn that ended without completing, or an operation that failed). A "
     "`whole` turn sends only its ending."
     "\n\nThe viewpoint is `?viewpoint=` (`omniscient` or `character:<id>` of the story's "
-    "cast; 422 `viewpoint_unresolved` otherwise), else the turn's own output viewpoint. A part "
-    "the viewpoint perceived nothing of is not sent."
+    "cast; 422 `viewpoint_unresolved` otherwise), else a character turn's own output "
+    "viewpoint. An omniscient turn's parts are sent only when the read names "
+    "`?viewpoint=omniscient` (FR-RESP-12: omniscient output is never a default); without a "
+    "viewpoint its stream sends only its ending, as `GET /operations/{id}` returns `result` "
+    "null to a read naming none. A part the viewpoint perceived nothing of is not sent."
     "\n\nEach event's `id` is its ordinal among the turn's committed stages (speaker stage k "
     "is k, from 1; the follow-up part n + 1 of n speaker stages; the ending n + 2). Every "
     "event is read from committed storage, so reconnecting with `Last-Event-ID` sends the "

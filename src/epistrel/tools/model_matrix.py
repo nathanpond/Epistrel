@@ -1137,6 +1137,10 @@ so the profile's deadline must not cut it. The override is {TURN_DEADLINE_S:g} s
 the turn renders, up to the profile's largest deadline of {MAX_DEADLINE_MS / 1000:g} s (#588), so
 a three-character row measured since #588 runs under {THREE_CHARACTER_DEADLINE_MS / 1000:g} s.
 Whether the profile's deadline fits a tier is read from the p50 / p95 against it.
+
+**Time to first delivery (P-12, NFR-PERF-9).** The reference model's paid P-12 runs are
+reported in [perf.md](perf.md#time-to-first-delivery-p-12-1130) rather than as rows here: P-12
+plays its own scenarios under the Interactive preset, not these Lite and structured turns.
 """
 
 FAILED_NOTE = """\

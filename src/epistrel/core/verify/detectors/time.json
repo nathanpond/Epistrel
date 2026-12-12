@@ -98,5 +98,54 @@
       "unwound",
       "stalled"
     ]
+  },
+  "forecasts": {
+    "description": "ADR-260 (#1137): in a say or think beat, a time phrase about the future that is hedged ('in an hour, give or take', 'tomorrow, if the weather holds') or a forecast by a time ('we'll make the spring by noon') is an estimate, not a claim: the hit is counted as noise, makes no time_is claim and flags nothing. About the future: an expression of #139's grammar whose rule is in future_rules, or a forecasts word before the phrase in its sentence. Hedged: a hedges phrase anywhere in its sentence, or a deadlines word right before the phrase after a forecasts word.",
+    "future_rules": [
+      "day_after_tomorrow",
+      "from_now",
+      "in_offset",
+      "next_month",
+      "next_week",
+      "next_year",
+      "soon",
+      "tomorrow"
+    ],
+    "forecasts": [
+      "can",
+      "could",
+      "going to",
+      "gonna",
+      "he'll",
+      "i'll",
+      "it'll",
+      "might",
+      "shall",
+      "she'll",
+      "should",
+      "they'll",
+      "we'll",
+      "will",
+      "you'll"
+    ],
+    "hedges": [
+      "about",
+      "around",
+      "give or take",
+      "i'd say",
+      "if the",
+      "maybe",
+      "might",
+      "or so",
+      "reckon",
+      "reckoned",
+      "reckons",
+      "roughly",
+      "should",
+      "so long as"
+    ],
+    "deadlines": [
+      "by"
+    ]
   }
 }

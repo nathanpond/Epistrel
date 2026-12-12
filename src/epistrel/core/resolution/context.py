@@ -78,6 +78,7 @@ async def load_index(conn: AsyncConnection, story_id: str) -> EntityIndex:
             descriptors=tuple(r.descriptors or ()),
             character_id=None if r.character_id is None else str(r.character_id),
             aliases=tuple(aliases.get(str(r.id), ())),
+            minted=bool(r.minted),
         )
         for r in rows
     )

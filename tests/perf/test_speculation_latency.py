@@ -8,6 +8,9 @@ line of its own so no primary's beats are repaired and every speculation can be 
 stub sleeps on every call. The **gap** is the time from one primary's settle to the next one's,
 averaged over the measured turns; under ``off`` it is the earlier primary's check and repair
 plus the next one's render, under ``on`` the next one's render already ran during that check.
+The earlier primaries' lines name another present character no claim covers, so their checks
+make an extraction call (ADR-248, ADR-250; asserted): a line whose check is engine work alone
+leaves speculation nothing to overlap (round 27's finding, #1137).
 The report goes to ``build/perf/stub_latency_speculation.{json,md}``. PR CI runs it in the
 ``scenario-perf`` shard (``perf_smoke``) at ``DEFAULT_TURNS`` turns and ``STUB_LATENCY_S``; a
 local run asks for more:
@@ -15,9 +18,14 @@ local run asks for more:
     EPISTREL_TEST_LATENCY_TURNS=8 EPISTREL_TEST_LATENCY_STUB_S=1.5 \\
         uv run pytest tests/perf/test_speculation_latency.py -s
 
-The comparison is relative (the same host and stub), never a wall-clock bound. Asserted: under
-``on`` every speculation started is adopted, the mean gap is below ``off``'s, and the turns
-make the same render calls (complement: ``off`` starts no speculation).
+The gaps are reported, not asserted (#1190): on the stub speculation narrows the mean gap by
+about 5-10 % (``docs/perf.md``), inside a shared runner's run-to-run noise (one CI run measured
+one speaker's gap 900 ms wider under ``on``), so a strict ``on < off``, a median over a few
+turns or a margin either flakes or admits a regression. What is asserted is the mechanism,
+which load does not change: under ``on`` each turn starts a speculation for every later primary
+and adopts every one, the earlier checks make the model call it overlaps, and the turns make
+the same render calls (complement: ``off`` starts no speculation). NFR-PERF-9 is judged by P-12
+on the reference model, not here.
 """
 
 from __future__ import annotations
@@ -49,8 +57,11 @@ STUB_LATENCY_S = 1.0
 PRIMARIES = 3
 PROFILE = "interactive"
 LINES = {
-    "Ada": "I was by the fountain all evening.",
-    "Brann": "Ask the steward, not me.",
+    # The earlier primaries name another present character that no claim covers, so each check
+    # makes an extraction call (ADR-248, ADR-250) for the next render to overlap; the stub's
+    # extraction finds nothing, so nothing is repaired and the speculation is adopted.
+    "Ada": "Ask Corin, he was by the fountain all evening.",
+    "Brann": "Ask Ada, not me.",
     "Corin": "Someone moved the portrait before midnight.",
 }
 
@@ -89,6 +100,7 @@ async def _measure(
     walls: list[float] = []
     reports: list[dict[str, Any]] = []
     renders: list[int] = []
+    extractions: list[int] = []
     _lines(stub)
     await sl.play(client, scenario)  # warm-up
     with progressive.observe_settles(observe):
@@ -102,6 +114,7 @@ async def _measure(
             (times,) = settles.values()
             gaps.append([(b - a) * 1000 for a, b in pairwise(times)])
             renders.append(sl.renders(stub))
+            extractions.append(sum(1 for c in stub.calls if c.purpose == "extraction_backstop"))
             reports.append((await turn_report(engine, scenario.story_id))["multi"])
     return {
         "speculate": speculate,
@@ -112,6 +125,7 @@ async def _measure(
         },
         "wall_ms": {"mean": round(mean(walls), 1)},
         "renders_per_turn": round(mean(renders), 2),
+        "extractions": extractions,
         "speculation": [r.get("speculation") for r in reports],
     }
 
@@ -155,4 +169,6 @@ async def test_speculation_narrows_the_gap_between_speakers(
         assert report["started"] == PRIMARIES - 1, report
         assert report["adopted"] == report["started"], report
     assert on["renders_per_turn"] == off["renders_per_turn"] == PRIMARIES
-    assert on["gap_ms"]["mean"] < off["gap_ms"]["mean"], (off["gap_ms"], on["gap_ms"])
+    # The premise: every earlier primary's check makes a model call the next render can overlap.
+    assert min(off["extractions"] + on["extractions"]) >= PRIMARIES - 1, (off, on)
+    # #1190: the gaps are in the report only (see the module docstring).

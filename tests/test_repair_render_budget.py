@@ -50,7 +50,9 @@ from epistrel.orchestrator.structured.pipeline import (
     FOLLOW_UP_RENDER,
     Checked,
     drop_fallbacks,
+    holds_fallback,
     render_key,
+    without_dropped,
 )
 from epistrel.orchestrator.verify.extraction import CheckedClaim
 
@@ -352,6 +354,71 @@ def test_a_staged_fallback_alone_stays() -> None:
     assert repair.drop_cause is None
     assert not [d for d in checked.degradation if d[0] == REPAIR_DROPPED]
     assert FALLBACK_LINE in checked.degradation
+
+
+# -- a progressive turn: delivered beats are fixed, held ones are not (#1140, ADR-243) ----------
+
+
+def test_a_delivered_fallback_is_never_dropped() -> None:
+    """ADR-236 as ADR-243 keeps it: ``fixed`` names the delivered beats (a progressive turn's
+    committed speaker stages'); a delivered fallback line is counted, never dropped, even
+    beside its speaker's later line (#1140's probe). Only a fallback line that was never
+    delivered can be in a delivered stage's place, and ``holds_fallback`` keeps it from
+    being delivered while that could happen."""
+    earlier = _narration(2)
+    line = _narration(5)
+    repair = _result(earlier)
+    checked = _checked([earlier, _beat(3), line], [repair])
+    drop_fallbacks(checked, _staged(earlier, _beat(3)), fixed=frozenset({2, 3}))
+    assert [b.beat for b in checked.beats] == [2, 3, 5]
+    assert repair.drop_cause is None
+
+
+def test_a_held_fallback_is_dropped_by_a_later_line() -> None:
+    """#1140 (ADR-243): Ada's beats in the first primary's part all failed, so it holds her
+    fallback line (beat 2) and is held (``holds_fallback``). A later part gives Ada a real line
+    (beat 5): the drop pass over the turn with only the delivered beats fixed (none) drops the
+    held fallback line (``speaker_has_line``), and nothing is held any more. Complements: the
+    same line delivered does not hold; a part with no fallback line does not hold."""
+    fallback = _beat(2)
+    repair = _result(fallback)
+    checked = _checked([fallback, _beat(3, who=BO)], [repair])
+    assert holds_fallback(checked, set())
+    assert not holds_fallback(checked, {2, 3})  # delivered: nothing left to decide
+    checked.beats.append(_beat(5))
+    stage = _staged(fallback, _beat(3, who=BO), _beat(5))
+    drop_fallbacks(checked, stage, fixed=frozenset())
+    assert [b.beat for b in checked.beats] == [3, 5]
+    assert stage.get(2) is None
+    assert repair.drop_cause == SPEAKER_HAS_LINE
+    assert not holds_fallback(checked, set())
+    assert not holds_fallback(_checked([_beat(3, who=BO)], []), set())
+
+
+def test_a_held_parts_state_loses_the_dropped_line() -> None:
+    """#1140 (ADR-243): the state a held part settled with (its ``Checked`` and stage, kept for
+    a regeneration from its stage) loses the fallback lines the drop rule removed from the
+    turn since (``without_dropped``: its beats no longer in the turn's), reporting
+    ``repair_dropped``; its other beats stay. Complement: with nothing dropped it is
+    unchanged."""
+    fallback = _narration(2)
+    repair = _result(fallback)
+    settled = _checked([fallback, _beat(3)], [repair])
+    stage = _staged(fallback, _beat(3))
+    live = _checked([fallback, _beat(3), _narration(5)], [repair])
+    drop_fallbacks(live, None, fixed=frozenset())
+    assert repair.drop_cause == SPEAKER_HAS_LINE
+    without_dropped(settled, stage, [b.beat for b in live.beats])
+    assert [b.beat for b in settled.beats] == [3]
+    assert [b.beat for b in stage.beats] == [3]
+    assert (REPAIR_DROPPED, SPEAKER_HAS_LINE) in settled.degradation
+    assert FALLBACK_LINE not in settled.degradation
+
+    kept = _result(_narration(2))
+    alone = _checked([_narration(2), _beat(3)], [kept])
+    without_dropped(alone, None, [2, 3])
+    assert [b.beat for b in alone.beats] == [2, 3]
+    assert alone.degradation == [FALLBACK_LINE]
 
 
 # -- the final repair_turn of a sequential turn runs the drop pass (#1029) ----------------------

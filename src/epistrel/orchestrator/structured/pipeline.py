@@ -45,7 +45,10 @@ relation registers too), and every detected claim goes to #142's verifier
 ``StagedSource`` lays the turn's earlier permitted claims over canon, so a later beat sees what an
 earlier one established (the same-turn overlay). One ``Introductions`` per turn (#479,
 ``core.verify.introduce``; shared by the follow-up's and the repairs' re-checks and the composed
-message's detection) mints an id for an untracked place or object a claim names. A ``say``'s
+message's detection) mints an id for an untracked place or object a claim names. #1163: a
+render's check runs in two phases (``turn_check``, ``TurnCheck``): phase A normalizes and runs
+layers (a) and (b), phase B runs the extraction backstop and then verifies every beat in beat
+order; ``TurnCheck.verify_to`` can verify a settled prefix of beats between the two. A ``say``'s
 labels follow
 (``core.turns.beats``): ``objective_relation`` from the verdicts, ``belief_relation``
 ``unknown``, ``intent`` as declared. Salience (#146) reads every render's observable beats.
@@ -174,9 +177,10 @@ Logs carry ids and counts only (invariant 3).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -283,10 +287,11 @@ from epistrel.core.propositions.registry import turn_cache as registry_turn_cach
 from epistrel.core.propositions.vocabulary import CLOCK_CHECKS, CORE_BY_NAME
 from epistrel.core.readset import KeyedLookup, StructuredReadSet
 from epistrel.core.repair.rungs import name_words
+from epistrel.core.repair.rungs import sentences as sentence_spans
 from epistrel.core.resolution import identity as identity_rules
 from epistrel.core.resolution.context import load_context, load_index
 from epistrel.core.resolution.entities import NARRATOR, PLAYER
-from epistrel.core.resolution.types import Mention
+from epistrel.core.resolution.types import Mention, ReasonCode
 from epistrel.core.retrieval import coverage_marks
 from epistrel.core.retrieval.lexical import LexicalSearch
 from epistrel.core.retrieval.pipeline import (
@@ -346,7 +351,7 @@ from epistrel.core.turns.beats import (
     write_utterances,
 )
 from epistrel.core.verify import attribution, duplicates
-from epistrel.core.verify.detect import DeclaredClaim, DetectBeat, DetectedClaim
+from epistrel.core.verify.detect import DeclaredClaim, DetectBeat, DetectedClaim, Detection
 from epistrel.core.verify.introduce import Introductions
 from epistrel.core.verify.normalize import (
     RELATION_ALIASES,
@@ -415,10 +420,15 @@ from epistrel.orchestrator.lite.schemas import (
 )
 from epistrel.orchestrator.models.access import ModelAccessLayer
 from epistrel.orchestrator.models.adapter import ModelParams
-from epistrel.orchestrator.models.config import routes_of
+from epistrel.orchestrator.models.config import Route, routes_of
 from epistrel.orchestrator.models.errors import ModelError, ModelUnavailable
 from epistrel.orchestrator.models.facts import runtime_facts
-from epistrel.orchestrator.models.metrics import CallLog, model_seconds_since, recording
+from epistrel.orchestrator.models.metrics import (
+    CallLog,
+    count_stream,
+    model_seconds_since,
+    recording,
+)
 from epistrel.orchestrator.models.metrics import calls_so_far as model_calls_so_far
 from epistrel.orchestrator.models.registry import (
     RESOLUTION_STEERING_MAX,
@@ -430,11 +440,14 @@ from epistrel.orchestrator.policies.check import refuse_withheld
 from epistrel.orchestrator.policies.implication import Implicator, draft_context, threshold_of
 from epistrel.orchestrator.policies.output_gate import (
     CALL_BUDGET,
+    OUTPUT_POLICY,
     STRUCTURE_CAUSE,
     Draft,
     FallbackLines,
     FallbackSource,
     Gated,
+    Rejected,
+    deterministic_check,
     gate_output,
     output_policies,
     raised_temperature,
@@ -502,11 +515,14 @@ from epistrel.orchestrator.structured.render import (
     hold_length,
     length_chars,
     length_line,
+    opener_for,
     render_beats,
+    render_beats_stream,
     render_params,
     render_schema,
     repair_ages,
     reschedules_of,
+    stream_beat,
 )
 from epistrel.orchestrator.structured.render import (
     NARRATOR as NARRATOR_VARIANT,
@@ -525,6 +541,7 @@ from epistrel.orchestrator.verify.verifier import (
     ClaimSource,
     TimeFrame,
     Verifier,
+    VerifyResult,
     story_verifier,
 )
 from epistrel.testing import crash
@@ -2168,6 +2185,41 @@ def _turn_thoughts(beats: Sequence[TurnBeat]) -> list[PrivateRecord]:
     ]
 
 
+Prefetched = tuple[VerifySettings, extraction.OpenEnv]
+"""#1137: what ``prefetch_env`` reads ahead of a render's check."""
+
+
+async def prefetch_env(
+    db: AsyncEngine,
+    story_id: str,
+    read: TurnRead,
+    *,
+    read_set: StructuredReadSet,
+    configuration: StoryProfile,
+) -> Prefetched:
+    """#1137 (NFR-PERF-9): the detection environment ``_begin_check`` reads for ``read``'s
+    render, read while the render's model call is in flight, on a connection of its own: the
+    deployment's verify settings and the input speaker's, the rendering character's and the
+    narrator's contexts and protected indexes, at the turn's start (a narrated reactor's view
+    is read once the render is in, ``OpenEnv.covering``). Its reads are recorded in
+    ``read_set``, so the commit revalidates them as it does ``load_env``'s (FR-CONC-4). Only
+    for a render no stage of the attempt committed before (the turn's first primary): what it
+    reads is then what the check would read."""
+    input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
+    async with db.connect() as conn:
+        verify_settings = await read_section(conn, VerifySettings)
+        opened = await extraction.open_env(
+            conn,
+            story_id,
+            read_set,
+            position=(read.turn, 0),
+            speakers=[input_speaker, read.character.id],
+            config=DetectionConfig.of(configuration.settings, verify_settings),
+            addressed=read.actor.id,
+        )
+    return verify_settings, opened
+
+
 async def check_turn(
     db: AsyncEngine,
     models: ModelAccessLayer,
@@ -2176,10 +2228,27 @@ async def check_turn(
     rendered: Rendered,
     **kwargs: Any,
 ) -> Checked:
-    """``_check_turn`` with the render's beats at their declared steps (#168: ``step_of``) and
-    its verified steps staged for the could-have-known replay (``replay.staged_paths``); #174:
-    the rendering character's acceptances of earlier staged beats (``staged_beliefs``) staged
-    there too; #640: ``timed_before``, a sequential turn's earlier renders, timed first."""
+    """``turn_check``'s two phases in sequence (``TurnCheck.finish``): the render's whole check
+    (see the module docstring)."""
+    async with turn_check(db, models, story_id, read, rendered, **kwargs) as check:
+        return await check.finish()
+
+
+@contextlib.asynccontextmanager
+async def turn_check(
+    db: AsyncEngine,
+    models: ModelAccessLayer,
+    story_id: str,
+    read: TurnRead,
+    rendered: Rendered,
+    **kwargs: Any,
+) -> AsyncIterator[TurnCheck]:
+    """#1163: a render's check after its phase A (``_begin_check``), with the render's beats at
+    their declared steps (#168: ``step_of``) and its verified steps staged for the could-have-known
+    replay (``replay.staged_paths``) until it exits; #174: the rendering character's acceptances
+    of earlier staged beats (``staged_beliefs``) staged there too; #640: ``timed_before``, a
+    sequential turn's earlier renders, timed first. Phase B is ``TurnCheck.finish`` (after an
+    optional ``TurnCheck.verify_to``); the verification connection closes on exit."""
     owners = render_steps.beat_steps([b for b in rendered.beats if not b.narrator])
     before: Checked | None = kwargs.pop("timed_before", None)
     with (
@@ -2197,10 +2266,14 @@ async def check_turn(
             replay.stage_path(
                 accepted.witness, accepted.proposition, accepted.position, f"beat:{accepted.beat}"
             )
-        return await _check_turn(db, models, story_id, read, rendered, **kwargs)
+        check = await _begin_check(db, models, story_id, read, rendered, **kwargs)
+        try:
+            yield check
+        finally:
+            await check.aclose()
 
 
-async def _check_turn(
+async def _begin_check(
     db: AsyncEngine,
     models: ModelAccessLayer,
     story_id: str,
@@ -2223,47 +2296,67 @@ async def _check_turn(
     release_extraction: bool = True,
     settle_salience: bool = True,
     staged_beliefs: Sequence[Acceptance] = (),
-) -> Checked:
-    """Detect and verify the player's input and every render's beats (see the module
-    docstring). #174: a sequential turn's earlier primaries keep the unspent extraction and
-    salience reservations for the later ones (``release_extraction``, ``settle_salience``), and
-    a later primary's staged acceptances join its belief record set (``staged_beliefs``). A
-    follow-up render's check (``first_claim``: where its claim ids start) sees the claims the
-    turn's earlier beats staged (``staged_before``) and reads no salience. A
-    repair's re-check (#151) runs without the model backstop when ``backstop`` is off (layers
-    a and b only) and reuses the entailment answers of ``answers_from``, the turn's verifiers.
-    ``clock`` (#155) takes the time of its normalize, detection, verify and entailment
-    stages. ``introductions`` are the turn's minted places and objects (#479; a follow-up's and
-    a repair's re-check share the turn's, so one name is one id)."""
+    prefetched: Awaitable[Prefetched] | None = None,
+    earlier_cites: bool = False,
+    fixed: Mapping[int, Sequence[DetectedClaim]] | None = None,
+    fixed_states: Mapping[int, str] | None = None,
+    adopted: Adopted | None = None,
+) -> TurnCheck:
+    """Phase A of the check of the player's input and every render's beats (see the module
+    docstring): the detection environment, the declared claims and steps normalized, and layers
+    (a) and (b) over the groups (``TurnCheck``). #174: a sequential turn's earlier primaries keep
+    the unspent extraction and salience reservations for the later ones (``release_extraction``,
+    ``settle_salience``), and a later primary's staged acceptances join its belief record set
+    (``staged_beliefs``). A follow-up render's check (``first_claim``: where its claim ids
+    start) sees the claims the turn's earlier beats staged (``staged_before``) and reads no
+    salience. A repair's re-check (#151) runs without the model backstop when ``backstop`` is
+    off (layers a and b only) and reuses the entailment answers of ``answers_from``, the turn's
+    verifiers. ``clock`` (#155) takes the time of its normalize, detection, verify and
+    entailment stages. ``introductions`` are the turn's minted places and objects (#479; a
+    follow-up's and a repair's re-check share the turn's, so one name is one id).
+    ``prefetched`` (#1137): the detection environment ``prefetch_env`` read while the render
+    was in flight. ``earlier_cites`` (#1174, ADR-261 decision 2): a claim reads only its
+    speaker's ``think`` beats before its own (a streamed render's). ``fixed`` (#1175, #1176):
+    beats whose claims an early check of the streamed render settled (a delivered beat's, the
+    first beat's extracted ones), taken as they are and never extracted again; ``fixed_states``
+    their extraction states. ``adopted`` (#1177): the early check's verification of the beats
+    up to the delivered lead's last, taken as it is and never verified again (``Adopted``)."""
     clock = clock or StageClock()
     detecting = time.perf_counter()
     clock.begin("detection")
     settings = configuration.settings
-    routes = routes_of(settings)
     turn = read.turn
     input_speaker = PLAYER if read.actor.id == read.player_id else read.actor.id
-    async with db.connect() as conn:
-        verify_settings = await read_section(conn, VerifySettings)
+    # #176: a narrated reaction's reactor speaks in its own view.
+    reactors = [
+        str(b.character_id)
+        for b in rendered.beats
+        if b.narrated_by is not None and b.character_id is not None
+    ]
+    speakers = list(dict.fromkeys([input_speaker, read.character.id, *reactors]))
+    if prefetched is not None:
+        # #1137: read during the render; a reactor's view is read now.
+        verify_settings, opened = await prefetched
         config = DetectionConfig.of(settings, verify_settings)
         if not backstop:
             config = replace(config, level=DECLARED_LEVEL)
-        # #176: a narrated reaction's reactor speaks in its own view.
-        reactors = [
-            str(b.character_id)
-            for b in rendered.beats
-            if b.narrated_by is not None and b.character_id is not None
-        ]
-        speakers = list(dict.fromkeys([input_speaker, read.character.id, *reactors]))
-        env = await extraction.load_env(
-            conn,
-            story_id,
-            read_set,
-            position=(turn, 0),
-            speakers=speakers,
-            config=config,
-            # #483: the replies answer the input's actor, whose beat is not in the window yet.
-            addressed=read.actor.id,
-        )
+        env = await opened.covering(db, speakers)
+    else:
+        async with db.connect() as conn:
+            verify_settings = await read_section(conn, VerifySettings)
+            config = DetectionConfig.of(settings, verify_settings)
+            if not backstop:
+                config = replace(config, level=DECLARED_LEVEL)
+            env = await extraction.load_env(
+                conn,
+                story_id,
+                read_set,
+                position=(turn, 0),
+                speakers=speakers,
+                config=config,
+                # #483: the replies answer the input's actor, whose beat is not in the window.
+                addressed=read.actor.id,
+            )
     introductions = Introductions() if introductions is None else introductions
     env = replace(env, introductions=introductions).with_private(_turn_thoughts(rendered.beats))
     clock.add("detection", time.perf_counter() - detecting)
@@ -2358,12 +2451,6 @@ async def _check_turn(
                 )
             )
     clock.add("normalize", time.perf_counter() - normalizing)
-    detecting = time.perf_counter()
-    clock.begin("detection")
-    scene_context = SceneContext(
-        present_entities=list(read.present)[:100], last_beats=list(read.last_beats)
-    )
-    outcomes: list[DetectionOutcome] = []
     input_beats = [
         DetectBeat(1, channel, text, input_speaker, input=True)
         for channel, text in ((SAY, say), (DO, do))
@@ -2379,8 +2466,12 @@ async def _check_turn(
         if authority_rules.is_narrated(b)
     ]
     groups: list[list[DetectBeat]] = []
+    configs: list[DetectionConfig] = []
     if input_beats:
         groups.append(input_beats)
+        # #156: the player's input is detected by layers (a) and (b) only; only a render's
+        # extraction is reserved (B).
+        configs.append(replace(config, level=DECLARED_LEVEL))
     narrator_beats = [b for b in rendered.beats if b.narrator]
     character_beats = [
         b for b in rendered.beats if not b.narrator and not authority_rules.is_narrated(b)
@@ -2400,82 +2491,427 @@ async def _check_turn(
                     for b in render_group
                 ]
             )
-    for group in groups:
-        # #156: the player's input is detected by layers (a) and (b) only; only a render's
-        # extraction is reserved (B).
-        is_input = bool(input_beats) and group is groups[0]
-        async with db.begin() as conn:
-            detector = ClaimDetector(
-                replace(config, level=DECLARED_LEVEL) if is_input else config,
-                env,
-                models=models,
-                budget=budget,
-                routes=routes,
-                scene_context=scene_context,
-                conn=conn,
-                story_id=story_id,
+            configs.append(config)
+    check = TurnCheck(
+        db=db,
+        models=models,
+        story_id=story_id,
+        read=read,
+        rendered=rendered,
+        operation_id=operation_id,
+        read_set=read_set,
+        settings=settings,
+        budget=budget,
+        clock=clock,
+        verify_settings=verify_settings,
+        env=env,
+        introductions=introductions,
+        steps=steps,
+        scene_context=SceneContext(
+            present_entities=list(read.present)[:100], last_beats=list(read.last_beats)
+        ),
+        groups=groups,
+        configs=configs,
+        narrator_beats=narrator_beats,
+        character_beats=character_beats,
+        staged_before=staged_before,
+        first_claim=first_claim,
+        with_salience=with_salience,
+        answers_from=answers_from,
+        release_extraction=release_extraction,
+        settle_salience=settle_salience,
+        staged_beliefs=staged_beliefs,
+        routes=routes_of(settings),
+        earlier_cites=earlier_cites,
+        fixed=dict(fixed or {}),
+        fixed_states=dict(fixed_states or {}),
+        adopted=adopted,
+    )
+    check.detect_ahead()
+    return check
+
+
+@dataclass(eq=False)
+class TurnCheck:
+    """#1163: one render's check between its two phases (``turn_check``).
+
+    **Phase A** (``_begin_check``, then ``detect_ahead``): the detection environment, the
+    declared claims and steps normalized, and layers (a) and (b) (``ClaimDetector.detect``) over
+    the groups (the input with the co-author's narrated beats, the narrator's beats, the
+    character's and its reactors'), in order, up to and including the first group layer (c)
+    will read (``detected``). A later group is detected in phase B once that extraction has run,
+    as before the split: an extraction claim's normalization can register a relation or mint an
+    id that the later group's detectors read.
+
+    **Phase B** (``finish``): layer (c) over every group (``ClaimDetector.extract``: one
+    ``extraction_backstop`` call per group that chose beats), the unspent extraction reservation
+    released, then every beat verified in beat order (claim ids in beat order from
+    ``first_claim``), the steps' ``run_all``, the self-attested claims, the commitment screens
+    (``resolution.screen``, ``resolution.determined``) and salience.
+
+    ``verify_to(n)`` (#1164's lead) verifies the beats up to ``n`` between the two, on phase A's
+    detection; ``finish`` then verifies the rest after the extraction. Without it the model
+    calls and every result are as before the split: extraction runs before any verification.
+    Logs carry no story content (invariant 3)."""
+
+    db: AsyncEngine
+    models: ModelAccessLayer
+    story_id: str
+    read: TurnRead
+    rendered: Rendered
+    operation_id: str
+    read_set: StructuredReadSet
+    settings: ProfileSettings
+    budget: TurnBudget
+    clock: StageClock
+    verify_settings: VerifySettings
+    env: Any
+    introductions: Introductions
+    steps: list[render_steps.Step]
+    scene_context: SceneContext
+    groups: list[list[DetectBeat]]
+    configs: list[DetectionConfig]
+    narrator_beats: list[TurnBeat]
+    character_beats: list[TurnBeat]
+    staged_before: Sequence[Record] = ()
+    first_claim: int = 0
+    with_salience: bool = True
+    answers_from: Sequence[Verifier | None] = ()
+    release_extraction: bool = True
+    settle_salience: bool = True
+    staged_beliefs: Sequence[Acceptance] = ()
+    routes: Mapping[str, Route] = field(default_factory=dict)
+    earlier_cites: bool = False
+    """#1174 (ADR-261 decision 2): a claim's ``cites`` come only from its speaker's ``think``
+    beats before the claim's beat (under ``early_delivery = stream``)."""
+    fixed: Mapping[int, Sequence[DetectedClaim]] = field(default_factory=dict)
+    """#1175, #1176: beat number to the claims an early check of the streamed render settled
+    for it: phase A takes them in place of its own for that beat, and layer (c) never reads it
+    (``_with_fixed``)."""
+    fixed_states: Mapping[int, str] = field(default_factory=dict)
+    """#1175: those beats' extraction states (``ran``: the early call read the beat)."""
+    adopted: Adopted | None = None
+    """#1177: the delivered streamed lead's verification (the input's beat and the lead's), as
+    its early check made it: ``_verify`` takes it in place of verifying those beats again."""
+    detected: list[extraction.Detected] = field(default_factory=list)
+    """Phase A's detection of each group it reached, in group order (see the class docstring)."""
+    outcomes: list[DetectionOutcome] = field(default_factory=list)
+    """Each group's detection with layer (c), once ``finish`` has extracted."""
+    checked: list[CheckedClaim] = field(default_factory=list)
+    verified_through: int = 0
+    """The last beat verified (``0``: none yet)."""
+    _detecting: float | None = None
+    _stack: AsyncExitStack = field(default_factory=AsyncExitStack)
+    _conn: AsyncConnection | None = None
+    _verifier: Verifier | None = None
+    _staged: StagedSource | None = None
+    _stepper: render_steps.StepVerifier | None = None
+    _verify_kwargs: dict[str, Any] = field(default_factory=dict)
+    _mentions: dict[int, tuple[Mention, ...]] = field(default_factory=dict)
+    _step_verdicts: dict[int, render_steps.StepVerdict] = field(default_factory=dict)
+    _requests: list[CanonRequest] = field(default_factory=list)
+    _rejected_bindings: list[resolution.RejectedBinding] = field(default_factory=list)
+    _finished: bool = False
+
+    def _detector(self, index: int, conn: AsyncConnection | None) -> ClaimDetector:
+        return ClaimDetector(
+            self.configs[index],
+            self.env,
+            models=self.models,
+            budget=self.budget,
+            routes=self.routes,
+            scene_context=self.scene_context,
+            conn=conn,
+            story_id=self.story_id,
+        )
+
+    def detect_ahead(self) -> None:
+        """Phase A's layers (a) and (b), group by group, until a group chooses beats for layer
+        (c) (see the class docstring). The ``detection`` stage stays open into ``finish``'s
+        extraction."""
+        self._detecting = time.perf_counter()
+        self.clock.begin("detection")
+        for index, group in enumerate(self.groups):
+            found = self._with_fixed(self._detector(index, None).detect(group, (self.read.turn, 0)))
+            self.detected.append(found)
+            if found.extracts:
+                break
+
+    def _with_fixed(self, found: extraction.Detected) -> extraction.Detected:
+        """#1175, #1176: ``found`` with each of its beats in ``fixed`` holding the claims fixed
+        for it (in place of its own, in ``detect.merge``'s order) and left out of layer (c)."""
+        numbers = {b.index for b in found.beats if b.index in self.fixed}
+        if not numbers:
+            return found
+        claims = [c for c in found.detection.claims if c.beat not in numbers]
+        claims += [c for n in sorted(numbers) for c in self.fixed[n]]
+        claims.sort(
+            key=lambda c: (-1 if c.beat is None else c.beat, c.layer != "declared", c.span[1])
+        )
+        return replace(
+            found,
+            detection=found.detection.with_claims(claims),
+            chosen=tuple(c for c in found.chosen if c not in numbers),
+        )
+
+    async def extract_ahead(self) -> dict[int, str]:
+        """#1175 (ADR-261 decision 1): layer (c) now, before any verification, over the beats
+        phase A chose (the streamed render's first beat alone, the caller's), its claims merged
+        into phase A's detection, so ``prefix_ok`` holds for them and ``verify_to`` verifies
+        them; the later groups are then detected as ``detect_ahead`` would. Answers each read
+        beat's extraction state (``ran``, else ``failed``)."""
+        states: dict[int, str] = {}
+        for index, found in enumerate(list(self.detected)):
+            if not found.extracts:
+                continue
+            async with self.db.begin() as conn:
+                outcome = await self._detector(index, conn).extract(
+                    found, operation_id=self.operation_id
+                )
+            self.detected[index] = replace(found, detection=outcome.detection, chosen=())
+            states.update(
+                {int(k): str(outcome.extraction.get(k, "failed")) for k in found.chosen if k}
             )
-            outcomes.append(await detector.render(group, (turn, 0), operation_id=operation_id))
-            env = detector.env
-    # Every planned render was detected: what B did not spend goes back (#156).
-    if release_extraction:
-        budget.release_named(EXTRACTION)
-    mentions: dict[int, tuple[Mention, ...]] = {}
-    for outcome in outcomes:
-        for detected in outcome.detection.beats:
-            if detected.beat is not None:
-                mentions[detected.beat] = (*mentions.get(detected.beat, ()), *detected.mentions)
-    clock.add("detection", time.perf_counter() - detecting)
-    checked: list[CheckedClaim] = []
-    verifier: Verifier | None = None
-    requests: list[CanonRequest] = []
-    verifying = time.perf_counter()
-    clock.begin("verify")
-    async with db.connect() as conn:
-        verifier = await story_verifier(conn, read_set, story_id, models=models, budget=budget)
-        verifier.introductions = introductions
+        for index in range(len(self.detected), len(self.groups)):
+            found = self._with_fixed(
+                self._detector(index, None).detect(self.groups[index], (self.read.turn, 0))
+            )
+            self.detected.append(found)
+            if found.extracts:
+                break
+        return states
+
+    def claims_of(self, numbers: Iterable[int]) -> dict[int, tuple[DetectedClaim, ...]]:
+        """#1175, #1176: each of ``numbers``' claims in phase A's detection (with any
+        ``extract_ahead`` merged), for a later check of the same render (``fixed``)."""
+        found: dict[int, list[DetectedClaim]] = {int(n): [] for n in numbers}
+        for detected in self.detected:
+            for c in detected.detection.claims:
+                if c.beat is not None and c.beat in found:
+                    found[c.beat].append(c)
+        return {n: tuple(v) for n, v in found.items()}
+
+    def prefix_ok(self, last_beat: int) -> bool:
+        """Whether ``verify_to(last_beat)`` may run: every group holding a beat up to
+        ``last_beat`` was detected in phase A, and layer (c) reads none of those beats (so the
+        extraction cannot change their claims)."""
+        if self._finished:
+            return False
+        reached = {b.index for found in self.detected for b in found.beats}
+        chosen = {c for found in self.detected for c in found.chosen if c is not None}
+        for group in self.groups:
+            for b in group:
+                if b.index <= last_beat and (b.index not in reached or b.index in chosen):
+                    return False
+        return True
+
+    async def verify_to(self, last_beat: int) -> None:
+        """#1164's seam: verify the beats up to ``last_beat`` (the input's and the lead's) on
+        phase A's detection, before the extraction. Raises ``ValueError`` when ``prefix_ok``
+        refuses it."""
+        if not self.prefix_ok(last_beat):
+            raise ValueError("the prefix holds a beat phase A did not settle")
+        if last_beat <= self.verified_through:
+            return
+        if self._detecting is not None:
+            self.clock.add("detection", time.perf_counter() - self._detecting)
+            self._detecting = None
+        await self._verify([found.detection for found in self.detected], through=last_beat)
+
+    def unknown_names(self, last_beat: int) -> set[int]:
+        """#1174 (ADR-261): the beats up to ``last_beat`` holding, in phase A's detection, a
+        mention of a name the story does not resolve (``unknown_name``): a person the render
+        may introduce after its beats, so a streamed lead waits for them."""
+        return {
+            int(detected.beat)
+            for found in self.detected
+            for detected in found.detection.beats
+            if detected.beat is not None
+            and detected.beat <= last_beat
+            and any(
+                m.reason is not None and m.reason.code is ReasonCode.UNKNOWN_NAME
+                for m in detected.mentions
+            )
+        }
+
+    @property
+    def verifier(self) -> Verifier | None:
+        """#1174: the check's verifier, once it verified (a later check reuses its entailment
+        answers, ``answers_from``)."""
+        return self._verifier
+
+    def extracts_group(self, beats: Sequence[TurnBeat]) -> bool:
+        """#1164: whether the group holding ``beats`` (the narrator's) chose a beat for layer
+        (c) in phase A (``False`` when phase A did not reach it)."""
+        numbers = {b.beat for b in beats}
+        return any(
+            found.extracts and numbers & {b.index for b in found.beats} for found in self.detected
+        )
+
+    def prefix_checked(self, last_beat: int) -> Checked:
+        """#1164's lead: the beats up to ``last_beat`` (``verify_to`` verified them) as a
+        ``Checked``, as ``finish`` will make them: each beat's claims, its mentions from phase A
+        (layer (c) reads none of these beats), the input's claims and mentions, their canon
+        requests and latent canon. No extraction outcome, verifier or salience."""
+        if last_beat > self.verified_through:
+            raise ValueError("the prefix is not verified")
+        mentions: dict[int, tuple[Mention, ...]] = {}
+        for found in self.detected:
+            for detected in found.detection.beats:
+                if detected.beat is not None and detected.beat <= last_beat:
+                    mentions[detected.beat] = (
+                        *mentions.get(detected.beat, ()),
+                        *detected.mentions,
+                    )
+        claims = [c for c in self.checked if c.claim.beat is not None and c.claim.beat <= last_beat]
+        by_claim: dict[int, list[CheckedClaim]] = {}
+        for c in claims:
+            by_claim.setdefault(int(c.claim.beat or 0), []).append(c)
+        beats = [
+            replace(b, claims=tuple(_asserted(c) for c in by_claim.get(b.beat, [])))
+            for b in self.rendered.beats
+            if b.beat <= last_beat
+        ]
+        latent_ids = {c.claim_id for b in beats if b.kind == LATENT for c in b.claims}
+        requests = [
+            r
+            for r in ([] if self._verifier is None else self._verifier.canon_requests())
+            if r.beat is not None and r.beat <= last_beat and r.claim_id not in latent_ids
+        ]
+        return Checked(
+            beats=beats,
+            input_claims=[_asserted(c) for c in by_claim.get(1, [])],
+            input_mentions=[m.as_payload() for m in mentions.get(1, ())],
+            outcomes=[],
+            checked=claims,
+            requests=requests,
+            latent=[],
+            mentions=mentions,
+            verifier=None,
+            salient=[],
+            introductions=self.introductions,
+            steps_beat=self.rendered.steps_beat,
+        )
+
+    async def prefix_screened(self, last_beat: int) -> set[int]:
+        """#1164's lead: the beats up to ``last_beat`` whose claims ``finish``'s closing checks
+        would change: a commitment screen (``resolution.screen``, ``resolution.determined``,
+        read-only here) or a self-attested claim (a beat of the first ``act`` step citing a
+        ``believe`` step, whose verdict is known only after every step ran)."""
+        found: set[int] = set()
+        attestable = {
+            act
+            for step in self.steps
+            if step.kind == render_steps.BELIEVE
+            and (act := render_steps.first_citing_act(self.steps, step.index)) is not None
+        }
+        found |= {
+            b.beat
+            for b in self.rendered.beats
+            if b.beat <= last_beat and not b.narrator and b.step and b.step in attestable
+        }
+        if lifecycle.commitment_enabled(self.settings):
+            conn, _, _ = await self._open()
+            mine = [
+                c for c in self.checked if c.claim.beat is not None and c.claim.beat <= last_beat
+            ]
+            screened, _ = await resolution.screen(
+                conn, self.story_id, mine, read_set=self.read_set, registry=self.env.registry
+            )
+            screened = await resolution.determined(conn, self.story_id, screened)
+            found |= {
+                int(a.claim.beat or 0) for a, b in zip(mine, screened, strict=True) if a is not b
+            }
+        return found
+
+    async def finish(self) -> Checked:
+        """Phase B (see the class docstring): the extraction, then every beat not yet verified,
+        the closing checks and salience."""
+        if self._finished:
+            raise RuntimeError("the check has finished")
+        self._finished = True
+        try:
+            await self._extract()
+            await self._verify([o.detection for o in self.outcomes], through=None)
+        finally:
+            await self.aclose()
+        return await self._checked()
+
+    async def aclose(self) -> None:
+        """Close the verification connection, if open."""
+        self._conn = None
+        await self._stack.aclose()
+
+    async def _extract(self) -> None:
+        if self._detecting is None:
+            self._detecting = time.perf_counter()
+            self.clock.begin("detection")
+        for index, group in enumerate(self.groups):
+            async with self.db.begin() as conn:
+                detector = self._detector(index, conn)
+                if index < len(self.detected):
+                    found = self.detected[index]
+                else:
+                    # After an earlier group's extraction, as before the split.
+                    found = self._with_fixed(detector.detect(group, (self.read.turn, 0)))
+                    self.detected.append(found)
+                outcome = await detector.extract(found, operation_id=self.operation_id)
+                if self.fixed_states:
+                    # #1175: a beat the early call read is reported as read.
+                    states = {n: s for n, s in self.fixed_states.items() if n in outcome.extraction}
+                    outcome = replace(
+                        outcome,
+                        extraction={**outcome.extraction, **states},  # type: ignore[dict-item]
+                    )
+                self.outcomes.append(outcome)
+        # Every planned render was detected: what B did not spend goes back (#156).
+        if self.release_extraction:
+            self.budget.release_named(EXTRACTION)
+        for outcome in self.outcomes:
+            for detected in outcome.detection.beats:
+                if detected.beat is not None:
+                    self._mentions[detected.beat] = (
+                        *self._mentions.get(detected.beat, ()),
+                        *detected.mentions,
+                    )
+        self.clock.add("detection", time.perf_counter() - self._detecting)
+        self._detecting = None
+
+    async def _open(self) -> tuple[AsyncConnection, Verifier, StagedSource]:
+        """The verification connection, the turn's verifier and its overlay, made once."""
+        if self._conn is not None and self._verifier is not None and self._staged is not None:
+            return self._conn, self._verifier, self._staged
+        read, rendered = self.read, self.rendered
+        conn = await self._stack.enter_async_context(self.db.connect())
+        self._conn = conn
+        verifier = await story_verifier(
+            conn, self.read_set, self.story_id, models=self.models, budget=self.budget
+        )
+        verifier.introductions = self.introductions
         # #979: the toward-another-character exception reads the turn's present set; the
         # player's character counts when it is the turn actor (even unplaced).
         verifier.present = frozenset(read.present_character_ids) | (
             {read.actor.id} if read.actor.is_player else frozenset()
         )
         # #198 (FR-CLOCK-19): a schedule statement is classified over the story's events.
-        verifier.schedules = schedule_statements.Book(conn, story_id, turn)
-        for earlier in answers_from:
+        verifier.schedules = schedule_statements.Book(conn, self.story_id, read.turn)
+        for earlier in self.answers_from:
             if earlier is not None:
                 verifier.adopt_answers(earlier)
         staged = StagedSource(verifier.source)
-        staged.staged.extend(staged_before)
+        staged.staged.extend(self.staged_before)
         verifier.source = staged
         if verifier.beliefs is not None:
             # #174: what the character accepted from earlier staged beats (FR-EPI-14 (b)).
-            for accepted in staged_beliefs:
+            for accepted in self.staged_beliefs:
                 verifier.beliefs.stage(
                     accepted.witness,
                     accepted.proposition,
                     accepted.position,
                     f"beat:{accepted.beat}",
                 )
-        by_beat: dict[int | None, list[DetectedClaim]] = {}
+        self._verifier, self._staged = verifier, staged
         scopes = {b.beat: b for b in rendered.beats}
-        for outcome in outcomes:
-            for claim in outcome.claims:
-                claim = await _cued(conn, story_id, claim, scopes, env)
-                by_beat.setdefault(claim.beat, []).append(claim)
-        pinned_reads = external_values.current()
-        if isinstance(pinned_reads, PinnedReads):
-            # #205: every external State a claim resolves to is pinned before any claim is
-            # checked (on demand, at the claim's beat and step), so the attempt's lookups agree.
-            await pinned_reads.ensure(
-                (
-                    claim.proposition,
-                    int(claim.beat or 0),
-                    int(getattr(scopes.get(claim.beat or -1), "step", 0) or 0),
-                )
-                for claims in by_beat.values()
-                for claim in claims
-                if claim.proposition is not None
-            )
 
         def scope_of(claim: DetectedClaim) -> tuple[str, ...] | None:
             beat = scopes.get(claim.beat or -1)
@@ -2494,12 +2930,17 @@ async def _check_turn(
                 return False
             return schedule_statements.explicit_change(beat.text, declared=bool(beat.reschedules))
 
+        earlier_only = self.earlier_cites
+
         def cites_of(claim: DetectedClaim) -> tuple[str, ...]:
-            # #166: the citations of the speaker's think beats in the render (FR-TURN-8).
+            # #166: the citations of the speaker's think beats in the render (FR-TURN-8);
+            # #1174: only those before the claim's beat, under ``stream``.
             return tuple(
                 c
                 for b in rendered.beats
-                if b.kind == THINK and b.character_id == claim.speaker
+                if b.kind == THINK
+                and b.character_id == claim.speaker
+                and (not earlier_only or b.beat < int(claim.beat or 0))
                 for c in b.cites
             )
 
@@ -2515,190 +2956,272 @@ async def _check_turn(
             found = reactive_asserter(claim)
             return found or extraction.asserter_for(claim, read.player_id)
 
-        licensed = _licensed(read, rendered)
-        stepper = _stepper(
+        self._verify_kwargs = {
+            "operation_id": self.operation_id,
+            "player_id": read.player_id,
+            "narration_viewpoint": read.output_viewpoint,
+            "scope_of": scope_of,
+            "intent_of": intent_of,
+            "cites_of": cites_of,
+            "asserter_of": asserter_of,
+            "change_of": change_of,
+            "licensed": _licensed(read, rendered),
+            "unknowable_of": extraction.unknowable_for(self.env),
+        }
+        self._stepper = _stepper(
             conn,
-            story_id,
+            self.story_id,
             read,
             verifier,
-            steps,
+            self.steps,
             first_beat=rendered.steps_beat,
-            operation_id=operation_id,
-            read_set=read_set,
+            operation_id=self.operation_id,
+            read_set=self.read_set,
         )
-        owners = {b.beat: b.step for b in rendered.beats if not b.narrator and b.step}
+        return conn, verifier, staged
+
+    async def _verify(self, detections: Sequence[Detection], *, through: int | None) -> None:
+        """Verify the claims of ``detections`` on the beats after ``verified_through`` up to
+        ``through`` (``None``: every beat, then the closing checks), in beat order."""
+        verifying = time.perf_counter()
+        self.clock.begin("verify")
+        entailment_before = 0.0 if self._verifier is None else self._verifier.entailment_s
+        conn, verifier, staged = await self._open()
+        scopes = {b.beat: b for b in self.rendered.beats}
+        done = self.verified_through
+        adopted = self.adopted
+        if adopted is not None and done < adopted.through:
+            # #1177 (ADR-261): the delivered lead's beats were verified by its early check and
+            # committed; verifying them again would read State the lead itself committed. Its
+            # verdicts, results and canon requests are this check's, as one check would have
+            # made them before the commit (ADR-258's lead).
+            if self.checked or verifier.results:
+                raise RuntimeError("the adopted verification must come first")
+            self.checked += list(adopted.checked)
+            verifier.results.extend(adopted.results)
+            verifier.escalations.extend(adopted.escalations)
+            verifier.rendered.update(dict(adopted.rendered))
+            for request in verifier.canon_requests():
+                staged.stage(request.claim, request.claim_id or f"{request.beat}")
+            done = adopted.through
+        by_beat: dict[int | None, list[DetectedClaim]] = {}
+        for detection in detections:
+            for claim in detection.claims:
+                if claim.beat is not None and claim.beat <= done:
+                    continue  # verified with the prefix
+                if through is not None and (claim.beat is None or claim.beat > through):
+                    continue  # the rest, after the extraction
+                claim = await _cued(conn, self.story_id, claim, scopes, self.env)
+                by_beat.setdefault(claim.beat, []).append(claim)
+        pinned_reads = external_values.current()
+        if isinstance(pinned_reads, PinnedReads):
+            # #205: every external State a claim resolves to is pinned before any claim is
+            # checked (on demand, at the claim's beat and step), so the attempt's lookups agree.
+            await pinned_reads.ensure(
+                (
+                    claim.proposition,
+                    int(claim.beat or 0),
+                    int(getattr(scopes.get(claim.beat or -1), "step", 0) or 0),
+                )
+                for claims in by_beat.values()
+                for claim in claims
+                if claim.proposition is not None
+            )
+        stepper = self._stepper
+        owners = {b.beat: b.step for b in self.rendered.beats if not b.narrator and b.step}
         for number in sorted(k for k in by_beat if k is not None):
             if stepper is not None and owners.get(number):
                 # #168: the steps before this beat's act step, verified before it.
                 await stepper.run_before(owners[number])
             outcome = DetectionOutcome(
-                outcomes[0].detection.with_claims(by_beat[number]), speakers={}
+                self.detected[0].detection.with_claims(by_beat[number]), speakers={}
             )
             before = len(verifier.canon_requests())
-            checked += await extraction.verify_detected(
+            self.checked += await extraction.verify_detected(
                 verifier,
                 outcome,
-                (turn, number),
-                operation_id=operation_id,
-                player_id=read.player_id,
-                narration_viewpoint=read.output_viewpoint,
-                scope_of=scope_of,
-                start=first_claim + len(checked),
-                intent_of=intent_of,
-                cites_of=cites_of,
-                asserter_of=asserter_of,
-                change_of=change_of,
-                licensed=licensed,
+                (self.read.turn, number),
+                start=self.first_claim + len(self.checked),
+                **self._verify_kwargs,
             )
             # The same-turn overlay: what this beat may establish, later beats see.
             for request in verifier.canon_requests()[before:]:
                 staged.stage(request.claim, request.claim_id or f"{number}")
-        step_verdicts: dict[int, render_steps.StepVerdict] = {}
-        if stepper is not None:
-            step_verdicts = await stepper.run_all()
-            checked = _self_attested(checked, steps, step_verdicts, rendered.beats, env.registry)
+        if through is not None:
+            self.verified_through = max(done, through)
+        else:
+            await self._close_checks(conn, verifier)
+            await self.aclose()
+        entailment_s = verifier.entailment_s - entailment_before
+        self.clock.add("verify", time.perf_counter() - verifying - entailment_s)
+        self.clock.add("entailment", entailment_s)
+
+    async def _close_checks(self, conn: AsyncConnection, verifier: Verifier) -> None:
+        """The checks after every beat: the steps' ``run_all`` and the self-attested claims
+        (#168), and the commitment screens (#154, #169)."""
+        if self._stepper is not None:
+            self._step_verdicts = await self._stepper.run_all()
+            self.checked = _self_attested(
+                self.checked,
+                self.steps,
+                self._step_verdicts,
+                self.rendered.beats,
+                self.env.registry,
+            )
         requests = verifier.canon_requests()
-        rejected_bindings: list[resolution.RejectedBinding] = []
-        if lifecycle.commitment_enabled(settings):
+        if lifecycle.commitment_enabled(self.settings):
             # #154: a binding of an open thunk that conflicts with recorded history is a
             # contradiction the repair ladder steers away from (never committed).
-            checked, rejected_bindings = await resolution.screen(
-                conn, story_id, checked, read_set=read_set, registry=env.registry
+            self.checked, self._rejected_bindings = await resolution.screen(
+                conn,
+                self.story_id,
+                self.checked,
+                read_set=self.read_set,
+                registry=self.env.registry,
             )
             # #169: a different value for a reference the world already fixed is contradicted.
-            checked = await resolution.determined(conn, story_id, checked)
+            self.checked = await resolution.determined(conn, self.story_id, self.checked)
             # A claim that resolves an open thunk commits through its dependence (#146's
             # ``depend``, reconciled), never as a second, unreconciled canon write; a rejected
             # binding commits nowhere.
-            refused = {r.claim_id for r in rejected_bindings} | {
-                c.claim_id for c in resolution.candidates(checked)
+            refused = {r.claim_id for r in self._rejected_bindings} | {
+                c.claim_id for c in resolution.candidates(self.checked)
             }
             requests = [r for r in requests if r.claim_id is None or r.claim_id not in refused]
-    entailment_s = 0.0 if verifier is None else verifier.entailment_s
-    clock.add("verify", time.perf_counter() - verifying - entailment_s)
-    clock.add("entailment", entailment_s)
-    detecting = time.perf_counter()
-    clock.begin("detection")
-    by_claim: dict[int, list[CheckedClaim]] = {}
-    for c in checked:
-        if c.claim.beat is not None:
-            by_claim.setdefault(c.claim.beat, []).append(c)
-    beats = [
-        replace(b, claims=tuple(_asserted(c) for c in by_claim.get(b.beat, [])))
-        for b in rendered.beats
-    ]
-    latent_ids = {c.claim_id for b in beats if b.kind == LATENT for c in b.claims}
-    requests = [r for r in requests if r.claim_id not in latent_ids]
-    latent = [
-        (b, c)
-        for b in beats
-        if b.kind == LATENT
-        for c in b.claims
-        if c.proposition is not None and c.verdict != "contradicted"
-    ]
-    degradation: list[tuple[str, str]] = []
-    for outcome in outcomes:
-        degradation += [(d, "extraction") for d in outcome.degradation]
-    if verifier is not None:
-        found_steps = verifier.degradation()
-        degradation += [(d, "verification") for d in found_steps]
-        if ENTAILMENT_BUDGET in found_steps:
-            # NFR-PERF-7 step 4: an entailment question the budget could not pay for took the
-            # safe disposition (#156).
-            degradation.append((planner.ENTAILMENT_SAFE_DISPOSITION, "budget"))
-    if rejected_bindings:
-        degradation.append((resolution.BINDING_REJECTED, "commitment"))
-    for b in beats:
-        if b.kind == LATENT and not any(c.proposition is not None for c in b.claims):
-            degradation.append((LATENT_UNNORMALIZED, "latent"))
-        if b.kind == LATENT and any(
-            c.verdict == "contradicted" and c.proposition is not None for c in b.claims
-        ):
-            degradation.append((CONTRADICTED_LATENT, "latent"))
-    # Salience (#146): every render's observable beats.
-    salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]] = []
-    salient_characters: list[str] = []
-    salience_counts: dict[str, int] = {}
-    mode = salience.salience_mode(settings) if with_salience else None
-    if mode is not None:
-        for render_group in (narrator_beats, character_beats):
-            sal_beats = [
-                salience.Beat(
-                    b.beat,
-                    b.kind,
-                    b.text,
-                    speaker_entity=b.character_id,
-                    speaker_name=read.names.get(b.character_id or ""),
-                    declared=b.declared_salient,
+        self._requests = requests
+
+    async def _checked(self) -> Checked:
+        """``Checked``: the beats with their claims, the degradation and salience (#146)."""
+        clock, read, settings, budget = self.clock, self.read, self.settings, self.budget
+        rendered, checked, verifier = self.rendered, self.checked, self._verifier
+        outcomes, mentions = self.outcomes, self._mentions
+        rejected_bindings, step_verdicts = self._rejected_bindings, self._step_verdicts
+        steps = self.steps
+        detecting = time.perf_counter()
+        clock.begin("detection")
+        by_claim: dict[int, list[CheckedClaim]] = {}
+        for c in checked:
+            if c.claim.beat is not None:
+                by_claim.setdefault(c.claim.beat, []).append(c)
+        beats = [
+            replace(b, claims=tuple(_asserted(c) for c in by_claim.get(b.beat, [])))
+            for b in rendered.beats
+        ]
+        latent_ids = {c.claim_id for b in beats if b.kind == LATENT for c in b.claims}
+        requests = [r for r in self._requests if r.claim_id not in latent_ids]
+        latent = [
+            (b, c)
+            for b in beats
+            if b.kind == LATENT
+            for c in b.claims
+            if c.proposition is not None and c.verdict != "contradicted"
+        ]
+        degradation: list[tuple[str, str]] = []
+        for outcome in outcomes:
+            degradation += [(d, "extraction") for d in outcome.degradation]
+        if verifier is not None:
+            found_steps = verifier.degradation()
+            degradation += [(d, "verification") for d in found_steps]
+            if ENTAILMENT_BUDGET in found_steps:
+                # NFR-PERF-7 step 4: an entailment question the budget could not pay for took
+                # the safe disposition (#156).
+                degradation.append((planner.ENTAILMENT_SAFE_DISPOSITION, "budget"))
+        if rejected_bindings:
+            degradation.append((resolution.BINDING_REJECTED, "commitment"))
+        for b in beats:
+            if b.kind == LATENT and not any(c.proposition is not None for c in b.claims):
+                degradation.append((LATENT_UNNORMALIZED, "latent"))
+            if b.kind == LATENT and any(
+                c.verdict == "contradicted" and c.proposition is not None for c in b.claims
+            ):
+                degradation.append((CONTRADICTED_LATENT, "latent"))
+        # Salience (#146): every render's observable beats.
+        salient: list[tuple[salience.Beat, Any, tuple[int, int] | None]] = []
+        salient_characters: list[str] = []
+        salience_counts: dict[str, int] = {}
+        mode = salience.salience_mode(settings) if self.with_salience else None
+        if mode is not None:
+            for render_group in (self.narrator_beats, self.character_beats):
+                sal_beats = [
+                    salience.Beat(
+                        b.beat,
+                        b.kind,
+                        b.text,
+                        speaker_entity=b.character_id,
+                        speaker_name=read.names.get(b.character_id or ""),
+                        declared=b.declared_salient,
+                    )
+                    for b in render_group
+                ]
+                if not sal_beats:
+                    continue
+                index = {b.index: b for b in sal_beats}
+                claims = [
+                    (index[c.claim.beat], c.claim.sketch)
+                    for c in checked
+                    if c.claim.beat in index and c.claim.sketch is not None
+                ]
+                # #146 (#1108: under ``declared``, the render's declarations first and the model
+                # a gated backstop): the render's references, merged with ``rules_salient``.
+                rendered_salience = await salience.render_salience(
+                    sal_beats,
+                    claims,
+                    self.scene_context,
+                    mode=mode,
+                    models=self.models,
+                    budget=budget,
+                    routes=self.routes,
+                    bias=salience.salience_bias(settings),
+                    characters=[c for b in render_group for c in b.declared_characters],
                 )
-                for b in render_group
-            ]
-            if not sal_beats:
-                continue
-            index = {b.index: b for b in sal_beats}
-            claims = [
-                (index[c.claim.beat], c.claim.sketch)
-                for c in checked
-                if c.claim.beat in index and c.claim.sketch is not None
-            ]
-            # #146 (#1108: under ``declared``, the render's declarations first and the model a
-            # gated backstop): the render's references, merged with ``rules_salient``.
-            rendered_salience = await salience.render_salience(
-                sal_beats,
-                claims,
-                scene_context,
-                mode=mode,
-                models=models,
-                budget=budget,
-                routes=routes,
-                bias=salience.salience_bias(settings),
-                characters=[c for b in render_group for c in b.declared_characters],
-            )
-            degradation += [(d, "salience") for d in rendered_salience.degradation]
-            salient_characters.extend(rendered_salience.characters)
-            salient.extend(rendered_salience.references)
-            if mode == "declared":
-                for key, n in (
-                    ("declared", rendered_salience.declared),
-                    ("unlocated", rendered_salience.unlocated),
-                    ("backstop_beats", rendered_salience.backstop_beats),
-                    ("backstop_calls", int(rendered_salience.called)),
-                ):
-                    salience_counts[key] = salience_counts.get(key, 0) + n
-    if settle_salience:
-        budget.settle_optional(SALIENCE)
-    input_checked = [c for c in checked if c.claim.beat == 1]
-    input_mentions = [m.as_payload() for m in mentions.get(1, ())]
-    clock.add("detection", time.perf_counter() - detecting)
-    return Checked(
-        beats=beats,
-        input_claims=[_asserted(c) for c in input_checked],
-        input_mentions=input_mentions,
-        outcomes=outcomes,
-        checked=checked,
-        requests=requests,
-        latent=latent,
-        mentions=mentions,
-        verifier=verifier,
-        salient=salient,
-        salient_characters=list(dict.fromkeys(salient_characters)),
-        salience_counts=salience_counts,
-        # #1108: a share of ``declared`` turns is a shadow sample (drawn from the operation).
-        salience_shadow=mode == "declared"
-        and extraction.shadow_sampled(
-            operation_id, verify_settings.salience_shadow_sample_rate, salt="salience"
-        ),
-        degradation=degradation,
-        staged=list(staged.staged),
-        rejected_bindings=rejected_bindings,
-        introductions=introductions,
-        steps=steps,
-        step_verdicts=step_verdicts,
-        steps_beat=rendered.steps_beat,
-        step_sets=[StepSet(read.character.id, steps, step_verdicts, rendered.steps_beat)]
-        if steps
-        else [],
-    )
+                degradation += [(d, "salience") for d in rendered_salience.degradation]
+                salient_characters.extend(rendered_salience.characters)
+                salient.extend(rendered_salience.references)
+                if mode == "declared":
+                    for key, n in (
+                        ("declared", rendered_salience.declared),
+                        ("unlocated", rendered_salience.unlocated),
+                        ("backstop_beats", rendered_salience.backstop_beats),
+                        ("backstop_calls", int(rendered_salience.called)),
+                    ):
+                        salience_counts[key] = salience_counts.get(key, 0) + n
+        if self.settle_salience:
+            budget.settle_optional(SALIENCE)
+        input_checked = [c for c in checked if c.claim.beat == 1]
+        input_mentions = [m.as_payload() for m in mentions.get(1, ())]
+        clock.add("detection", time.perf_counter() - detecting)
+        staged = self._staged
+        return Checked(
+            beats=beats,
+            input_claims=[_asserted(c) for c in input_checked],
+            input_mentions=input_mentions,
+            outcomes=outcomes,
+            checked=checked,
+            requests=requests,
+            latent=latent,
+            mentions=mentions,
+            verifier=verifier,
+            salient=salient,
+            salient_characters=list(dict.fromkeys(salient_characters)),
+            salience_counts=salience_counts,
+            # #1108: a share of ``declared`` turns is a shadow sample (drawn from the operation).
+            salience_shadow=mode == "declared"
+            and extraction.shadow_sampled(
+                self.operation_id,
+                self.verify_settings.salience_shadow_sample_rate,
+                salt="salience",
+            ),
+            degradation=degradation,
+            staged=[] if staged is None else list(staged.staged),
+            rejected_bindings=rejected_bindings,
+            introductions=self.introductions,
+            steps=steps,
+            step_verdicts=step_verdicts,
+            steps_beat=rendered.steps_beat,
+            step_sets=[StepSet(read.character.id, steps, step_verdicts, rendered.steps_beat)]
+            if steps
+            else [],
+        )
 
 
 # -- the follow-up render ------------------------------------------------------------------------
@@ -3137,6 +3660,114 @@ def _violations(checked: Checked, beat: TurnBeat) -> list[CheckedClaim]:
     ]
 
 
+def _unrendered(beat: TurnBeat | None) -> TurnBeat | None:
+    """#1177: ``beat`` without the render-level fields the whole render gives it after its beats
+    (``declared_characters``, ``illustrate``): what a streamed beat holds when it completes."""
+    if beat is None:
+        return None
+    return replace(beat, declared_characters=(), illustrate=None)
+
+
+@dataclass(frozen=True, slots=True)
+class Adopted:
+    """#1177 (ADR-261): a streamed lead's early check's verification of the beats up to
+    ``through`` (the input's and the lead's), for the whole render's check (``TurnCheck.adopted``):
+    its checked claims (with their claim ids), the verifier's results, escalations and rendered
+    claims. Holds no text beyond the claims themselves; nothing of it is logged (invariant 3)."""
+
+    through: int
+    checked: tuple[CheckedClaim, ...]
+    results: tuple[tuple[Any, Any], ...]
+    escalations: tuple[Any, ...]
+    rendered: tuple[tuple[int, str | None], ...]
+
+    @classmethod
+    def of(cls, check: TurnCheck, through: int) -> Adopted:
+        """``check``'s verification of the beats up to ``through`` (``verify_to`` ran)."""
+        verifier = check.verifier
+        checked = tuple(
+            c for c in check.checked if c.claim.beat is not None and c.claim.beat <= through
+        )
+        if verifier is None:
+            return cls(through, checked, (), (), ())
+        results = tuple(
+            (ref, r) for ref, r in verifier.results if ref.beat is not None and ref.beat <= through
+        )
+        ids = {ref.claim_id for ref, _ in results if ref.claim_id}
+        return cls(
+            through,
+            checked,
+            results,
+            tuple(e for e in verifier.escalations if e.claim_id in ids),
+            tuple(
+                (id(r), verifier.rendered[id(r)]) for _, r in results if id(r) in verifier.rendered
+            ),
+        )
+
+
+class _TailGated(Exception):
+    """#1176: the output gate asked for a regeneration of a render whose streamed lead was
+    delivered: the render is not regenerated; its violating tail beats are repaired."""
+
+
+class _TailInvalid(Exception):
+    """#1176: a streamed render whose lead was delivered is about to be retried (its reply
+    failed validation): the retry is not made; its tail is validated beat by beat."""
+
+
+def gate_flags(
+    beats: Sequence[TurnBeat],
+    fixed: frozenset[int],
+    policies: Sequence[Any],
+    operation_id: str,
+) -> dict[int, list[CheckedClaim]]:
+    """#1176 (ADR-261 decision 3): the beats of a draft the output gate rejected after a
+    streamed delivery that its deterministic output policies reject (``fixed``, the delivered
+    ones, are never among them; a streamed render has no model-assisted policy), each with its
+    violating sentences as claims for the repair ladder (verdict ``uncertain``, no proposition:
+    the ladder's narrowing drops them, a regeneration is told not to assert what the beat could
+    not support, and every candidate passes the output gate). A beat that violates only as a
+    whole is flagged whole; when no beat violates on its own (the joined draft did), every one
+    after the delivered beats is. Codes and spans only (invariant 3)."""
+    found: dict[int, list[CheckedClaim]] = {}
+    rest = [b for b in beats if b.beat > 1 and b.beat not in fixed and b.text]  # not the input
+    for b in rest:
+        if not deterministic_check(b.text, policies).violations:
+            continue
+        spans = [
+            (start, end)
+            for start, end in sentence_spans(b.text)
+            if deterministic_check(b.text[start:end], policies).violations
+        ] or [(0, len(b.text))]
+        found[b.beat] = _gate_claims(b, spans, operation_id)
+    if not found:
+        found = {b.beat: _gate_claims(b, [(0, len(b.text))], operation_id) for b in rest}
+    return found
+
+
+def _gate_claims(
+    beat: TurnBeat, spans: Sequence[tuple[int, int]], operation_id: str
+) -> list[CheckedClaim]:
+    return [
+        CheckedClaim(
+            claim=DetectedClaim(
+                span=(beat.beat, start, end),
+                layer="detector",
+                category="extracted",
+                channel=beat.kind,
+                speaker=str(beat.character_id),
+            ),
+            result=VerifyResult(
+                claim=None,
+                verdict=Verdict(VerdictKind.UNCERTAIN),
+                kind=VerdictKind.UNCERTAIN,
+            ),
+            claim_id=f"{operation_id}:gated:{beat.beat}:{n}",
+        )
+        for n, (start, end) in enumerate(spans)
+    ]
+
+
 async def repair_turn(
     db: AsyncEngine,
     models: ModelAccessLayer,
@@ -3162,6 +3793,7 @@ async def repair_turn(
     copy_before: Checked | None = None,
     candidate_findings: Callable[[TurnBeat], list[CheckedClaim]] | None = None,
     fixed: frozenset[int] = frozenset(),
+    flagged: Mapping[int, Sequence[CheckedClaim]] | None = None,
 ) -> Checked:
     """FR-REPAIR-1..4 and FR-VERIFY-12 over the turn's verified beats (#151): every rendered
     beat with a claim that ``needs_repair`` goes to ``orchestrator.repair.ladder``, in beat
@@ -3187,7 +3819,10 @@ async def repair_turn(
     repair module off, is dropped (``ladder.copy_dropped``). #1035: ``candidate_findings`` (a
     staged turn's outcome step: its sentences asserting an unsettled change) is checked again
     over every repair candidate, so a regeneration repeating the claim is rejected. ``fixed``
-    (#1112): a progressive turn's settled beats, which the drop rule never drops."""
+    (#1112; ADR-243): a progressive turn's delivered beats, which the drop rule never drops.
+    ``flagged`` (#1176): beats the output gate rejected after a streamed delivery
+    (``gate_flags``), each with its violating sentences as claims: they go to the ladder with
+    their other violations, whatever the beat's intent."""
     if rendered.finish_reason == "fallback":
         return checked
     repairing = repair_on(configuration)
@@ -3206,7 +3841,7 @@ async def repair_turn(
         return copy_check.claims_of(found, beat, operation_id)
 
     def violations_of(beat: TurnBeat) -> list[CheckedClaim]:
-        copied = copy_claims(beat)
+        copied = [*copy_claims(beat), *(() if flagged is None else flagged.get(beat.beat, ()))]
         if not repairing:
             return copied
         if (
@@ -3379,8 +4014,10 @@ def drop_fallbacks(
     beats and repairs counted, never dropped): each fallback line whose speaker has a real line
     in the turn, or already keeps one fallback line, leaves the turn (and the turn's stage, when
     it was staged), reported ``repair_dropped``. The flat ``degradation`` keeps
-    ``safe_fallback`` only while a repair still reports it. ``fixed`` (#1112, ADR-236): a
-    progressive turn's settled beats in ``checked``, counted like ``before``'s, never dropped."""
+    ``safe_fallback`` only while a repair still reports it. ``fixed`` (#1112, ADR-236; ADR-243):
+    a progressive turn's delivered beats in ``checked`` (its committed speaker stages'),
+    counted like ``before``'s, never dropped; a settled part held back for its fallback line
+    (``holds_fallback``) is not delivered, so a later line of the same speaker drops it."""
     earlier = [] if before is None else [*before.beats]
     earlier_results = [] if before is None else [*before.repairs]
     beats, results = list(checked.beats), list(checked.repairs)
@@ -3390,11 +4027,18 @@ def drop_fallbacks(
         beats = [b for b in beats if b.beat not in fixed]
         results = [r for r in results if r.original.beat not in fixed]
     plan = drop_plan(beats, results, earlier=earlier, earlier_results=earlier_results)
-    if not plan:
-        return
     for result, cause in plan:
-        number = result.original.beat
         result.drop(cause)
+    _remove_dropped(checked, stage, {r.original.beat: cause for r, cause in plan})
+
+
+def _remove_dropped(checked: Checked, stage: TurnStage | None, causes: Mapping[int, str]) -> None:
+    """#1014: the beats ``causes`` names (fallback lines the drop rule removed, each with its
+    cause) leave ``checked`` and ``stage``, each cause reported ``repair_dropped`` once; the
+    flat ``safe_fallback`` stays only while a repair still reports it."""
+    if not causes:
+        return
+    for number, cause in causes.items():
         _drop_beats(checked, {number})
         if stage is not None and stage.get(number) is not None:
             stage.drop(number)
@@ -3403,6 +4047,33 @@ def drop_fallbacks(
     fallback = (REPAIR_FALLBACK, REPAIR)
     if not any(fallback in r.degradation for r in checked.repairs):
         checked.degradation = [d for d in checked.degradation if d != fallback]
+
+
+def holds_fallback(checked: Checked, delivered: Iterable[int]) -> bool:
+    """ADR-243 (FR-REPAIR-5 in a progressive turn): whether ``checked`` keeps a safe fallback
+    line outside ``delivered`` (the beats its committed speaker stages hold), which a later
+    line of the same speaker would still drop: the settled part that holds it is not
+    committed or delivered until that is decided."""
+    done = set(delivered)
+    present = {b.beat for b in checked.beats}
+    return any(
+        r.fallback and r.drop_cause is None and r.original.beat in present - done
+        for r in checked.repairs
+    )
+
+
+def without_dropped(checked: Checked, stage: TurnStage | None, live: Iterable[int]) -> None:
+    """ADR-243: a held part's kept state (``checked``, ``stage``: as it settled) without the
+    fallback lines the drop rule removed from the turn since (its beats not in ``live``, the
+    turn's beats now), so a regeneration from the stage it commits as starts from what was
+    committed. The repairs are the turn's own (``drop`` already marked them)."""
+    now = set(live)
+    causes = {r.original.beat: r.drop_cause for r in checked.repairs if r.drop_cause is not None}
+    _remove_dropped(
+        checked,
+        stage,
+        {b.beat: causes[b.beat] for b in checked.beats if b.beat not in now and b.beat in causes},
+    )
 
 
 async def _restamped(
@@ -3534,6 +4205,15 @@ def repair_totals(checked: Checked) -> dict[str, int]:
         "fallbacks": sum(1 for r in checked.repairs if r.fallback and r.drop_cause is None),
         "dropped": sum(1 for r in checked.repairs if r.drop_cause is not None),
     }
+
+
+def count_repairs(checked: Checked) -> None:
+    """``epistrel_repairs_total``: one count per repaired claim of the turn, at its report
+    (``write_report``, or a failed settlement's ``unsettled_report``, #1147)."""
+    for repaired in checked.repairs:
+        count_repair(
+            repaired.rung, repaired.repair_class.value, dropped=repaired.drop_cause is not None
+        )
 
 
 def repairs_report(checked: Checked) -> list[dict[str, Any]]:
@@ -5113,7 +5793,28 @@ async def play(
     kept: list[SimpleNamespace] = []
     """#1113 (ADR-236): a progressive turn's committed speaker stages, each with the render
     loop's state after it (``snapshot``): a regeneration while a later stage runs starts from
-    the next primary and never re-renders these."""
+    the next primary and never re-renders these. #1164 (ADR-258): each names its primary
+    (``primary``); the first primary's lead is an entry of its own (``lead``), the loop's state
+    with its delivered lead as its whole part, filled once its second stage commits."""
+    lead_state: list[progressive.Lead] = []
+    """#1164: the first speaker's lead, once decided (``turn_report.multi.lead``)."""
+    lead_counted: list[bool] = []
+    """#1164: ``epistrel_progressive_lead_total`` counted for the turn (once, its first
+    attempt's decision: a regeneration decides again but is not counted again)."""
+
+    first_beat_observed: list[bool] = []
+    """#1177: ``epistrel_turn_first_beat_seconds`` observed for the turn (once)."""
+
+    def count_lead(outcome: str) -> None:
+        if not lead_counted:
+            lead_counted.append(True)
+            progressive.count_lead(outcome)
+
+    def kept_primaries() -> int:
+        """#1164: how many primaries the committed speaker stages settled (a regeneration
+        starts after them)."""
+        return 0 if not kept else int(kept[-1].primary) + 1
+
     committed_beats: set[int] = set()
     """#1113: the beats a progressive turn's speaker stages committed."""
     committed_intros: set[str] = set()
@@ -5772,6 +6473,7 @@ async def play(
                 read_set=read_set,
                 lexical=lexical,
                 settings=settings,
+                lapse_objects=True,  # FR-VERIFY-16 (#1160)
             )
         # NFR-PERF-1's span: the pipeline's own total, the query embedding left out (#153).
         stages.observe("retrieve", found.timings.get("total", 0.0) / 1000)
@@ -5955,7 +6657,7 @@ async def play(
             renders = len(primaries) + (1 if narrate else 0)
             if kept:
                 # #1113: a progressive turn regenerates from its first uncommitted primary.
-                renders = max(1, len(kept[-1].order) - len(kept))
+                renders = max(1, len(kept[-1].order) - kept_primaries())
             extractions = renders if plan is not None and plan.reservation.extraction else 0
             cost = (
                 regeneration_cost(policies)
@@ -6136,8 +6838,22 @@ async def play(
         # #1112 (ADR-236): under ``delivery = progressive`` each primary's beats are final when
         # it settles (``orchestrator.structured.progressive``); never in a simultaneous turn.
         progressive_turn = progressive.is_progressive(story.settings, simultaneous=simultaneous)
+        early = (
+            progressive.early_delivery_of(story.settings, configuration.profile_id)
+            if progressive_turn
+            else progressive.OFF
+        )
+        """#1164 (ADR-258): ``lead`` when the first speaker's clean leading beats commit early;
+        #1174 (ADR-261): ``stream`` when its render streams and its lead commits beat by beat."""
+        stream_lead = progressive.StreamState()
+        """#1174: the first render's stream under ``stream`` (this attempt's)."""
         parts: list[progressive.Part] = []
-        """#1112: each primary's beats as it settled, in settle order."""
+        """#1112: each primary's beats as it settled, in settle order (ADR-243: as it commits,
+        without the fallback lines dropped while it was held)."""
+        held: list[SimpleNamespace] = []
+        """ADR-243: the settled primaries not committed yet, in order: from the first whose part
+        keeps a safe fallback line a later line of its speaker could still drop
+        (``holds_fallback``), each with its settled beats and the loop's state at its settle."""
         reconciliations: list[reconcile_rules.Reconciliation] = []
         """#1112: each primary's reconciliation against the beats settled before it."""
         if progressive_turn:
@@ -6150,11 +6866,14 @@ async def play(
                 # read the story without its epistemic records.
                 planned.append((PRIOR_SETTLEMENT_INCOMPLETE, "settlement"))
 
-        async def settle_primary(k: int, checked_k: Checked, earlier: Checked | None) -> Checked:
+        async def settle_primary(
+            k: int, checked_k: Checked, earlier: Checked | None, fixed: frozenset[int] = frozenset()
+        ) -> Checked:
             """#1112 (ADR-236): the steps that run over the whole turn under ``whole`` delivery,
             run over primary ``k``'s beats at its settle: its reconciliation against the beats
             settled before it (a fixed overlay: its own beat is the one rewritten), its State
-            settlement and its perception validation."""
+            settlement and its perception validation. ``fixed`` (#1164, ADR-258): its delivered
+            lead, a fixed overlay inside its own render."""
             firsts_k = [
                 f for f in (turn_stage.render_of(p.id) for p in order[: k + 1]) if f is not None
             ]
@@ -6168,10 +6887,17 @@ async def play(
                     order=[p.id for p in order],
                     firsts=firsts_k or [2],
                     earlier=earlier,
+                    fixed=fixed,
                 )
             )
             if book.on:
-                settle_states(checked_k, turn_stage)
+                settle_states(
+                    checked_k,
+                    turn_stage,
+                    frozenset(b.beat for b in checked_k.beats if b.beat not in fixed)
+                    if fixed
+                    else None,
+                )
             return await validate_perception(
                 db,
                 story_id,
@@ -6179,6 +6905,7 @@ async def play(
                 checked_k,
                 settings,
                 earlier=() if earlier is None else earlier.beats,
+                fixed=fixed,
             )
 
         turn_narration: list[TurnBeat] = []
@@ -6243,7 +6970,10 @@ async def play(
             (NFR-PRIV-4, #170)."""
             steer = (prompts.TIME_STEERING,) if paused_mid_turn[0] and not first else ()
             sections = replace(
-                base, constraints=(*constraints, *due_for(read_k.character.id), *steer)
+                base,
+                constraints=(*constraints, *due_for(read_k.character.id), *steer),
+                # #1167 (ADR-259): the opener steer, only where a lead can be delivered early.
+                opener_instruction=opener_for(first, early),
             )
             extra: dict[str, Any] = {
                 "budget": budget_tokens,
@@ -6284,6 +7014,224 @@ async def play(
                 rendered = _replaced_render(read_k, fallback_k, policies, start=start)
                 planned.append((planner.BEAT_REPLACED, "deadline"))
             return rendered, replaced
+
+        async def streams_first(schema_: type[RenderedBeats]) -> bool:
+            """#1174 (ADR-261): whether the first render streams its lead (the turn's first
+            attempt at its first primary under ``stream``); otherwise the turn behaves as
+            ``lead``: the narrator renders first, the co-author player narrates, a primary is
+            committed or held, a model-assisted output policy reads the whole render (FR-GUARD-9),
+            or the endpoint does not stream (``stream_mode``). #1177: a schema declaring salience
+            or illustration hints streams too: those render-level fields come after the beats,
+            and only the render's end reads them (``stream_reconciled``)."""
+            if early != progressive.STREAM or kept or held or merged is not None:
+                return False
+            if narrate or split.narrated:
+                return False
+            if any(isinstance(p.rule, ModelAssistedRule) for p in policies):
+                return False
+            found = await models.stream_mode("generation")
+            if found != "used":
+                # #1177: the render is sent whole, as one the endpoint or adapter cannot stream.
+                stream_lead.outcome = found
+                count_stream(found)
+            return found == "used"
+
+        def stream_timing() -> dict[str, Any]:
+            """#1177 (ADR-261): ``multi.lead``'s ``stream``, ``first_beat_ms`` and ``ttft_ms``
+            for this attempt's first render (the times only when it streamed), from the
+            request's acceptance; the first beat is observed once per turn
+            (``epistrel_turn_first_beat_seconds``)."""
+            marks = stream_lead.marks
+            streamed = stream_lead.outcome == "used"
+            first_beat = (
+                timing.acceptance_ms_at(marks.first_beat)
+                if streamed and marks.first_beat is not None
+                else None
+            )
+            ttft = (
+                timing.acceptance_ms_at(marks.first_token)
+                if streamed and marks.first_token is not None
+                else None
+            )
+            if first_beat is not None and not first_beat_observed:
+                first_beat_observed.append(True)
+                stages.observe_first_beat(first_beat / 1000)
+            return {"stream": stream_lead.outcome, "first_beat_ms": first_beat, "ttft_ms": ttft}
+
+        async def stream_lead_restart() -> None:
+            """#1174: a structured retry of the streamed render. Before a delivery, no lead
+            streams from the retry (the render's end decides it, as under ``lead``). #1176:
+            after one, the retry is not made: the tail is validated beat by beat
+            (``stream_tail``)."""
+            if stream_lead.lead is not None:
+                raise _TailInvalid
+            stream_lead.stop()
+
+        def stream_tail(schema_: type[RenderedBeats], exc: Exception) -> tuple[RenderedBeats, int]:
+            """#1176 (ADR-261 decision 3): the streamed render after its delivered lead, when
+            its stream was cut or its reply failed validation: the delivered beats and every
+            complete beat received after them that validates on its own; the others are
+            dropped (``stream_tail_dropped``, cause ``invalid_structure``, for a reply that
+            failed validation). A cut after the deadline passed ends the turn ``incomplete``
+            (ADR-239). Answers the render and its structural retries (one for a failed
+            reply)."""
+            invalid = isinstance(exc, _TailInvalid) or (
+                isinstance(exc, ModelUnavailable) and exc.reason == INVALID_STRUCTURE
+            )
+            if not invalid and budget.expired():
+                raise progressive.Stopped(progressive.DEADLINE) from exc
+            taken = list(stream_lead.decls)
+            dropped = 0
+            for index, raw in enumerate(stream_lead.received[len(taken) :], start=len(taken)):
+                decl = stream_beat(raw, index, schema_)
+                if decl is None:
+                    dropped += 1
+                else:
+                    taken.append(decl)
+            cause = progressive.TAIL_INVALID_STRUCTURE if invalid else progressive.TAIL_STREAM_CUT
+            if invalid and dropped:
+                planned.append((progressive.STREAM_TAIL_DROPPED, cause))
+            stream_lead.tail = (dropped, cause)
+            if lead_state:
+                lead_state[0] = replace(
+                    lead_state[0],
+                    tail=stream_lead.tail,
+                    stop=lead_state[0].stop if invalid else progressive.STOP_STREAM_CUT,
+                )
+            return schema_.model_construct(beats=taken), int(invalid)
+
+        async def stream_lead_beat(
+            raw: Any,
+            n: int,
+            *,
+            read_k: TurnRead,
+            schema_: type[RenderedBeats],
+            start_: int,
+            used_: int,
+            base_: Rendered,
+        ) -> None:
+            """#1174 (ADR-261): one complete beat of the streamed first render (``n`` from 0):
+            validated (``stream_beat``, ``hold_length``), stopped by the lead rule's static
+            checks and ADR-261's waits, and once the run holds a ``say`` or ``do`` of the
+            speaker, gated by the deterministic output policies, checked (phase A over the
+            beats so far, ``find_lead``) and committed as the first speaker stage, while the
+            render streams. A beat that ends the run stops the streamed lead: the render's end
+            decides the lead, as under ``lead``. A malformed beat does too (#1176:
+            ``malformed``). #1175: a first beat the extraction reads is extracted at once, on
+            its own, from a slot reserved for it (``budget`` when the budget cannot fund it);
+            its claims, and the delivered beats', are the whole render's check's
+            (``StreamState.fixed``)."""
+            if stream_lead.stopped or stream_lead.lead is not None:
+                return
+            decl = stream_beat(raw, n, schema_)
+            if decl is None:
+                stream_lead.stop(progressive.STOP_MALFORMED)
+                return
+            stream_lead.decls.append(decl)
+            partial_render = schema_.model_construct(beats=list(stream_lead.decls))
+            held_render, _, dropped = hold_length(
+                partial_render, max_chars, hidden=hidden, used=used_
+            )
+            if dropped:
+                stream_lead.stop()  # past the requested length: the render drops it
+                return
+            made, made_sketches = _beats_of(
+                held_render, start=start_, actor=read_k.character.id, narrator=False
+            )
+            newest = made[-1]
+            if (
+                lead_static(newest) is not None
+                or lead_skips(newest) is not None
+                or progressive.stream_waits(newest)
+            ):
+                stream_lead.stop()
+                return
+            speaker = read_k.character.id
+            if not (newest.kind in (SAY, DO) and newest.character_id == speaker):
+                return  # the run goes on: a lead holds a say or a do
+            if roles_state and roles_rt.narrates_reaction(newest, speaker, roles_state[0]):
+                # #1195 (ADR-270): a reaction narrated in the lead is the reaction rules' to
+                # decide (FR-MULTI-9), at the render's end, as under ``lead``.
+                stream_lead.stop()
+                return
+            if deterministic_check("\n".join(b.text for b in made), policies).violations:
+                stream_lead.stop()  # the output gate would reject the run (FR-GUARD-2)
+                return
+            prefix_rendered = replace(base_, beats=made, sketches=made_sketches)
+            # #1194: one turn's minted names, shared by every early check and the whole render's
+            # check, so a fixed claim's minted id always has its name.
+            minted = stream_lead.introductions or Introductions()
+            async with turn_check(
+                db,
+                models,
+                story_id,
+                read_k,
+                prefix_rendered,
+                say=say,
+                do=do,
+                operation_id=op.operation_id,
+                read_set=read_set,
+                configuration=configuration,
+                budget=budget,
+                clock=StageClock(),
+                introductions=minted,
+                release_extraction=False,
+                settle_salience=False,
+                staged_beliefs=turn_stage.accepted(speaker),
+                earlier_cites=True,
+            ) as check:
+                if check.unknown_names(newest.beat):
+                    stream_lead.stop()  # a person the render may introduce after its beats
+                    return
+                if not check.prefix_ok(newest.beat):
+                    # #1175 (ADR-261 decision 1): the extraction reads the run. Only the
+                    # render's first beat, alone, is extracted early; otherwise the render's
+                    # end decides, as under ``lead``.
+                    if len(made) != 1 or newest.beat != start_:
+                        stream_lead.stop()
+                        return
+                    if budget.expired() or not budget.can_afford_unreserved(1):
+                        stream_lead.stop(progressive.STOP_BUDGET)
+                        return
+                    budget.reserve(EXTRACTION, 1)
+                    states = await check.extract_ahead()
+                    if not states or any(v != "ran" for v in states.values()):
+                        stream_lead.stop()  # it failed: the whole check extracts the beat
+                        return
+                    stream_lead.extracted.update(states)
+                    stream_lead.fixed.update(check.claims_of([newest.beat]))
+                    stream_lead.fixed_beats[newest.beat] = newest
+                    # #1194: its claims are the whole render's, so are the names they minted,
+                    # whether or not the lead commits.
+                    stream_lead.introductions = minted
+                lead, lead_checked = await find_lead(check, speaker, read_k, prefix_rendered, False)
+                if check.verifier is not None:
+                    stream_lead.verifiers.append(check.verifier)
+                if lead_checked is None or lead.numbers != {b.beat for b in made}:
+                    stream_lead.stop()
+                    return
+                lead = replace(lead, stop=progressive.STOP_NONE, mode=progressive.STREAM)
+                lead_state[:] = [lead]
+                count_lead(lead.outcome())
+                lead_rendered = replace(prefix_rendered, beats=list(lead.beats))
+                part = progressive.Part(0, speaker, lead.beats)
+                parts.append(part)
+                progressive.settled(op.operation_id, part)
+                await commit_part(op, read, 0, speaker, lead_rendered, lead.beats, lead_checked)
+                kept.append(SimpleNamespace(primary=0, lead=True))
+                stream_lead.lead = lead
+                stream_lead.raw = tuple(made)
+                stream_lead.introductions = minted
+                # #1176: the delivered beats' claims are the whole render's check's.
+                stream_lead.fixed.update(check.claims_of(lead.numbers))
+                stream_lead.fixed_beats.update({b.beat: b for b in made})
+                # #1177: and so is their verification, never made again after the commit.
+                stream_lead.adopted = Adopted.of(check, lead.last)
+
+        prefetch_for: list[TurnRead] = []
+        """#1137: the render whose check environment is read once its model call starts."""
+        prefetching: list[asyncio.Task[Prefetched]] = []
+        """#1137: that environment, being read."""
 
         async def render_primary(
             k: int,
@@ -6428,27 +7376,99 @@ async def play(
                 if spec is None:
                     timing.assemble_s += time.perf_counter() - assembling
                     rendering[:] = [read_k.character.id]
-                char_render, n = await render_beats(
-                    models,
-                    inputs,
-                    render_schema(
-                        actor_id=read_k.character.id,
-                        player_id=read.player_id if read.player_id != read_k.character.id else None,
-                        cast_ids=cast_ids,
-                        cast_names=read.names,
-                        max_beats=max_beats,
-                        states=book.tracked(),
-                        states_level=book.level,
-                        clock_level=book.clock_level,
-                        clock_fixed=book.clock_fixed,
-                        items=book.names_item,
-                        illustrate=bool(sections.illustrate_instruction),
-                        declare_salience=bool(sections.salience_instruction),
-                    ),
-                    variant=STRUCTURED,
-                    params=params,
-                    budget=budget,
+                if spec is None and prefetch_for and prefetch_for[0] is read_k:
+                    # #1137: the check's reads start with the render's model call.
+                    prefetch_for.clear()
+                    prefetching[:] = [
+                        asyncio.create_task(
+                            prefetch_env(
+                                db,
+                                story_id,
+                                read_k,
+                                read_set=read_set,
+                                configuration=configuration,
+                            )
+                        )
+                    ]
+                char_schema = render_schema(
+                    actor_id=read_k.character.id,
+                    player_id=read.player_id if read.player_id != read_k.character.id else None,
+                    cast_ids=cast_ids,
+                    cast_names=read.names,
+                    max_beats=max_beats,
+                    states=book.tracked(),
+                    states_level=book.level,
+                    clock_level=book.clock_level,
+                    clock_fixed=book.clock_fixed,
+                    items=book.names_item,
+                    illustrate=bool(sections.illustrate_instruction),
+                    declare_salience=bool(sections.salience_instruction),
                 )
+                if first and stream_lead.lead is not None:
+                    # #1176 (ADR-261 decision 3): a regeneration after the streamed lead was
+                    # delivered could drop or contradict it: the draft's violating tail beats
+                    # are repaired instead (``render_primary``).
+                    raise _TailGated
+                if first and spec is None and attempt == 0 and await streams_first(char_schema):
+                    # #1174 (ADR-261): the first render streams; its lead may commit before it
+                    # ends (``stream_lead_beat``).
+                    stream_lead.streamed = True
+                    _, _, streaming_messages = models.prepare(
+                        "generation", inputs, variant=STRUCTURED
+                    )
+                    beat_hook = partial(
+                        stream_lead_beat,
+                        read_k=read_k,
+                        schema_=char_schema,
+                        start_=next_beat,
+                        used_=used,
+                        base_=Rendered(
+                            beats=[],
+                            sketches={},
+                            introductions=[],
+                            retrievals=list(retrievals),
+                            attempts=1,
+                            narrator=False,
+                            prompt_hash=prompt_hash(streaming_messages),
+                            finish_reason="stop",
+                            character_inputs=inputs,
+                            steps=[],
+                            steps_beat=next_beat,
+                            context=knowing,
+                            contexts=[knowing],
+                        ),
+                    )
+                    stream_lead.received.clear()
+                    try:
+                        char_render, n, outcome_ = await render_beats_stream(
+                            models,
+                            inputs,
+                            char_schema,
+                            variant=STRUCTURED,
+                            params=params,
+                            budget=budget,
+                            on_beat=beat_hook,
+                            on_restart=stream_lead_restart,
+                            received=stream_lead.received,
+                            marks=stream_lead.marks,
+                        )
+                    except (_TailInvalid, ModelUnavailable) as exc:
+                        if stream_lead.lead is None:
+                            raise  # #1176: before any delivery, today's path
+                        char_render, n = stream_tail(char_schema, exc)
+                        outcome_ = "used"
+                    stream_lead.outcome = outcome_  # #1177: multi.lead.stream
+                    # #1174: an endpoint that refused ``stream`` answered whole: as ``lead``.
+                    stream_lead.streamed = outcome_ == "used"
+                else:
+                    char_render, n = await render_beats(
+                        models,
+                        inputs,
+                        char_schema,
+                        variant=STRUCTURED,
+                        params=params,
+                        budget=budget,
+                    )
                 retries += n
                 char_render, _, _ = hold_length(char_render, max_chars, hidden=hidden, used=used)
                 char_start = next_beat
@@ -6498,6 +7518,8 @@ async def play(
                 for retrieval in retrievals:
                     draft = _with_context(draft, retrieval)
                 by_draft[id(draft)] = rendered
+                if first and spec is None and attempt == 0:
+                    stream_lead.first = draft  # #1176: what a rejected tail repairs from
                 return draft
 
             gating = time.perf_counter()
@@ -6522,6 +7544,11 @@ async def play(
                     withheld=partial(refuse_withheld, db),
                     context_of=draft_guard,
                 )
+            except _TailGated:
+                # #1176: the regeneration the gate asked for is not made; its held calls go
+                # back, as the gate gives back what a check leaves.
+                budget.release_to(0)
+                outcome = None
             except ModelUnavailable as exc:
                 unafforded = exc.reason == RENDER_UNAFFORDED
                 if (
@@ -6530,8 +7557,11 @@ async def play(
                     or len(order) < 2
                 ):
                     raise
-                if unafforded and progressive_turn and kept:
-                    # #1113 (ADR-236): after a committed stage, the turn ends incomplete.
+                if unafforded and progressive_turn and (kept or held):
+                    # #1113 (ADR-236): after a committed stage, the turn ends incomplete
+                    # (ADR-243: a held primary commits first, its fallback line final).
+                    assert merged is not None  # noqa: S101 - a primary settled
+                    await release(merged)
                     raise progressive.Stopped(progressive.BUDGET) from exc
                 # #1092 (FR-MULTI-11, FR-GUARD-6, FR-MODEL-6): with several primaries, one
                 # whose render never validated releases its safe fallback line (never its
@@ -6575,6 +7605,32 @@ async def play(
                     ),
                     False,
                 )
+            if (
+                first
+                and stream_lead.lead is not None
+                and (outcome is None or outcome.fallback_used)
+            ):
+                # #1176 (ADR-261 decision 3): the gate rejected the draft after the streamed
+                # lead was delivered: the draft stands, its violating tail beats repaired on
+                # their own after its check (``gate_flags``), never the whole render again.
+                stream_lead.gated = True
+                first_draft: Draft = stream_lead.first
+                outcome = Gated(
+                    draft=first_draft,
+                    # The draft's rejection, as the gate recorded it (its audit event).
+                    rejected=(
+                        Rejected(
+                            first_draft.text,
+                            deterministic_check(first_draft.text, policies),
+                            OUTPUT_POLICY,
+                            0,
+                        ),
+                    )
+                    if outcome is None
+                    else outcome.rejected,
+                    attempts=1,
+                )
+            assert outcome is not None  # noqa: S101 - only a delivered stream leaves none
             if spec is not None:
                 # #1117: booked when it is adopted; never released as a fallback.
                 spec.render_s = time.perf_counter() - gating
@@ -6660,7 +7716,8 @@ async def play(
                     input_qualifiers=input_qualifiers[0],
                     with_input=not kept,
                 )
-                if progressive_turn
+                # ADR-243: behind a held primary, k does not commit before k + 1's rebuild.
+                if progressive_turn and not held
                 else None,
             )
             spec.task = asyncio.create_task(speculate(spec, k + 1, read_k1))
@@ -6762,10 +7819,13 @@ async def play(
         next_beat = 2 + len(split.narrated)
         read_k = read
 
-        def snapshot() -> SimpleNamespace:
-            """#1113: the render loop's state after a committed speaker stage (``kept``)."""
+        def snapshot(primary: int) -> SimpleNamespace:
+            """#1113: the render loop's state after a committed speaker stage (``kept``), that
+            of primary ``primary``'s settle (#1164)."""
             assert merged is not None  # noqa: S101 - a stage commits a settled primary
             return SimpleNamespace(
+                primary=primary,
+                lead=False,
                 order=list(order),
                 report_order=list(report_multi.order),
                 not_present=list(report_multi.not_present),
@@ -6796,6 +7856,285 @@ async def play(
                 paused=paused_mid_turn[0],
             )
 
+        async def release(live: Checked) -> None:
+            """ADR-243 (FR-REPAIR-5): every held primary commits as its speaker stage, in order,
+            with its settled beats still in ``live`` (the turn's beats now: a fallback line a
+            later line of its speaker dropped is not among them), and is delivered then."""
+            now = {b.beat for b in live.beats}
+            while held:
+                part_k = held.pop(0)
+                # #1164: the first speaker's delivered lead is not part of its second stage.
+                beats_k = tuple(
+                    b for b in part_k.beats if b.beat in now and b.beat not in committed_beats
+                )
+                state_k = part_k.state
+                without_dropped(state_k.merged, state_k.turn_stage, now)
+                continues = bool(getattr(part_k, "lead", False))
+                if continues:
+                    at = next(i for i, e in enumerate(kept) if e.lead)
+                    if not beats_k:
+                        # #1164: the lead was the whole render: its entry is the primary's.
+                        state_k.parts = list(parts)
+                        kept[at] = state_k
+                        continue
+                    # #1164 (ADR-258): a rebase at this commit keeps the lead as the
+                    # primary's whole part and drops the rest (``lead_tail_dropped``).
+                    kept[at] = lead_only(state_k, {b.beat for b in beats_k})
+                part = progressive.Part(part_k.k, part_k.character_id, beats_k)
+                parts.append(part)
+                progressive.settled(op.operation_id, part)
+                state_k.parts = list(parts)
+                await commit_part(
+                    op,
+                    read,
+                    part_k.k,
+                    part_k.character_id,
+                    part_k.rendered,
+                    beats_k,
+                    live,
+                    continues=continues,
+                )
+                kept.append(state_k)
+
+        def lead_static(b: TurnBeat) -> str | None:
+            """#1164: the lead rule's static stop for one beat (``beat_stop``; the co-author
+            player's narration)."""
+            if authority_rules.is_narrated(b):
+                return progressive.STOP_EFFECTS  # the co-author player's narration
+            return progressive.beat_stop(b)
+
+        def lead_skips(b: TurnBeat) -> str | None:
+            """#1164: a beat a clock at ``on`` would read a skip from stops the lead."""
+            clock_ = books[0].clock
+            if clock_ is not None and clock_.level == ON_LEVEL and skipping.candidates([b], clock_):
+                return progressive.STOP_EFFECTS
+            return None
+
+        async def find_lead(
+            check: TurnCheck, speaker: str, read_k: TurnRead, rendered_k: Rendered, replaced: bool
+        ) -> tuple[progressive.Lead, Checked | None]:
+            """#1164 (ADR-258): the first speaker's lead (``progressive.lead_prefix``), verified
+            (``TurnCheck.verify_to``) and settled over itself alone, with its ``Checked`` (the
+            beats as they settle, their claims and mentions); no lead leaves nothing verified
+            early that ``finish`` would not verify the same."""
+            if rendered_k.finish_reason == "fallback":
+                # FR-REPAIR-5: a fallback line never leads (a later line could drop it).
+                return progressive.Lead(speaker, (), progressive.STOP_HELD), None
+            if replaced:
+                return progressive.Lead(speaker, (), progressive.STOP_EXTRACTION), None
+            if check.narrator_beats and check.extracts_group(check.narrator_beats):
+                return progressive.Lead(speaker, (), progressive.STOP_NARRATOR), None
+
+            def settled(b: TurnBeat) -> str | None:
+                return None if check.prefix_ok(b.beat) else progressive.STOP_EXTRACTION
+
+            lead = progressive.lead_prefix(
+                rendered_k.beats, speaker, [lead_static, lead_skips, settled]
+            )
+            if not lead.delivered:
+                return lead, None
+            await check.verify_to(lead.last)
+            prefix = check.prefix_checked(lead.last)
+            screened = await check.prefix_screened(lead.last)
+            # #1217 (ADR-273): no copied-line clause. The lead is the turn's first render's, whose
+            # beats are all its own character's or narration (``_beats_of``), and a copy is only
+            # ever of another speaker's beat (``copy_check.find``), so it could never fire.
+            for b in sorted(prefix.beats, key=lambda b: b.beat):
+                bad = (
+                    b.beat in screened
+                    or _hallucinated(prefix, b)
+                    or (
+                        bool(_violations(prefix, b))
+                        and not (b.kind == SAY and b.intent in UNREPAIRED_INTENTS)
+                    )
+                )
+                if bad:
+                    lead = lead.before(b.beat, progressive.STOP_VIOLATION)
+                    break
+            if not lead.delivered:
+                return lead, None
+            # The settlement over the lead alone (States, due events, reconciliation,
+            # perception): a beat it would change ends the lead before it.
+            scratch = _kept_checked(prefix)
+            _drop_beats(scratch, {b.beat for b in scratch.beats if b.beat not in lead.numbers})
+            check_states(scratch, turn_stage)
+            changed = {
+                int(c.claim.beat or 0) for c in scratch.checked if state_effects.is_state_claim(c)
+            }
+            schedule_, clock_now = schedules[0], books[0].clock
+            if schedule_ is not None and clock_now is not None:
+                found_cut, found_timed = stopping.cut(
+                    clock_now,
+                    schedule_,
+                    scratch.beats,
+                    say=say or "",
+                    do=do or "",
+                    player_last=1 + len(split.narrated),
+                    steps=_declared_steps(scratch),
+                    mode=SEQUENTIAL_MODE,
+                    created=[],
+                )
+                marks, drops = stopping.marks_of(found_cut, found_timed)
+                changed |= {m.beat for m in marks} | set(drops)
+            found_r = await reconcile_checked(
+                db,
+                story_id,
+                read,
+                scratch,
+                mode=multi.SEQUENTIAL,
+                order=[p.id for p in order],
+                firsts=[min(lead.numbers)],
+            )
+            changed |= set(found_r.attempts)
+            changed |= {n for n, _ in found_r.dropped_requests if n is not None}
+            changed |= {n for n, _ in found_r.dropped_latents}
+            scratch = await validate_perception(db, story_id, read, scratch, settings)
+            changed |= {b.beat for b, _ in scratch.qualifier_rejected}
+            changed &= lead.numbers
+            if changed:
+                lead = lead.before(min(changed), progressive.STOP_VIOLATION)
+                if not lead.delivered:
+                    return lead, None
+            by_number = {b.beat: b for b in scratch.beats}
+            lead = progressive.Lead(
+                speaker, tuple(by_number[b.beat] for b in lead.beats), lead.stop
+            )
+            _drop_beats(prefix, {b.beat for b in prefix.beats} - lead.numbers)
+            prefix.beats = list(lead.beats)
+            return lead, prefix
+
+        async def check_leading(
+            primary: CastEntry,
+            read_k: TurnRead,
+            rendered_k: Rendered,
+            replaced: bool,
+            kwargs: dict[str, Any],
+        ) -> tuple[Checked, frozenset[int]]:
+            """#1164 (ADR-258): the first primary's check with its lead: phase A, the lead
+            verified, settled and committed as its first speaker stage (the first delivery),
+            then phase B over the rest. Answers the checked render (the lead's beats as they
+            committed) and the lead's beat numbers (empty: no lead, one stage as before).
+
+            #1174 (ADR-261): a lead committed while the render streamed (``stream_lead``) is
+            not decided again: the whole render's check verifies it first (``verify_to``), as
+            the lead's own check did, and phase B runs over the rest. #1176: its claims are the
+            lead's check's (``fixed``), so the extraction never reads it."""
+            async with turn_check(db, models, story_id, read_k, rendered_k, **kwargs) as check:
+                streamed = stream_lead.lead
+                if streamed is not None:
+                    await check.verify_to(streamed.last)
+                    lead, lead_checked = streamed, None
+                else:
+                    lead, lead_checked = await find_lead(
+                        check, primary.id, read_k, rendered_k, replaced
+                    )
+                    if early == progressive.STREAM:
+                        # #1174: ``multi.lead.mode``, as this attempt's first render ran;
+                        # #1175, #1176: a stream stop code in place of the render end's.
+                        lead = replace(
+                            lead,
+                            mode=stream_lead.mode,
+                            stop=stream_lead.code or lead.stop,
+                        )
+                    lead_state[:] = [lead]
+                    count_lead(lead.outcome())
+                if lead_checked is not None:
+                    # The lead commits inside the check, before the extraction (ADR-242: a
+                    # delivered part is never edited).
+                    lead_rendered = replace(
+                        rendered_k,
+                        beats=list(lead.beats),
+                        introductions=[
+                            i for i in rendered_k.introductions if i.beat in lead.numbers
+                        ],
+                    )
+                    part = progressive.Part(0, primary.id, lead.beats)
+                    parts.append(part)
+                    progressive.settled(op.operation_id, part)
+                    await commit_part(
+                        op, read, 0, primary.id, lead_rendered, lead.beats, lead_checked
+                    )
+                    kept.append(SimpleNamespace(primary=0, lead=True))
+                checked = await check.finish()
+            if not lead.delivered:
+                return checked, frozenset()
+            committed = {b.beat: b for b in lead.beats}
+            checked.beats = [committed.get(b.beat, b) for b in checked.beats]
+            return checked, lead.numbers
+
+        def stream_reconciled(rendered_k: Rendered, replaced: bool) -> None:
+            """#1174, #1176 (ADR-261; ADR-242: nothing delivered is retracted): the streamed
+            render, at its end, holds the delivered lead's beats as they were received. The
+            output gate never replaces it after a delivery (``render_primary``); a reaction
+            that would rewrite a delivered beat leaves it as delivered. A render the deadline
+            replaced (its extraction could not start) ends the turn ``incomplete`` after the
+            lead (ADR-239).
+
+            #1177: a delivered beat takes the render-level fields the whole render gives it,
+            which come after the beats and are never stored on its event: the figures it
+            declares as characters to model (``declared_characters``, salience) and its
+            illustration point (``illustrate``). The settlement's salience and the turn's
+            illustration points then read the delivered beats as ``lead`` would."""
+            if replaced:
+                raise progressive.Stopped(progressive.DEADLINE)
+            whole = {b.beat: b for b in rendered_k.beats}
+
+            def completed(b: TurnBeat) -> TurnBeat:
+                found = whole.get(b.beat)
+                if found is None:
+                    return b
+                return replace(
+                    b, declared_characters=found.declared_characters, illustrate=found.illustrate
+                )
+
+            stream_lead.raw = tuple(completed(b) for b in stream_lead.raw)
+            if stream_lead.lead is not None:
+                streamed = stream_lead.lead
+                stream_lead.lead = replace(
+                    streamed, beats=tuple(completed(b) for b in streamed.beats)
+                )
+                if lead_state and lead_state[0] is streamed:
+                    lead_state[0] = stream_lead.lead
+            delivered = {b.beat: b for b in stream_lead.raw}
+            rendered_k.beats = sorted(
+                [*delivered.values(), *(b for b in rendered_k.beats if b.beat not in delivered)],
+                key=lambda b: b.beat,
+            )
+
+        def lead_only(state_k: SimpleNamespace, tail: set[int]) -> SimpleNamespace:
+            """#1164 (ADR-258): the first primary's settled state (``state_k``) with the rest of
+            its render (``tail``, its second stage's beats) dropped, its delivered lead its
+            whole part: what a rebase at the second stage's commit continues from."""
+            merged_ = _kept_checked(state_k.merged)
+            _drop_beats(merged_, tail)
+            merged_.repairs = [r for r in merged_.repairs if r.original.beat not in tail]
+            merged_.staged = _restaged((), merged_)
+            stage_ = copy.deepcopy(state_k.turn_stage)
+            for number in sorted(tail):
+                if stage_.get(number) is not None:
+                    stage_.drop(number)
+            first = state_k.renders_done[0]
+            # #1213 item 8 (#1164): keeping the tail's beats in the trimmed render is
+            # unobservable today (no response, history or event payload carries them; the
+            # merged turn and the stage above drop them). Trimmed for consistency, not pinned.
+            trimmed = replace(
+                first,
+                beats=[b for b in first.beats if b.beat not in tail],
+                introductions=[i for i in first.introductions if i.beat not in tail],
+            )
+            return SimpleNamespace(
+                **{
+                    **vars(state_k),
+                    "merged": merged_,
+                    "turn_stage": stage_,
+                    "renders_done": [trimmed, *state_k.renders_done[1:]],
+                    "released": [trimmed],
+                    "parts": [p for p in parts if not (set(int(b.beat) for b in p.beats) & tail)],
+                    "planned": [*state_k.planned, (progressive.LEAD_TAIL_DROPPED, "rebase")],
+                    "lead": True,
+                }
+            )
+
         if kept and progressive_turn:
             # #1113 (ADR-236): a rebase while a later stage ran regenerates from that stage: the
             # committed primaries are restored as they settled, never rendered again, and the
@@ -6816,6 +8155,10 @@ async def play(
             outcomes = list(was.outcomes)
             next_beat = was.next_beat
             parts[:] = was.parts
+            if was.lead and parts:
+                # #1164: the first primary's part, as this attempt continues from it, is its
+                # delivered lead alone (its rest was dropped).
+                progressive.settled(op.operation_id, parts[-1])
             reconciliations[:] = was.reconciliations
             released[:] = was.released
             copy_scope = copy.deepcopy(was.copy_scope)
@@ -6837,17 +8180,20 @@ async def play(
             stop_marks.update(was.stop_marks)
             surfacing[:] = was.surfacing
             paused_mid_turn[0] = was.paused
-            last_kept = order[len(kept) - 1]
+            last_kept = order[kept_primaries() - 1]
             read_k = (
                 read if last_kept.id == read.character.id else replace(read, character=last_kept)
             )
         try:
             for k, primary in enumerate(order):
-                if k < len(kept) and progressive_turn:
+                if k < kept_primaries() and progressive_turn:
                     continue  # #1113: committed as a stage (restored above)
-                if kept and progressive_turn and budget.expired():
+                if (kept or held) and progressive_turn and budget.expired():
                     # #1113 (ADR-236): the deadline after a committed stage ends the turn
-                    # incomplete there; the later primaries are not rendered.
+                    # incomplete there; the later primaries are not rendered. ADR-243: a held
+                    # primary's fallback line is final then, so it commits first.
+                    assert merged is not None  # noqa: S101 - a primary settled
+                    await release(merged)
                     raise progressive.Stopped(progressive.DEADLINE)
                 # #1102: the primary's render, check and repair nest under its span.
                 with tracing.span(
@@ -6888,6 +8234,11 @@ async def play(
                         rendered_k, replaced = replace_unextractable(read_k, adopted[0], next_beat)
                         outcome_k = adopted[1]
                     else:
+                        if k == 0 and merged is None:
+                            # #1137 (NFR-PERF-9): the first render's check environment is read
+                            # while its model call is in flight (nothing of the attempt is
+                            # committed yet, so it reads what the check would).
+                            prefetch_for[:] = [read_k]
                         rendered_k, outcome_k, replaced = await render_primary(
                             k, read_k, next_beat, prebuilt=prebuilt
                         )
@@ -6950,12 +8301,8 @@ async def play(
                         start_speculation(
                             k, rendered_k, max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
                         )
-                    checked_k = await check_turn(
-                        db,
-                        models,
-                        story_id,
-                        read_k,
-                        rendered_k,
+                    prefetch_for.clear()
+                    check_kwargs: dict[str, Any] = dict(
                         say=say if k == 0 else None,
                         do=do if k == 0 else None,
                         operation_id=op.operation_id,
@@ -6974,10 +8321,61 @@ async def play(
                         staged_beliefs=turn_stage.accepted(primary.id),
                         # #640: a sequential render starts where the earlier ones ended.
                         timed_before=None if simultaneous else merged,
+                        prefetched=prefetching.pop() if prefetching else None,
                     )
+                    lead_numbers: frozenset[int] = frozenset()
+                    """#1164: the first speaker's delivered lead, fixed from here on."""
+                    if k == 0 and stream_lead.streamed:
+                        # #1174 (ADR-261 decision 2): a claim of the streamed render reads only
+                        # its speaker's earlier thoughts; the lead's check's answers and minted
+                        # names are the whole render's too.
+                        check_kwargs["earlier_cites"] = True
+                        check_kwargs["answers_from"] = tuple(stream_lead.verifiers)
+                        if stream_lead.introductions is not None:
+                            check_kwargs["introductions"] = stream_lead.introductions
+                    if k == 0 and stream_lead.lead is not None:
+                        # #1176: the delivered beats stand as delivered; #1177: as verified.
+                        stream_reconciled(rendered_k, replaced)
+                        check_kwargs["adopted"] = stream_lead.adopted
+                    if k == 0 and stream_lead.fixed:
+                        # #1175, #1176: the beats an early check settled keep its claims (never
+                        # extracted twice) while the render still holds them as it read them
+                        # (#1177: but for the render-level fields it read none of).
+                        by_number_k = {b.beat: _unrendered(b) for b in rendered_k.beats}
+                        fixed_k = {
+                            number: claims
+                            for number, claims in stream_lead.fixed.items()
+                            if by_number_k.get(number)
+                            == _unrendered(stream_lead.fixed_beats.get(number))
+                        }
+                        check_kwargs["fixed"] = fixed_k
+                        check_kwargs["fixed_states"] = {
+                            n: v for n, v in stream_lead.extracted.items() if n in fixed_k
+                        }
+                    if (k == 0 and stream_lead.lead is not None) or (
+                        early in (progressive.LEAD, progressive.STREAM)
+                        and k == 0
+                        and not kept
+                        and not held
+                    ):
+                        checked_k, lead_numbers = await check_leading(
+                            primary, read_k, rendered_k, replaced, check_kwargs
+                        )
+                    else:
+                        if progressive_turn and k == 0 and early == progressive.OFF:
+                            count_lead(progressive.STOP_OFF)
+                        checked_k = await check_turn(
+                            db, models, story_id, read_k, rendered_k, **check_kwargs
+                        )
+                    rest: frozenset[int] | None = (
+                        frozenset(b.beat for b in checked_k.beats if b.beat not in lead_numbers)
+                        if lead_numbers
+                        else None
+                    )
+                    """#1164: the beats the settle may still change (``None``: every one)."""
                     # #187: the render's effects dry-run, its narrated State changes read.
                     await read_states(checked_k, turn_stage, read_k.turn)
-                    check_states(checked_k, turn_stage)
+                    check_states(checked_k, turn_stage, rest)
                     if k == 0 and split.narrated:
                         # #180: each narrated beat checked against its character's viewpoint.
                         await authority_rules.verify(
@@ -7027,7 +8425,21 @@ async def play(
                             },
                             player_last=1 + len(split.narrated),
                             stage_=None,
+                            only=rest,
                         )
+                    tail_flags: dict[int, list[CheckedClaim]] | None = None
+                    if k == 0 and stream_lead.gated:
+                        # #1176 (ADR-261 decision 3): the rejected draft's violating tail beats
+                        # are repaired on their own (dropped with the repair module off).
+                        tail_flags = gate_flags(
+                            checked_k.beats, lead_numbers, policies, op.operation_id
+                        )
+                        stream_lead.tail = (len(tail_flags), progressive.TAIL_OUTPUT_POLICY)
+                        if lead_state:
+                            lead_state[0] = replace(lead_state[0], tail=stream_lead.tail)
+                        if not repair_on(configuration):
+                            _drop_beats(checked_k, set(tail_flags))
+                            tail_flags = None
                     if settling:
                         # FR-MULTI-11: the beat that fails verification is repaired alone, before
                         # the next primary renders and sees it.
@@ -7056,15 +8468,21 @@ async def play(
                             # against the earlier renders' (and its own render's earlier) beats.
                             copies=copy_scope if len(order) > 1 else None,
                             copy_before=merged,
-                            # #1112: the earlier primaries' beats are settled: never dropped.
+                            # #1112: the earlier primaries' beats are counted, not dropped here
+                            # (ADR-243: a held one's fallback line is dropped after the merge).
                             before=merged if progressive_turn else None,
+                            # #1164: the delivered lead is fixed; a later line of its speaker
+                            # that ends as the fallback line is dropped (it has a real line).
+                            only=rest,
+                            fixed=lead_numbers,
+                            flagged=tail_flags,
                         )
                         # #638: a beat the ladder rewrote is decided again for any skip it brings.
                         await time_skips(read_k, checked_k, [] if merged is None else merged.beats)
-                        settle_skips(checked_k)
-                        reach_stops(checked_k)
+                        settle_skips(checked_k, rest)
+                        reach_stops(checked_k, rest)
                         if progressive_turn:
-                            checked_k = await settle_primary(k, checked_k, merged)
+                            checked_k = await settle_primary(k, checked_k, merged, lead_numbers)
                         checked_k.staged = _restaged(
                             () if merged is None else merged.staged, checked_k
                         )
@@ -7085,17 +8503,40 @@ async def play(
                             # #1112: its perception validation's repairs, made at its settle.
                             merged.perception_repairs += checked_k.perception_repairs
                             merged.qualifier_rejected += checked_k.qualifier_rejected
-                        part = progressive.Part(k, primary.id, tuple(checked_k.beats))
-                        parts.append(part)
-                        progressive.settled(op.operation_id, part)
+                        # ADR-243 (FR-REPAIR-5): a held primary's fallback line leaves the turn
+                        # when this primary brought its speaker a line; delivered beats never.
+                        # Defensive (#1140, #1203): equivalent today, since no later primary can
+                        # give a held fallback's speaker a line (deleting this pass fails no
+                        # test); it keeps the drop rule applied per primary if one ever could.
+                        drop_fallbacks(merged, turn_stage, fixed=frozenset(committed_beats))
                     renders_done.append(rendered_k)
                     outcomes.append(outcome_k)
                     next_beat = max(next_beat, *(b.beat + 1 for b in rendered_k.beats))
                     if progressive_turn:
-                        # #1113 (ADR-236, FR-EXT-16): the settled primary commits as a stage.
-                        await commit_part(op, read, k, primary.id, rendered_k, checked_k, merged)
-                        kept.append(snapshot())
+                        # #1113 (ADR-236, FR-EXT-16): the settled primary commits as a stage,
+                        # unless it (or one held before it) keeps a fallback line a later line
+                        # of its speaker could still drop (ADR-243): then it waits, held.
+                        held.append(
+                            SimpleNamespace(
+                                k=k,
+                                character_id=primary.id,
+                                rendered=rendered_k,
+                                beats=tuple(checked_k.beats),
+                                state=snapshot(k),
+                                # #1164: its second stage, after its delivered lead.
+                                lead=bool(lead_numbers),
+                            )
+                        )
+                        if not holds_fallback(merged, committed_beats):
+                            await release(merged)
         except BaseException:
+            prefetch_for.clear()
+            for task in prefetching:
+                # #1137: a check the turn did not reach reads nothing more.
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+            prefetching.clear()
             for spec in pending_spec:
                 # #1117: a speculation the turn did not reach ends with it; its calls count.
                 await spec.cancel()
@@ -7104,13 +8545,27 @@ async def play(
             raise
         if speculating:
             report_multi.speculation = spec_report.report()
+        if early in (progressive.LEAD, progressive.STREAM):
+            # #1164 (ADR-258): ``turn_report.multi.lead`` (codes and counts only); #1174: its
+            # ``mode`` under ``stream``.
+            found_lead = (
+                lead_state[0]
+                if lead_state
+                else progressive.Lead(None, (), progressive.STOP_NOT_FIRST)
+            )
+            if early == progressive.STREAM and found_lead.mode is None:
+                found_lead = replace(found_lead, mode=stream_lead.mode)
+            if early == progressive.STREAM:
+                found_lead = replace(found_lead, **stream_timing())
+            report_multi.lead = found_lead.report()
         assert merged is not None  # noqa: S101 - every turn renders a primary
         checked = merged
         sequential = len(order) > 1  # #176: an escalation renders another primary
         settled_beats: frozenset[int] = (
             frozenset(b.beat for b in checked.beats) if progressive_turn else frozenset()
         )
-        """#1112: a progressive turn's settled beats (every primary's), final from here on."""
+        """#1112: a progressive turn's settled beats (every primary's), final from here on (ADR-243:
+        but for a held primary's fallback line, which the follow-up's line may still drop)."""
         # #541: the follow-up, repair and composition checks see the whole turn's audience.
         context = await turn_guard(db, story_id, read, [p.id for p in order], checked)
         if turn_roles is not None:
@@ -7217,13 +8672,18 @@ async def play(
             follow_up_render=sequential,
             # #1013: the last primary's beats, then the follow-up's, checked for copied lines.
             copies=copy_scope if sequential else None,
-            fixed=settled_beats,
+            # ADR-243: only the delivered beats are fixed; a held primary's fallback line is
+            # dropped by the follow-up's line of its speaker.
+            fixed=frozenset(committed_beats),
         )
         # #638: a beat the ladder rewrote is decided again for any skip it brings.
         await time_skips(read_k, checked, [])
         settle_skips(checked, unsettled)
         reach_stops(checked, unsettled)
         clock.add("repair", time.perf_counter() - repairing)
+        if held:
+            # ADR-243: no later line can come now; the held primaries commit, each its stage.
+            await release(checked)
         if simultaneous:
             # #175 (FR-MULTI-8): detect → tie-break → repair the losers as attempts.
             await adjudicate_conflicts(read, checked, order, report_multi, turn_stage)
@@ -7699,10 +9159,16 @@ async def play(
         k: int,
         character_id: str,
         rendered_k: Rendered,
-        checked_k: Checked,
+        part_beats: Sequence[TurnBeat],
         merged: Checked,
+        *,
+        continues: bool = False,
     ) -> None:
-        """#1113 (ADR-236, FR-EXT-16,19): primary ``k``'s settled beats commit as a speaker
+        """#1164 (ADR-258): ``continues``: the stage is the first primary's second, after its
+        delivered lead (its ``speaker`` entry says so, and its ``speaker_delivered``).
+
+        #1113 (ADR-236, FR-EXT-16,19): primary ``k``'s settled beats (``part_beats``; ADR-243:
+        without the fallback lines dropped while it was held) commit as a speaker
         stage of the progressive turn: with its introductions, its State effects (and the
         requests for read-only external values) and the clock advances up to its last beat; the
         first stage also commits the player's input and is the turn's ordinary commit (its
@@ -7726,7 +9192,7 @@ async def play(
                 op.add_commit_step(fail_queue)
         beats = [
             replace(b, mentions=tuple(m.as_payload() for m in merged.mentions.get(b.beat, ())))
-            for b in checked_k.beats
+            for b in part_beats
         ]
         numbers = {b.beat for b in beats}
         stage_beats(op, beats)
@@ -7771,7 +9237,10 @@ async def play(
         # #1115: ``last_beat`` bounds the stage's delivered part (its beats after the previous
         # stage's ``last_beat``), so a delivery stream reads its parts from storage.
         last_beat = max(numbers, default=max(committed_beats, default=0))
-        op.stage_turn(staged_turns.SPEAKER, character_id=character_id, part=k, last_beat=last_beat)
+        entry: dict[str, Any] = {"character_id": character_id, "part": k, "last_beat": last_beat}
+        if continues:
+            entry["continues"] = True
+        op.stage_turn(staged_turns.SPEAKER, **entry)
         await commit_stage(op)
         if FIRST_DELIVERY not in fixed:
             # #1115 (NFR-PERF-9): the first speaker stage committed is the first delivery.
@@ -8475,6 +9944,13 @@ async def play(
             report["multi"] = multis[0].report()
             if len(multis[0].order) > 1:
                 multi.count_turn(multis[0].mode)
+        elif multis and multis[0].lead is not None:
+            # #1164 (ADR-258): a combined render's progressive turn reports its parts and lead.
+            report["multi"] = {
+                "delivery": "progressive",
+                "parts": list(multis[0].parts or []),
+                "lead": dict(multis[0].lead),
+            }
         composition = composed[0] if composed else None
         message_outcomes = (
             [composition.detection]
@@ -8576,10 +10052,7 @@ async def play(
             clock=clock,
         )
         extraction.record_metrics([*checked.outcomes, *message_outcomes], checked.checked)
-        for repaired in checked.repairs:
-            count_repair(
-                repaired.rung, repaired.repair_class.value, dropped=repaired.drop_cause is not None
-            )
+        count_repairs(checked)
         count_degradation(report["degradation"])  # #456
         if staged_turn[0] and illustration.queues and fixed.get("illustration"):
             # #265: a staged turn's accepted illustration points, queued at its completion.
@@ -8626,6 +10099,11 @@ async def play(
         steps = _degradation(gated[0] if gated else None, rendered, checked)
         report["degradation"] = list(dict.fromkeys(s.step for s in steps))
         report["degradation_details"] = [s.payload() for s in steps]
+        if checked.repairs:
+            # #1147: the delivered stages' repairs, as ``write_report`` records them.
+            report["repairs"] = repairs_report(checked)
+        if checked.repairs or checked.repair_renders:
+            report["repair"] = repair_totals(checked)
         return report
 
     async def settle() -> None:
@@ -8659,8 +10137,19 @@ async def play(
             closed = await staged_turns.close_unsettled(
                 db, story_id, op.operation_id, reason, unsettled_report(rendered_, checked_)
             )
+            if not closed and isinstance(exc, RevalidationRequired):
+                # #1147: a discard abandoned the turn meanwhile and the settlement's commit
+                # revalidation refused it (``Abandon``): 409, as a stage's discard is.
+                raise TimelineChanged(
+                    "a control action changed the timeline while the turn was settling",
+                    {
+                        "current_revision": exc.state.current_revision,
+                        "operation_id": op.operation_id,
+                    },
+                ) from None
             if not closed:
                 raise  # a discard abandoned the turn meanwhile: its error is the answer
+            count_repairs(checked_)  # #1147: the delivered stages' repairs
             count_degradation([SETTLEMENT_INCOMPLETE])
 
     # -- #212: a staged turn's later stages -------------------------------------------------

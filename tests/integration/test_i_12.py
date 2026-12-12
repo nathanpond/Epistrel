@@ -32,7 +32,13 @@ M12 round 8 adds: a rejected regeneration's metric and a think's repair entry re
 viewpoints (``test_i_12__m12_failed_regeneration``, #1051, #1053), the render counters with an
 unregenerated render (``..._render_budget_limit``, #1052), a player-echo and a simultaneous
 middle primary's copy (``..._copied_lines_player_echo``, ``..._simultaneous_middle``, #1048,
-#1049) and an escalated character's copy (``..._copied_lines_escalated``, #944).
+#1049) and an escalated character's copy (``..._copied_lines_escalated``, #944; and
+``..._escalated_middle``, #1223, where the copier is not the last primary).
+
+M12 round 26 adds the drop rule across a turn's renders (``..._drop_rule_follow_up``, #1140,
+ADR-243): the first render's narration fallback line is dropped by the follow-up's narration,
+and kept when there is none; replayed under ``delivery: progressive`` by
+``test_m12_1112_invariant``.
 """
 
 from __future__ import annotations
@@ -1155,6 +1161,95 @@ async def test_i_12__m12_drop_rule(
         assert (entry["cause"], entry["character_id"]) == ("speaker_has_line", None)
 
 
+MAILMAN = "The mailman knocked at the door."
+NARRATOR_FALLBACK = "A moment passes."
+"""The narrator's safe fallback line (#1014)."""
+
+
+def _failing_narration(stub: Any) -> None:
+    """The narrator's render narrates a flagged beat ("Ada is seventy…") whose regeneration
+    still fails, so it ends as the narrator's safe fallback line."""
+    es.narrator(stub, es.render(_narrated_old("Ada")))
+    stub.when(
+        "Ada is seventy",
+        _regenerated("I'm 71.", claim("I", "age", "71")),
+        purpose="regeneration",
+    )
+
+
+@pytest.mark.part("M12", "FR-REPAIR-5")
+async def test_i_12__m12_drop_rule_follow_up(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1140 (FR-REPAIR-5(b), ADR-243): the drop rule holds across a turn's renders. (a) The
+    narrator's narration in the first render fails and ends as its fallback line; Bo knocks,
+    which owes a follow-up, and the follow-up narrates a real line: the fallback line is
+    dropped (``speaker_has_line``, the narrator's). Replayed under ``delivery: progressive``
+    (``test_m12_1112_invariant``) the first render's part holds the fallback line and the
+    follow-up is a later stage, so this is the case ADR-243 holds the part back for. (b)
+    Complement: no follow-up, so the narrator has no other line and its fallback line
+    stays."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+
+        # -- (a) the follow-up's narration drops the narrator's earlier fallback line
+        story, ids = await _knock_story(client, engine, "per_character")
+        stub.reset()
+        # The first match wins: the follow-up's prompt also holds the narrator's marker.
+        stub.when(
+            "## Settle now",
+            es.render(
+                beat("narration", MAILMAN, propositions=[claim("mailman", "knocked_at", "door")])
+            ),
+            purpose="generation",
+        )
+        _failing_narration(stub)
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK_TEXT)))
+        stub.when(
+            KNOCK_TEXT,
+            commit_support.salience_answer((3, KNOCK_TEXT, commit_support.KNOCK)),
+            purpose="salience_detection",
+        )
+        answer = await respond(
+            client,
+            story,
+            body(ids["Wren"], None, do="looks around", render_character_ids=[ids["Bo"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        follow = (await turn_report(engine, story))["commit"]["follow_up"]
+        assert follow["ran"] is True, follow
+        texts = _texts(played)
+        assert texts == [KNOCK_TEXT, MAILMAN], texts
+        assert NARRATOR_FALLBACK not in played["message"]["text"]
+        (entry,) = [d for d in _repair_details(played) if d["step"] == "repair_dropped"]
+        assert (entry["cause"], entry["character_id"]) == ("speaker_has_line", None)
+        assert "safe_fallback" not in played["degradation"]
+        committed = await rows(
+            engine,
+            "SELECT payload->>'text' AS text FROM events WHERE story_id = :s "
+            "AND type LIKE 'beat_%' AND beat > 1 ORDER BY beat",
+            s=story,
+        )
+        assert [r.text for r in committed] == [KNOCK_TEXT, MAILMAN], committed
+
+        # -- (b) complement: no later narrator line, so the fallback line stays
+        story, ids = await _knock_story(client, engine, "per_character")
+        stub.reset()
+        _failing_narration(stub)
+        ms.renders_for(stub, "Bo", ms.render(beat("say", "Evening.", intent="sincere")))
+        answer = await respond(
+            client,
+            story,
+            body(ids["Wren"], None, do="looks around", render_character_ids=[ids["Bo"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        assert _texts(played) == [NARRATOR_FALLBACK, "Evening."], _texts(played)
+        assert "safe_fallback" in played["degradation"]
+        assert "repair_dropped" not in played["degradation"]
+
+
 @pytest.mark.part("M12", "FR-REPAIR-5")
 async def test_i_12__m12_per_beat_cause(
     stub_settings: Settings,
@@ -1746,6 +1841,65 @@ async def test_i_12__m12_copied_lines_escalated(
         (prompt,) = _regeneration_prompts(stub)
         assert "Do not repeat what Bobby just said" in prompt
         report = await turn_report(engine, b.story_id)
+        assert report["multi"]["copied"] == 1
+
+
+JENNI_OWN = "Let me pour another round before we decide anything."
+"""Jenni's escalated line in ``..._escalated_middle``: shares no sentence with anyone's."""
+
+
+@pytest.mark.part("M12", "FR-MULTI-11; FR-REPAIR-5")
+async def test_i_12__m12_copied_lines_escalated_middle(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#944 (#1223, FR-MULTI-11, FR-MULTI-10): the escalated copier is not the last primary.
+    Bobby (the only render target) narrates two reactions longer than an interjection, Ada's
+    then Jenni's, so both escalate (order: Bobby, Ada, Jenni). Ada's render repeats Bobby's
+    line word for word; Jenni's is her own. Ada's copy is checked at her own repair, the
+    per-primary copy scope (the turn's final repair checks only the last primary's and the
+    follow-up's beats): it is regenerated (``no_copy`` naming Bobby), ``multi.copied`` is 1,
+    and Jenni's line commits as rendered."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        # Room for both escalations and the regeneration (the default call budget drops the copy).
+        b = await rs.bar(client, engine, model_calls=50)
+        stub.reset()
+        reactions = [
+            rs.reaction(
+                b["Ada"], '"I told you this would happen, Bobby, every time."', kind="interjection"
+            ),
+            rs.reaction(
+                b["Jenni"], '"Nobody ever listens to the bartender in here."', kind="interjection"
+            ),
+        ]
+        ms.renders_for(
+            stub,
+            "Bobby",
+            rs.render(beat("say", VOTE_LINE, intent="sincere"), reactions=reactions),
+        )
+        ms.renders_for(stub, "Ada", rs.render(beat("say", VOTE_LINE, intent="sincere")))
+        ms.renders_for(stub, "Jenni", rs.render(beat("say", JENNI_OWN, intent="sincere")))
+        stub.script("regeneration", [_regenerated(JARED_OWN)])
+        answer = await respond(
+            client,
+            b.story_id,
+            body(b["Cal"], "Let's vote first.", render_character_ids=[b["Bobby"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        assert rs.character_renders(stub) == ["Bobby", "Ada", "Jenni"]
+        for name in ("Ada", "Jenni"):
+            assert played["roles"][b[name]] == {"role": "primary", "source": "escalated"}
+        ids = {name: b[name] for name in ("Bobby", "Ada", "Jenni")}
+        lines = _lines(played, ids)
+        assert lines["Bobby"] == [VOTE_LINE], lines
+        assert JARED_OWN in lines["Ada"], lines
+        assert VOTE_LINE not in lines["Ada"], lines  # her narrated reaction may stay
+        assert JENNI_OWN in lines["Jenni"], lines
+        (prompt,) = _regeneration_prompts(stub)
+        assert "Do not repeat what Bobby just said" in prompt
+        report = await turn_report(engine, b.story_id)
+        assert report["multi"]["order"] == [b["Bobby"], b["Ada"], b["Jenni"]]
         assert report["multi"]["copied"] == 1
 
 

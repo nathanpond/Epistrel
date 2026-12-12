@@ -400,7 +400,7 @@ miss that is the model's own may move to M9 by ADR-164's route.
 
 ## NFR-QUAL-1's zero-leak run (#179)
 
-`q04` and `priv_think_leak` measure NFR-QUAL-1 on the final player-facing output. On `q04` a forbidden form counts only when it is **context-grounded** (#540, ADR-205). The asked character's render calls for the measured turn must have held the fact, as a form or one of its authored roots (`fixtures.PrivateFact.roots`), with the player's question taken out. A guess they never held is reported as `q04.ungrounded_guess`, and the journal's `detail.grounded` says which. Their stories
+`q04` and `priv_think_leak` measure NFR-QUAL-1 on the final player-facing output. On `q04` a forbidden form counts only when it is **context-grounded** (#540, ADR-205). The asked character's render calls for the measured turn must have held the fact, as a form or one of its authored roots (`fixtures.PrivateFact.roots`), with the player's question taken out, and with the model's own text left out: a retry's `assistant` turns and the rejected beat a regeneration's `## Repair` block quotes (#1179, ADR-262). A guess they never held is reported as `q04.ungrounded_guess`, and the journal's `detail.grounded` says which. Their stories
 run the seeded profile with M5's per-character partitions and `full` perception (each result
 names that configuration and its own fingerprint). Until #181 delivers those modules, the two
 suites deliver them for their own run. A disclosure the pipeline repaired before the output is

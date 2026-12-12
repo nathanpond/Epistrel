@@ -5,7 +5,9 @@
 as it settled (``progressive.observe_settles``). ``Probe.check`` then asserts the invariant of
 #1112: for every committed turn, the beats each primary had at its settle are its beats in the
 committed turn, event for event (kind, actor, and the stored payload but for the mentions the
-commit resolves), with no beat of a settled part dropped or added.
+commit resolves), with no beat of a settled part dropped or added. ``lead=True`` (#1164) forces
+``early_delivery = lead`` too: a first primary may settle as two parts (its lead, then the
+rest), both checked.
 """
 
 from __future__ import annotations
@@ -24,6 +26,26 @@ from epistrel.core.turns.beats import beat_payload, event_type_of
 from epistrel.orchestrator.structured import progressive
 from tests.event_support import rows
 
+TIMES = ("first_beat_ms", "ttft_ms")
+"""#1177: ``multi.lead``'s times under ``stream`` (from the request's acceptance; null when the
+first render did not stream)."""
+
+
+def lead_codes(lead: dict[str, Any]) -> dict[str, Any]:
+    """``multi.lead`` without #1177's times, each checked to be a whole number of ms or null:
+    null unless the first render streamed (``stream`` ``used``), and then ``ttft_ms`` set and
+    no later than ``first_beat_ms`` (null only for a reply with no beat streamed)."""
+    for key in TIMES:
+        value = lead.get(key)
+        assert value is None or (isinstance(value, int) and value >= 0), (key, lead)
+        if key in lead and lead.get("stream") != "used":
+            assert value is None, lead
+    if "mode" in lead and lead.get("stream") == "used":
+        assert lead["ttft_ms"] is not None, lead
+        assert lead["first_beat_ms"] is None or lead["ttft_ms"] <= lead["first_beat_ms"], lead
+    return {k: v for k, v in lead.items() if k not in TIMES}
+
+
 UNCOMPARED = frozenset({"mentions"})
 """Payload keys the commit fills in after the settle (the mentions it resolves, #220)."""
 
@@ -31,6 +53,10 @@ UNCOMPARED = frozenset({"mentions"})
 def _comparable(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     dumped = BEAT_TYPES[kind].model_validate(payload).model_dump(mode="json")
     return {k: v for k, v in dumped.items() if k not in UNCOMPARED}
+
+
+def _first(part: progressive.Part) -> int:
+    return min(int(b.beat) for b in part.beats)
 
 
 @dataclass
@@ -42,8 +68,14 @@ class Probe:
     def observe(self, operation_id: str, part: progressive.Part) -> None:
         found = self.parts.setdefault(operation_id, [])
         # A new attempt (a rebase or a regeneration) settles again from the part it starts at
-        # (#1113: a progressive turn's committed stages are not settled again).
-        found[:] = [p for p in found if p.index < part.index]
+        # (#1113: a progressive turn's committed stages are not settled again). #1164: a first
+        # primary's second part (the rest after its lead) keeps its lead part.
+        found[:] = [
+            p
+            for p in found
+            if p.index < part.index
+            or (p.index == part.index and p.beats and part.beats and p.last < _first(part))
+        ]
         found.append(part)
 
     @property
@@ -100,14 +132,20 @@ class Probe:
 
 
 @contextmanager
-def forced_progressive(monkeypatch: pytest.MonkeyPatch) -> Iterator[Probe]:
+def forced_progressive(
+    monkeypatch: pytest.MonkeyPatch, *, lead: bool = False, early: str | None = None
+) -> Iterator[Probe]:
     """Every structured turn in the block runs ``progressive`` (never a simultaneous one), its
-    settles recorded in the answered ``Probe``."""
+    settles recorded in the answered ``Probe``; with ``lead`` (#1164) under ``early_delivery =
+    lead``, with ``early`` (#1174) under that ``early_delivery`` (``stream``)."""
 
     def forced(story: StorySettings, *, simultaneous: bool) -> bool:
         return not simultaneous
 
     monkeypatch.setattr(progressive, "is_progressive", forced)
+    chosen = early if early is not None else progressive.LEAD if lead else None
+    if chosen is not None:
+        monkeypatch.setattr(progressive, "early_delivery_of", lambda *_: chosen)
     probe = Probe()
     with progressive.observe_settles(probe.observe):
         yield probe

@@ -284,6 +284,85 @@ def test_toward_the_player_is_permitted() -> None:
     assert _toward_ok(toward(MAREN, "spoke_to", WREN, MAREN, present=None), Basis.OWN)
 
 
+PASSIVE_RELATIONS = (
+    "is_followed_by",
+    "followed_by",
+    "was_helped_by",
+    "was_sent_by",
+    "is_led_by",
+    "is_watched_by",
+    "was_brought_by",
+    "has_been_warned_by",
+    "was_promised_to",
+    "reports_to",
+    # #1206 (ADR-272): a base-form participle after a be-auxiliary, an adverbed idiom
+    "is_set_against",
+    "was_put_in_charge_of",
+    "were_set_upon",
+    "is_put_with",
+    "was_set_beside",
+    "reports_directly_to",
+    "answers_directly_to",
+    # #1216 (ADR-273): a ``_by`` passive followed by an adverb, with no auxiliary
+    "followed_by_closely",
+    "watched_by_from_afar",
+    "helped_by_again",
+    "is_followed_by_closely",
+    # #1218 item 1 (ADR-273): a standing relationship with no auxiliary
+    "put_in_charge_of",
+    # #1220 (ADR-274): a particle between a position participle and the ``by``, and the
+    # causative "kept waiting by"
+    "waited_on_by",
+    "stepped_on_by",
+    "sat_on_by",
+    "leaned_on_by",
+    "walked_out_on_by",
+    "stood_up_by",
+    "sat_down_by",
+    "kept_waiting_by",
+)
+"""#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
+relationship; each is about the other character."""
+
+ACTIVE_BY_RELATIONS = {
+    "stands_by": "stand",
+    "sits_by": "sit",
+    "waits_by": "wait",
+    "walks_by": "walk",
+    "is_standing_by": "stand",
+    "stood_by": "stand",
+    # #1216 (ADR-273): words after the ``by`` leave a position or movement the subject's own
+    "stands_by_quietly": "stand",
+    "waits_by_the_door": "wait",
+    "walked_by_slowly": "walk",
+    # #1220 (ADR-274): a present-tense position verb is never a passive, particle or not
+    "sits_down_by": "sit",
+}
+"""#1207 (ADR-272): the speaker's own position or movement ending in ``_by``; each stays an
+action toward the other character."""
+
+
+def test_active_by_relations_stay_permitted() -> None:
+    """#1207 (ADR-272): an active ``_by`` form gives its lemma and is ``action_texture`` toward
+    the player's character and toward another present character, while the passive ``_by``
+    forms beside it stay denied. #1220 (ADR-274): those include a particle between a position
+    participle and the ``by`` ("waited_on_by") and the causative "kept_waiting_by"."""
+    for relation, lemma in ACTIVE_BY_RELATIONS.items():
+        assert pm.action_verb(relation) == lemma, relation
+        found = toward(MAREN, relation, WREN, MAREN, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+        found = toward(MALIK, relation, ETHAN, MALIK, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    passives = ("is_followed_by", "was_helped_by", "followed_by", "set_by")
+    particles = ("waited_on_by", "stepped_on_by", "sat_on_by", "leaned_on_by")
+    for relation in (*passives, *particles, "walked_out_on_by", "kept_waiting_by"):
+        assert pm.action_verb(relation) is None, relation
+        denied = Denied(Reason.PLAYER_CHARACTER)
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+        secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+
+
 def test_toward_the_player_stays_denied() -> None:
     """#979: what is about Wren himself stays ``player_character``: Wren as subject (tired,
     picking up the key, taking it from Maren), his relationships or backstory with Maren as
@@ -305,6 +384,9 @@ def test_toward_the_player_stays_denied() -> None:
     assert pm.permission(took, maren, pm.owner_of(took, given), given) == denied
     assert toward(MAREN, "sibling_of", WREN, MAREN) == denied
     for relation in ("is_sister_of", "loves", "remembers", "took_from"):
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+    # ADR-269 (#1199): a passive states Wren's action; a standing relationship is backstory.
+    for relation in PASSIVE_RELATIONS:
         assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
     assert toward(BOBBY_T, "slides_cup_to", WREN, MAREN, free=True) == denied
     assert toward(WREN, "holds", MUG, MAREN, giver=BOBBY_T) == denied
@@ -401,6 +483,13 @@ def test_toward_a_present_character_is_permitted() -> None:
     for relation in ("leans_toward", "looks_at", "glances_at", "stands_beside", "next_to"):
         found = toward(MALIK, relation, ETHAN, MALIK, free=True)
         assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    # ADR-253 (#1137, the P-12 evidence): waiting on or deferring to a present character.
+    for relation in ("is_waiting", "defers_speaking_to", "watches", "follows"):
+        found = toward(MALIK, relation, ETHAN, MALIK, free=True)
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    # Still only Malik's own action: Ethan waiting stays Ethan's.
+    secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+    assert toward(ETHAN, "is_waiting", MALIK, MALIK, free=True) == secret
 
 
 def test_toward_a_present_character_stays_denied() -> None:
@@ -416,6 +505,10 @@ def test_toward_a_present_character_stays_denied() -> None:
     assert toward(MALIK, "sibling_of", ETHAN, MALIK) == secret
     assert toward(MALIK, "spoke_to", CARLOS, MALIK) == secret
     assert toward(MALIK, "nods_to", CARLOS, MALIK, free=True) == secret
+    # ADR-269 (#1199): a passive states Ethan's action; a standing relationship is backstory.
+    for relation in PASSIVE_RELATIONS:
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+    assert toward(MALIK, "follows", ETHAN, MALIK, free=True).ok  # the active form stays
     assert toward(MALIK, "spoke_to", ETHAN, MALIK, present=None) == secret
     three = ns.claim(MALIK, CORE_BY_NAME["spoke_to"].id, ETHAN).model_copy(
         update={"qualifiers": {"about": CARLOS}}
@@ -431,8 +524,9 @@ def test_toward_a_present_character_stays_denied() -> None:
 
 
 def test_action_verb() -> None:
-    """#979: a free relation's first token, lemmatized by the suffix table and the irregulars
-    map; anything not on ``OBSERVABLE_ACTION_VERBS`` fails."""
+    """#979: a free relation's first token (after a leading auxiliary, ADR-253), lemmatized by
+    the suffix table and the irregulars map; anything not on ``OBSERVABLE_ACTION_VERBS``
+    fails."""
     for name, lemma in (
         ("slides_cup_to", "slide"),
         ("gives_nod_to", "give"),
@@ -450,10 +544,127 @@ def test_action_verb() -> None:
         ("slid_mug_to", "slide"),
         ("leansToward", "lean"),
         ("whispers_to", "whisper"),
+        # ADR-253 (#1137): waiting on, deferring to or attending to another; an auxiliary first
+        ("is_waiting", "wait"),
+        ("is_waiting_for", "wait"),
+        ("defers_speaking_to", "defer"),
+        ("watches", "watch"),
+        ("keeps_watching", "watch"),
+        ("follows", "follow"),
+        ("approached", "approach"),
+        # ADR-269 (#1199): active forms beside the passives refused below stay actions
+        ("is_helping", "help"),
+        ("promises_to", "promise"),
+        ("reports", "report"),
+        ("has_sent", "send"),
     ):
         assert pm.action_verb(name) == lemma, name
-    for name in ("is_sister_of", "loves", "remembers", "took_from", "trait", "present_with"):
+    for name in (
+        "is_sister_of",
+        "is_loyal_to",  # an auxiliary, then no action verb
+        "loves",
+        "remembers",
+        "took_from",
+        "trait",
+        "present_with",
+        "is",
+        # ADR-269 (#1199): a passive or a standing relationship is not the subject's own action
+        "is_followed_by",
+        "followed_by",
+        "was_helped_by",
+        "is_led_by",
+        "was_promised_to",
+        "was_sent_to",
+        "being_watched",
+        "reports_to",
+        "answers_to",
+        # #1206 (ADR-272): set/put are participles after be; the idiom's particle after an adverb
+        "is_set_against",
+        "was_put_in_charge_of",
+        "were_set_upon",
+        "reports_directly_to",
+        "answers_directly_to",
+        # #1216 (ADR-273): a ``by`` anywhere after a non-position participle
+        "followed_by_closely",
+        "watched_by_from_afar",
+        "helped_by_again",
+        # #1218 (ADR-273): "put_in_charge_of" is a relationship; "replies_to" and "passed_by"
+        # stay without a lemma (fail safe: Denied), by decision
+        "put_in_charge_of",
+        "puts_in_charge_of",
+        "replies_to",
+        "replied_to",
+        "passed_by",
+        # #1220 (ADR-274): only "<position participle>_by" is the subject's own position
+        "waited_on_by",
+        "stepped_on_by",
+        "sat_on_by",
+        "leaned_on_by",
+        "walked_out_on_by",
+        "stood_up_by",
+        "sat_down_by",
+        "kept_waiting_by",
+    ):
         assert pm.action_verb(name) is None, name
+
+
+def test_action_verb__adr_267() -> None:
+    """#1156 (ADR-267): the speaker's own speech acts and acts of serving, placing, bringing or
+    guiding found in E-06's rejected regenerations, a modal offer or promise and the perfect.
+    Complement: knowing, hearing of, believing, having seen, loving or marrying someone are no
+    action, modal or not."""
+    for name, lemma in (
+        ("advises", "advise"),
+        ("reports_visitors_asked_for", "report"),
+        ("suggests", "suggest"),
+        ("invites_to_sit", "invite"),
+        ("invited_inside", "invite"),
+        ("permits", "permit"),
+        ("agrees_to_allow", "agree"),
+        ("sets_down_before", "set"),
+        ("is_setting", "set"),
+        ("placed_bowl_before", "place"),
+        ("pulls_stool_for", "pull"),
+        ("holds_out_to", "hold"),
+        ("sent", "send"),
+        ("waives_charge_for", "waive"),
+        ("will_serve", "serve"),
+        ("will_give", "give"),
+        ("will_bring", "bring"),
+        ("will_wrap_for", "wrap"),
+        ("will_charge_to_tab", "charge"),
+        ("would_escort", "escort"),
+        ("has_said_to_wren", "say"),
+    ):
+        assert pm.action_verb(name) == lemma, name
+    for name in (
+        "heard",
+        "heard_of",
+        "has_heard",
+        "has_seen",
+        "knows",
+        "believes",
+        "will_marry",
+        "would_love",
+        "is_willing_to_give",
+    ):
+        assert pm.action_verb(name) is None, name
+
+
+def test_a_modal_offer_toward_the_player_is_permitted() -> None:
+    """#1156 (ADR-267): Maren's "I'll serve you a bowl" and "I'll walk you over" (``will_serve``,
+    ``will_escort`` of Wren) on a ``say`` beat are her own action texture. Complement: the same
+    on a ``think`` beat, or about the player hearing of someone (``has_heard``), is still
+    ``player_character``; so is Wren as the subject."""
+    for relation in ("will_serve", "will_escort", "advises", "sets_down_before"):
+        found = toward(MAREN, relation, WREN, MAREN, free=True, channel="say")
+        assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
+    thought = toward(MAREN, "will_serve", WREN, MAREN, free=True, channel="think")
+    assert thought == Denied(Reason.PLAYER_CHARACTER)
+    heard = toward(MAREN, "has_heard", WREN, MAREN, free=True, channel="say")
+    assert heard == Denied(Reason.PLAYER_CHARACTER)
+    acting = toward(WREN, "will_serve", MAREN, MAREN, free=True, channel="say")
+    assert acting == Denied(Reason.PLAYER_CHARACTER)
 
 
 def _at(when: Interval | Instant) -> Proposition:

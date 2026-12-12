@@ -14,6 +14,9 @@ the stub adapter. Maren is the actor and the render character (as a consumer's h
   and the regeneration's constraint names Carlos, not Maren herself.
 - ``test_a_failed_do_falls_back_to_a_say``: a ``do`` beat whose regenerations keep failing
   commits the safe fallback as a ``say``, never a ``do``.
+- ``test_a_gate_rejected_do_falls_back_to_a_say`` (#1213 item 7): the same through the
+  whole render's output-gate fallback: a ``do`` every render of which an output policy rejects
+  commits the safe fallback as a ``say``.
 - #1077: ``test_a_move_between_turns_is_seen`` also pins the turn-start reads it relies on.
   The present set follows the move: Carlos, who walks in from the beach, joins it, and Flynn,
   left at the camp, leaves it (``present_at_turn``). ``load_context`` of the turn being played
@@ -48,6 +51,7 @@ from tests import clock_support as cs
 from tests import perception_support as ps
 from tests.auth_support import auth_settings
 from tests.detection_support import claims_answer
+from tests.policy_support import AUTHOR, story_item, words
 from tests.respond_support import body, respond, respond_client
 from tests.structured_turn_support import (
     LOCATED_AT,
@@ -387,6 +391,39 @@ async def test_a_failed_do_falls_back_to_a_say(
     assert kinds == ["beat_say"], rendered
     assert "beat_do" not in kinds
     assert "changes the subject" in rendered[0][1]
+
+
+POISON = "zzpoisonword"
+POISONED_DO = f"Maren mutters {POISON} by the fire."
+
+
+async def test_a_gate_rejected_do_falls_back_to_a_say(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1213 item 7 (#1060): the whole render's output-gate fallback (the pipeline's render
+    step, which predates #1060) releases the safe fallback as one ``say`` of the rendering
+    character, never the rejected ``do``: every render of Maren's ``do`` names a word an
+    output policy forbids, so the gate's retries never pass and its fallback is used
+    (``guardrail.fallback_used``). Complement of ``test_a_failed_do_falls_back_to_a_say``,
+    whose fallback is the repair ladder's."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        await epistrel.policies_set_story(AUTHOR, story, [story_item(words(POISON))])
+        stub = epistrel.models.stub
+        stub.reset()
+        stub.script("generation", [render(beat("do", POISONED_DO))] * 8)
+        r = await respond(
+            client,
+            story,
+            body(ids["Maren"], SAY, do="Maren looks up.", render_character_ids=[ids["Maren"]]),
+        )
+        assert r.status_code == 200, r.text
+    played = r.json()
+    assert played["guardrail"]["fallback_used"] is True, played["guardrail"]
+    rendered = [(b["kind"], b["text"]) for b in played["beats"] if b["beat"] >= 2]
+    kinds = [k for k, _ in rendered if k.startswith("beat_")]
+    assert kinds == ["beat_say"], rendered
+    assert all(POISON not in text for _, text in rendered)
 
 
 async def test_no_present_set_without_an_anchor(

@@ -744,8 +744,13 @@ CLASSES: dict[str, tuple[FieldClass, Use | None]] = {
     "story_settings_defaults.player_authority": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.co_author_knowledge": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.directive_support": (FieldClass.configuration, Use.story_setting),
+    "story_settings_defaults.object_lapse_minutes": (FieldClass.configuration, Use.story_setting),
     "story_settings_defaults.delivery": (FieldClass.configuration, Use.story_setting),  # #1112
     "story_settings_defaults.speculate": (FieldClass.configuration, Use.story_setting),  # #1117
+    "story_settings_defaults.early_delivery": (  # #1164
+        FieldClass.configuration,
+        Use.story_setting,
+    ),
     "story_settings_defaults.default_output_viewpoint": (
         FieldClass.configuration,
         Use.story_setting,

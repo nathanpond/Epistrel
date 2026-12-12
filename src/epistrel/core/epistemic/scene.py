@@ -47,6 +47,7 @@ from __future__ import annotations
 import weakref
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -527,6 +528,49 @@ async def recheck(conn: AsyncConnection, op: Operation) -> bool:
 register_rebase_check(recheck)
 
 
+@dataclass(frozen=True, slots=True)
+class PlacementBasis:
+    """#1137: what ``placed_elsewhere`` reads, whatever the turn's actors, moves and beats: the
+    perception level routing runs at and the scene as the story's next turn starts (``None``:
+    routing is off, or the story has no next turn)."""
+
+    level: Level
+    scene: SceneState | None = None
+
+
+async def placement_basis(conn: AsyncConnection, story_id: str) -> PlacementBasis:
+    """``placed_elsewhere``'s reads (``elsewhere_of`` answers it for any actors and beats)."""
+    level = await current_level(conn, story_id)
+    if level == NONE:
+        return PlacementBasis(level)
+    turn = await conn.scalar(
+        select(story_heads.c.next_turn_index).where(story_heads.c.story_id == story_id)
+    )
+    if turn is None:
+        return PlacementBasis(level)
+    return PlacementBasis(level, await load_scene_state(conn, story_id, int(turn)))
+
+
+def elsewhere_of(
+    basis: PlacementBasis,
+    actors: Iterable[str] = (),
+    moves: Moves | None = None,
+    beats: Sequence[RouteBeat] = (),
+    declared: Iterable[Any] = (),
+) -> frozenset[str]:
+    """``placed_elsewhere`` over its reads (``placement_basis``): pure."""
+    scene = basis.scene
+    if scene is None:
+        return frozenset()
+    wanted = tuple(actors)
+    if scene.location is None and all(scene.at(a) is None for a in wanted):
+        return frozenset()
+    routed = list(beats)
+    state = with_declared(scene, declared) if routed else scene
+    audience = turn_audience(state, wanted, moves, routed, basis.level)
+    return frozenset(c for c in scene.placements if c not in audience)
+
+
 async def placed_elsewhere(
     conn: AsyncConnection,
     story_id: str,
@@ -543,23 +587,9 @@ async def placed_elsewhere(
     the scene with the channels and barriers ``declared`` (``perception.with_declared``): a
     located narration reaches its room. Empty when routing is off (perception ``none``:
     everyone is present, as under Lite) or neither the scene nor any actor has a location; an
-    unplaced character counts as present, so the minors policy errs toward applying."""
-    level = await current_level(conn, story_id)
-    if level == NONE:
-        return frozenset()
-    turn = await conn.scalar(
-        select(story_heads.c.next_turn_index).where(story_heads.c.story_id == story_id)
-    )
-    if turn is None:
-        return frozenset()
-    scene = await load_scene_state(conn, story_id, int(turn))
-    wanted = tuple(actors)
-    if scene.location is None and all(scene.at(a) is None for a in wanted):
-        return frozenset()
-    routed = list(beats)
-    state = with_declared(scene, declared) if routed else scene
-    audience = turn_audience(state, wanted, moves, routed, level)
-    return frozenset(c for c in scene.placements if c not in audience)
+    unplaced character counts as present, so the minors policy errs toward applying. #1137:
+    ``placement_basis`` reads, ``elsewhere_of`` answers."""
+    return elsewhere_of(await placement_basis(conn, story_id), actors, moves, beats, declared)
 
 
 # -- the turn's present set (#1019) ---------------------------------------------------------------
@@ -628,14 +658,17 @@ __all__ = [
     "PERCEPTION_MODULE",
     "START_SLOT",
     "Moves",
+    "PlacementBasis",
     "Span",
     "arrived_at",
     "current_level",
+    "elsewhere_of",
     "level_of",
     "load_scene",
     "load_scene_state",
     "perception_gaps",
     "placed_elsewhere",
+    "placement_basis",
     "present_at_turn",
     "present_for",
     "recheck",

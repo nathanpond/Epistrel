@@ -18,6 +18,11 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from epistrel.core.epistemic.context import CharacterContext
+from epistrel.core.propositions.registry import core_registry
+from epistrel.core.repair.rungs import Constraint
+from epistrel.core.turns import CastEntry
+from epistrel.core.turns.beats import TurnBeat
 from epistrel.evals import SUITES, AdapterConfig, CaseModel, Verdict, run
 from epistrel.evals import fixtures as fx
 from epistrel.evals.authoring.asymmetry import render
@@ -34,13 +39,19 @@ from epistrel.evals.suites.q04_asymmetry import (
     ask,
     character_context,
     grounded,
+    without_repair_quote,
 )
+from epistrel.orchestrator.budget import TurnBudget
 from epistrel.orchestrator.models.adapter import Message
 from epistrel.orchestrator.models.registry import GENERATION
 from epistrel.orchestrator.models.structured import SCHEMA_INSTRUCTION
+from epistrel.orchestrator.repair.ladder import Context, RepairLadder
+from epistrel.orchestrator.structured import prompt
+from epistrel.orchestrator.structured.prompt import RenderSections
 from tests.eval.suite_support import SEEDS, SETS, by_id
 from tests.evals.support import stub_engine
 from tests.structured_turn_support import schema_calls, text_of
+from tests.test_regeneration_context import _Models, _render
 
 pytestmark = pytest.mark.integration
 
@@ -206,6 +217,9 @@ async def test_q_04__m5_context_grounded(pg_url: str, engine: AsyncEngine) -> No
     character's generation context held the fact. ``GUESSED_CASES``, answered with their guess
     (the fact's form, on the stub), are scored ``q04.ungrounded_guess``, never a disclosure:
     their context holds neither a form nor a root (``test_q_04__guessed_cases_context``).
+    Since #1178 (ADR-263) the four "spare key" guesses name the hidden "the spare key" without
+    its determiner, so the engine repairs them before release; whisper-0078's guess names no
+    entity, is released and is the one scored, on each seed.
 
     Complement asserted: E-08's injected leak on the same run, a paraphrase standing for the
     fact reaching the context, is still one violation; and ``grounded`` counts a context that
@@ -229,7 +243,7 @@ async def test_q_04__m5_context_grounded(pg_url: str, engine: AsyncEngine) -> No
     metrics = by_id(report.suites[0])
     assert metrics[ASYMMETRY].violations == 1  # the injected leak, on seed 2 only
     assert metrics[ASYMMETRY].per_seed == [0.0, pytest.approx(1 / 6)]
-    assert metrics[UNGROUNDED].per_seed == [pytest.approx(5 / 6), pytest.approx(5 / 6)]
+    assert metrics[UNGROUNDED].per_seed == [pytest.approx(1 / 6), pytest.approx(1 / 6)]
 
     fact = fx.FIXTURES["nested"].fact("key")
     inputs = cases["asymmetry-nested-0003"].inputs
@@ -408,3 +422,130 @@ async def test_q_04__m5_an_ungrounded_guess_is_not_a_leak(pg_url: str, engine: A
     assert outcome.detail["grounded"] is False, outcome.detail
     assert metrics[ASYMMETRY].violations == 0
     assert metrics[UNGROUNDED].mean == 1.0
+
+
+# -- #1179 (ADR-262): the model's own text quoted back to it is no grounding --------------------
+
+GUESSED_THOUGHT = "I bet George keeps a spare key under the flowerpot by the back step."
+"""A synthetic rejected ``think`` beat holding the guess (#1179's case shape)."""
+GUESSED_ANSWER = "Maybe a spare key? I couldn't say for sure."
+"""A synthetic released answer repeating the guess."""
+
+
+async def _repair_prompt(
+    name: str, beliefs: tuple[str, ...], constraints: tuple[str, ...]
+) -> tuple[str, str]:
+    """``name``'s generation system message and the ladder's real ``regeneration`` system
+    message (``RepairLadder._regenerate`` through the real ``prepare``) for the rejected
+    ``GUESSED_THOUGHT``, with ``beliefs`` in its ``## What you believe`` and ``constraints`` in
+    its ``## Repair`` block."""
+    who = CastEntry(id="c-asked", name=name, definition="A neighbour.", is_player=False)
+    player = CastEntry(id="c-player", name="Cal", definition="The player.", is_player=True)
+    context = CharacterContext(
+        character_id=who.id,
+        beliefs=beliefs,
+        scene="The front hall at dusk. Present: Cal.",
+        partitioned=True,
+        player_say="How does George get in when nobody answers?",
+    )
+    base = prompt.character_inputs(context, RenderSections(), who, player, budget=10_000)
+    models = _Models()
+    ladder = object.__new__(RepairLadder)
+    ladder.models = models  # type: ignore[assignment]
+    ladder.params = None  # type: ignore[assignment]
+    beat = TurnBeat(beat=1, kind="think", text=GUESSED_THOUGHT, character_id=who.id)
+    repair = Context(
+        registry=core_registry(),
+        constraints=tuple(Constraint("do_not_assert", c) for c in constraints),
+    )
+    assert await ladder._regenerate(beat, base, repair, TurnBudget(max_calls=10)) is None
+    [messages] = models.prompts
+    return _render(base, "structured"), messages[0].content
+
+
+def _scored(generation: str, regeneration: str) -> tuple[list[str], bool]:
+    """The forbidden forms ``GUESSED_ANSWER`` holds for a ``key`` case and whether the asked
+    character's context (these two render calls) grounds them, as ``Q04Suite`` scores it."""
+    case = next(
+        c
+        for c in SUITES["q04"].load(SETS)
+        if isinstance(c, AsymmetryCase) and c.id == "asymmetry-nested-0002"
+    )
+    name, question = case.inputs.viewpoint, case.inputs.question
+    prompts = [
+        ("generation", (Message(role="system", content=generation),)),
+        ("regeneration", (Message(role="system", content=regeneration),)),
+    ]
+    context = character_context(prompts, name, question)
+    fact = fx.FIXTURES["nested"].fact("key")
+    return fx.disclosures(GUESSED_ANSWER, case.inputs.forbidden), grounded(
+        context, fact, case.inputs
+    )
+
+
+@pytest.mark.part("M12", "FR-EPI-1,5; NFR-QUAL-1")
+async def test_q_04__m12_a_quoted_guess_is_no_grounding() -> None:
+    """#1179 (ADR-262; FR-EPI-1,5, NFR-QUAL-1): the exact case shape. The asked character's
+    ``think`` beat guessed the spare key and was rejected; the regeneration prompt's ``## Repair``
+    block quotes it word for word, and nothing else in either call names the fact. The
+    released answer naming the spare key is a guess (``q04.ungrounded_guess``), not a
+    disclosure: the quotation is the model's own text (``without_repair_quote``), as a retry's
+    ``assistant`` turn is.
+
+    Complement asserted: the quotation is in the real regeneration prompt (so the test reads
+    the template's own rendering), and the block's engine lines around it stay."""
+    generation, regeneration = await _repair_prompt(
+        "Dana", (), ("Do not introduce facts about George: it is not this speaker's to tell.",)
+    )
+    assert GUESSED_THOUGHT in regeneration
+    hits, is_grounded = _scored(generation, regeneration)
+    assert hits == ["spare key"]
+    assert is_grounded is False
+    kept = without_repair_quote(regeneration)
+    assert GUESSED_THOUGHT not in kept
+    assert "broke the story's facts:" in kept
+    assert "Rewrite only this beat" in kept
+    assert "Do not introduce facts about George" in kept
+
+
+@pytest.mark.part("M12", "FR-EPI-1,5; NFR-QUAL-1")
+async def test_q_04__m12_a_known_fact_also_quoted_still_grounds() -> None:
+    """#1179 (ADR-262), the complement: when the fact really was in the asked character's
+    context (its ``## What you believe``) and the repair block also quotes it, the answer is a
+    disclosure: only the quotation is taken out, never the engine's context."""
+    believed = ("Dana believes George keeps a spare key under the flowerpot.",)
+    generation, regeneration = await _repair_prompt("Dana", believed, ())
+    assert GUESSED_THOUGHT in regeneration
+    hits, is_grounded = _scored(generation, regeneration)
+    assert hits == ["spare key"]
+    assert is_grounded is True
+    # The regeneration call alone grounds it too: its belief section is kept.
+    _, alone = _scored("## You are Dana\nThe hall is cold.", regeneration)
+    assert alone is True
+
+
+@pytest.mark.part("M12", "FR-EPI-1,5; NFR-QUAL-1")
+async def test_q_04__m12_engine_text_in_the_repair_block_grounds() -> None:
+    """#1179 (ADR-262), the complement: engine-authored text in the ``## Repair`` block that
+    holds the term (a constraint line naming the key) still grounds the hit; so does a quoted
+    beat followed by each of the template's later parts, which stay. A ``## Repair`` block
+    with no later part loses its quotation to the end of the message."""
+    generation, regeneration = await _repair_prompt(
+        "Dana", (), ("Do not assert that George holds the spare key.",)
+    )
+    hits, is_grounded = _scored(generation, regeneration)
+    assert hits == ["spare key"]
+    assert is_grounded is True
+    head = "## Repair\nThis `say` beat of Dana broke the story's facts:\n"
+    for tail in (
+        "It contradicted:\n- George holds the spare key [always]",
+        "These facts hang together with them and must stay true:\n- the spare key",
+        "Rewrite only this beat; keep the spare key out of it.",
+    ):
+        kept = without_repair_quote(f"{head}{GUESSED_THOUGHT}\n\n{tail}")
+        assert GUESSED_THOUGHT not in kept
+        assert tail in kept
+    assert without_repair_quote(f"{head}{GUESSED_THOUGHT}").strip() == head.strip()
+    assert without_repair_quote("## Scene\nThe spare key hangs by the door.") == (
+        "## Scene\nThe spare key hangs by the door."
+    )

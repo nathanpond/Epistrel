@@ -96,6 +96,7 @@ async def add_entity(
     gender: str | None = None,
     descriptors: Sequence[str] = (),
     operation_id: str | None = None,
+    minted: bool = False,
 ) -> str:
     """Record an entity of the story (its kind, canonical name, the character it is, if any)
     and its aliases; answers its id. The canonical name is recorded as an alias too
@@ -104,7 +105,8 @@ async def add_entity(
     added to it as aliases and its id is answered.
     ``entity_id`` defaults to a new id (a story character's entity takes the character's,
     #139); ``gender`` is ``masculine``, ``feminine`` or ``None``; ``descriptors`` are the words
-    a description of the entity matches (``core.resolution``)."""
+    a description of the entity matches (``core.resolution``); ``minted``: a turn introduced it
+    (``core.canon.canonize.introduce``; FR-VERIFY-16: it may lapse, ``core.resolution.lapse``)."""
     if kind not in ENTITY_KINDS:
         raise InvalidRequest(f"{kind!r} is not an entity kind", {"field": "kind"})
     if gender not in GENDERS:
@@ -136,6 +138,7 @@ async def add_entity(
         gender=gender,
         descriptors=list(dict.fromkeys(descriptors)),
         created_by_operation_id=operation_id,
+        minted=minted,
     )
     alias_rows = _alias_rows(story_id, entity_id, [(canonical_name, "canonical"), *aliases], set())
     records = [entity_record(entity), *(alias_record(a) for a in alias_rows)]

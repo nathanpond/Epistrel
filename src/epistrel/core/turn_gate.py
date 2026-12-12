@@ -816,23 +816,50 @@ async def close_item(db: AsyncEngine, story_id: str, operation_id: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """Where a queued turn is: still queued or running (``done`` false, with ``position``), or
-    finished with its operation's status and, for a failure, the recorded error."""
+    """Where a queued turn is: still queued or running (``done`` false, with ``position``; a
+    staged turn's later stages count as running, #1139), or finished with its operation's
+    status and, for a failure, the recorded error."""
 
     done: bool
     status: str | None
     position: int
     error_code: str | None = None
     error: dict[str, Any] | None = None
+    staged: bool = False
+    """Whether the operation is a staged turn (``turn_stage`` set; #212, #1113): its response
+    is stored after its last stage, in a transaction of its own (#1139)."""
+
+
+def _turn_over(status: Any, stage: Any, holder: Any, operation_id: str) -> bool:
+    """Whether a turn whose operation left ``queued``/``in_flight`` is over for its waiters
+    (#1139). A staged turn (#212) is ``committed`` from its first stage on (a progressive one,
+    #1113, from its first speaker stage), so its status alone says nothing: it is over once
+    abandoned, or once completed with its story's slot given back (a progressive turn's
+    settlement holds it after the completion, #1114) — the same test as the delivery stream's
+    ``turn_settled`` (ADR-242, ``core.delivery``). Any other operation is over at once."""
+    found = None if stage is None else str(getattr(stage, "value", stage))
+    if str(getattr(status, "value", status)) != OperationStatus.COMMITTED.value or found is None:
+        return True
+    if found == StagedTurnStage.ABANDONED.value:
+        return True
+    if found in {s.value for s in UNFINISHED_TURN_STAGES}:
+        return False
+    return bool(holder != operation_id)
 
 
 async def outcome(db: AsyncEngine, story_id: str, operation_id: str) -> Outcome:
     async with db.connect() as conn:
         op = (
             await conn.execute(
-                select(operations.c.status, operations.c.error_code, operations.c.error).where(
-                    operations.c.operation_id == operation_id
+                select(
+                    operations.c.status,
+                    operations.c.error_code,
+                    operations.c.error,
+                    operations.c.turn_stage,
+                    stories.c.in_flight_turn,
                 )
+                .select_from(operations.outerjoin(stories, stories.c.id == operations.c.story_id))
+                .where(operations.c.operation_id == operation_id)
             )
         ).one_or_none()
         if op is None:  # the story was deleted with its queue
@@ -840,11 +867,14 @@ async def outcome(db: AsyncEngine, story_id: str, operation_id: str) -> Outcome:
         mine = await conn.scalar(
             select(turn_queue.c.position).where(turn_queue.c.operation_id == operation_id)
         )
-        if mine is None and op.status not in (
-            OperationStatus.QUEUED.value,
-            OperationStatus.IN_FLIGHT.value,
+        running = (OperationStatus.QUEUED.value, OperationStatus.IN_FLIGHT.value)
+        if (
+            mine is None
+            and op.status not in running
+            and _turn_over(op.status, op.turn_stage, op.in_flight_turn, operation_id)
         ):
-            return Outcome(True, op.status, 0, op.error_code, op.error)
+            staged = op.turn_stage is not None
+            return Outcome(True, op.status, 0, op.error_code, op.error, staged)
         position = 0
         if mine is not None:
             ahead = int(

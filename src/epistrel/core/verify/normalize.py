@@ -145,7 +145,8 @@ relationship names through it; an author predicate is matched by its exact name.
 class ClaimSketch:
     """A claim before normalization: see the module docstring. ``subject_id``/``object_id``
     stand for already-resolved arguments; ``declared`` marks a claim of the declared turn
-    structure (its unregistered relation auto-registers)."""
+    structure (its unregistered relation auto-registers); ``extracted`` marks one of them that
+    the extraction backstop found, not the render (ADR-251: it never mints an untyped object)."""
 
     subject_text: str = ""
     relation_text: str = ""
@@ -159,6 +160,7 @@ class ClaimSketch:
     subject_id: str | None = None
     object_id: str | None = None
     event_id: str | None = None
+    extracted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +193,18 @@ class Unnormalizable:
             and found is not None
             and not found.candidates
             and _untracked(found.reason)
+        )
+
+    @property
+    def vague_time_weak(self) -> bool:
+        """#1168, #1156 (ADR-266): whether this is uncertain only because the time of a weak
+        relation does not resolve ("will see to the horse before supper"), with no other
+        character involved. FR-PROP-4 (c): a weak relation is contradicted only by the identical
+        proposition, which an unresolved time cannot form."""
+        return (
+            self.reason is VerdictReason.UNRESOLVED_TIME
+            and self.weak_relation
+            and not self.touches_character
         )
 
     @property
@@ -276,17 +290,33 @@ def _introduced(
     kind: str,
     speaker: str,
     introduce: Introductions | None,
+    *,
+    declared: bool = False,
 ) -> str | Unnormalizable:
-    """An unresolved argument's minted id (``core.verify.introduce``, #479), else ``failed``."""
+    """An unresolved argument's minted id (``core.verify.introduce``, #479), else ``failed``.
+    ``declared``: a declared claim's object in the untyped (``any``) slot of an auto-registered
+    relation, minted as ``other`` when it is a short definite noun phrase (ADR-251)."""
     if introduce is None or given is not None or not text:
         return failed
-    # The resolver's own reason: ``no_mention`` (nothing named) or ``unknown_name`` may mint.
-    reason = None if failed.resolution is None else failed.resolution.reason
-    detail = failed.detail
-    if reason is not None:
-        detail = reason.detail if reason.code is ReasonCode.UNRESOLVED_ENTITY else reason.code
-    found = introduce.resolve(text, kind, detail, speaker)
+    detail = _mint_detail(failed)
+    if declared and kind == ANY:
+        found = introduce.resolve_declared(text, detail, speaker)
+    else:
+        found = introduce.resolve(text, kind, detail, speaker)
     return failed if found is None else found
+
+
+def _mints_untyped(sketch: ClaimSketch) -> bool:
+    """ADR-251: only the render's own declared claim mints an untyped object."""
+    return sketch.declared and not sketch.extracted
+
+
+def _mint_detail(failed: Unnormalizable) -> str:
+    """The resolver's own reason: ``no_mention`` (nothing named) or ``unknown_name`` may mint."""
+    reason = None if failed.resolution is None else failed.resolution.reason
+    if reason is None:
+        return failed.detail
+    return reason.detail if reason.code is ReasonCode.UNRESOLVED_ENTITY else str(reason.code)
 
 
 def _other_character(found: str, speaker: str, context: ResolutionContext) -> bool:
@@ -481,9 +511,20 @@ def normalize(
         elif has_object:
             found = _entity(sketch.object_text, sketch.object_id, speaker, context)
             if isinstance(found, Unnormalizable):
-                return _weak(found, predicate, (subject,), speaker, context)
-            entry = context.index.get(found)
-            object_kind = ANY if entry is None else entry.kind
+                # ADR-251: an object the registered relation can mint is no reason to stop;
+                # register it untyped and mint on the second pass.
+                mintable = (
+                    introduce is not None
+                    and _mints_untyped(sketch)
+                    and sketch.object_id is None
+                    and introduce.declarable(sketch.object_text or "", _mint_detail(found))
+                )
+                if not mintable:
+                    return _weak(found, predicate, (subject,), speaker, context)
+                object_kind = ANY
+            else:
+                entry = context.index.get(found)
+                object_kind = ANY if entry is None else entry.kind
         else:
             object_kind = NONE
         entry = context.index.get(subject)
@@ -521,6 +562,7 @@ def normalize(
                 predicate.object_type,
                 speaker,
                 introduce,
+                declared=_mints_untyped(sketch) and predicate.layer is Layer.AUTO,
             )
         if isinstance(found, Unnormalizable):
             parsed = (
@@ -548,8 +590,12 @@ def normalize(
         if placed is not None:
             valid_time: Interval | Instant = Instant.of(placed, Granularity.MINUTE)
         elif not isinstance(resolved, ResolvedTime):
-            return Unnormalizable(
-                VerdictReason.UNRESOLVED_TIME, resolved.reason.code.value, resolved
+            return _weak(
+                Unnormalizable(VerdictReason.UNRESOLVED_TIME, resolved.reason.code.value, resolved),
+                predicate,
+                (subject, object_id),
+                speaker,
+                context,
             )
         else:
             valid_time = resolved.valid_time

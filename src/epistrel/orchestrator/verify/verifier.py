@@ -515,6 +515,11 @@ class VerifyResult:
     copied_from: tuple[int, str] | None = None
     """#1013 (FR-MULTI-8,11): the copied sentence's source, ``(beat, speaker id)``: always
     repaired (``COPIED_LINE``), whatever the disposition."""
+    unknowable: frozenset[str] = frozenset()
+    """#1178, #1181 (ADR-263): the entities the claim's speaker cannot know, as the permission
+    that decided the claim was given them (empty after #649's fiat re-call), or as a hidden
+    conflict's claim was checked with them (#1198). A repair's constraint never names one of
+    them."""
 
     @property
     def schedule_kind(self) -> str | None:
@@ -761,6 +766,7 @@ class ClaimSource(Protocol):
         fiat_known: bool = False,
         present: frozenset[str] | None = None,
         channel: str | None = None,
+        unknowable: frozenset[str] = frozenset(),
     ) -> Permission | None: ...
 
     async def anchor(
@@ -835,6 +841,7 @@ class RecordsSource:
         fiat_known: bool = False,
         present: frozenset[str] | None = None,
         channel: str | None = None,
+        unknowable: frozenset[str] = frozenset(),
     ) -> Permission | None:
         del position
         facts = PermissionFacts(
@@ -849,6 +856,7 @@ class RecordsSource:
             fiat_known=fiat_known,
             present=present,
             channel=channel,
+            unknowable=unknowable,
         )
         return permissions.permission(claim, asserter, permissions.owner_of(claim, facts), facts)
 
@@ -942,6 +950,7 @@ class CanonSource:
         fiat_known: bool = False,
         present: frozenset[str] | None = None,
         channel: str | None = None,
+        unknowable: frozenset[str] = frozenset(),
     ) -> Permission | None:
         return await permissions.check(
             self.conn,
@@ -958,6 +967,7 @@ class CanonSource:
             fiat_known=fiat_known,
             present=present,
             channel=channel,
+            unknowable=unknowable,
         )
 
     async def anchor(
@@ -1738,6 +1748,7 @@ class Verifier:
         change: bool = False,
         schedule_change: bool = False,
         disposition: SafeDisposition | None = None,
+        unknowable: frozenset[str] = frozenset(),
     ) -> VerifyResult | None:
         """``_verify`` (below); ``disposition`` (#1060): the disposition an *uncertain* result
         takes in place of the profile's ``safe_disposition`` (``pass`` for a claim
@@ -1759,6 +1770,7 @@ class Verifier:
                 giver=giver,
                 change=change,
                 schedule_change=schedule_change,
+                unknowable=unknowable,
             )
         finally:
             _UNCERTAIN_DISPOSITION.reset(token)
@@ -1780,6 +1792,7 @@ class Verifier:
         giver: str | None = None,
         change: bool = False,
         schedule_change: bool = False,
+        unknowable: frozenset[str] = frozenset(),
     ) -> VerifyResult | None:
         """``claim``'s verdict as ``viewpoint`` may know it, at narrative ``position`` (canon
         written at or before it); ``None`` when the story's verification is off. A claim that
@@ -1791,7 +1804,8 @@ class Verifier:
         with the beat's declared ``intent`` and its ``think``'s ``cites``. ``change`` (#518): the
         claim states a change, so the ``do`` beat's actor may change its own fluent
         (``mover_of``). ``schedule_change`` (#198): the beat states an explicit change of a
-        schedule (see "Schedule statements")."""
+        schedule (see "Schedule statements"). ``unknowable`` (#1178, ADR-263): the entities the
+        claim's speaker cannot know; a claim naming one is denied as protected content."""
         if not self.config.on:
             return None
         checking = time.perf_counter()
@@ -1855,6 +1869,7 @@ class Verifier:
             and where.channel not in (SAY, *NEVER_CANONIZES)
         ):
             result = await self._hidden(result, claim, holder, position, mover)
+        decided = False  # ``_permit`` decided the speaker's unknowable set (#649 may clear it)
         if asserter is not None and result.kind is VerdictKind.NOVEL:
             result = await self._permit(
                 result,
@@ -1865,7 +1880,9 @@ class Verifier:
                 resolves=resolves,
                 giver=giver,
                 channel=where.channel,
+                unknowable=unknowable,
             )
+            decided = True
         elif (
             asserter is not None
             and believer is None
@@ -1884,17 +1901,24 @@ class Verifier:
                 resolves=resolves,
                 giver=giver,
                 channel=where.channel,
+                unknowable=unknowable,
             )
             if (
                 denied.denied is not None
                 and denied.denied.reason is permissions.Reason.EXTERNAL_VALUE
             ):
                 result = denied
+                decided = True
         if believer is not None and self.beliefs is not None:
             narrated = asserter is not None and asserter.kind == CO_AUTHOR_ASSERTER
             result = await self._speech(
                 result, claim, believer, intent, cites, position, narrated=narrated
             )
+        if unknowable and not decided:
+            # #1198/#1208 (ADR-263, NFR-PRIV-4): a verdict no permission decided (a hidden
+            # conflict, a contradiction, a contested or unsupported claim) carries the speaker's
+            # unknowable set too, so no repair constraint on any branch names such an entity.
+            result = dataclasses.replace(result, unknowable=unknowable)
         if statement is not None:
             result = dataclasses.replace(result, schedule=statement)
         self.results.append((where, result))
@@ -2318,6 +2342,7 @@ class Verifier:
         resolves: str | None = None,
         giver: str | None = None,
         channel: str | None = None,
+        unknowable: frozenset[str] = frozenset(),
     ) -> VerifyResult:
         found = await self.source.permission(
             claim,
@@ -2328,6 +2353,7 @@ class Verifier:
             giver=giver,
             present=self.present,
             channel=channel,
+            unknowable=unknowable,
         )
         if (
             isinstance(found, Denied)
@@ -2342,7 +2368,8 @@ class Verifier:
             # #649 (FR-RESP-14, ADR-177): what the co-author made the character aware of, it may
             # state; every stronger denial still holds (the permission is decided again). The
             # protected content this claim's text matched is that very fact, hidden from the
-            # character's viewpoint in canon but known to it now: no leak, so not protected.
+            # character's viewpoint in canon but known to it now: no leak, so not protected
+            # (#1178: nor are the entities it names unknowable to it).
             found = await self.source.permission(
                 claim,
                 asserter,
@@ -2354,10 +2381,17 @@ class Verifier:
                 present=self.present,
                 channel=channel,
             )
+            unknowable = frozenset()
         anchor = None
         if isinstance(found, Permitted):
             anchor = await self.source.anchor(claim, viewpoint=at.viewpoint, position=at.position)
-        return dataclasses.replace(result, asserter=asserter, permission=found, anchored_to=anchor)
+        return dataclasses.replace(
+            result,
+            asserter=asserter,
+            permission=found,
+            anchored_to=anchor,
+            unknowable=unknowable,
+        )
 
     def _anchors(self, r: VerifyResult, ref: ClaimRef) -> bool:
         """#200: a character's time statement anchors the clock as narration's does when the

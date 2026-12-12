@@ -7936,7 +7936,9 @@ async def play(
             await check.verify_to(lead.last)
             prefix = check.prefix_checked(lead.last)
             screened = await check.prefix_screened(lead.last)
-            copying = len(order) > 1
+            # #1217 (ADR-273): no copied-line clause. The lead is the turn's first render's, whose
+            # beats are all its own character's or narration (``_beats_of``), and a copy is only
+            # ever of another speaker's beat (``copy_check.find``), so it could never fire.
             for b in sorted(prefix.beats, key=lambda b: b.beat):
                 bad = (
                     b.beat in screened
@@ -7944,14 +7946,6 @@ async def play(
                     or (
                         bool(_violations(prefix, b))
                         and not (b.kind == SAY and b.intent in UNREPAIRED_INTENTS)
-                    )
-                    or (
-                        copying
-                        and bool(
-                            copy_check.find(
-                                b, prefix.beats, player=copy_scope.player, exempt=copy_scope.exempt
-                            )
-                        )
                     )
                 )
                 if bad:

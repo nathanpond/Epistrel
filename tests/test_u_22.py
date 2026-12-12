@@ -928,6 +928,11 @@ ASKED_OF = [
     # possessive subject unread ("Mirela's sister" is the subject, not Mirela)
     "Bring the cup Mirela once she's back.",
     "Hand Tobin the bread Mirela's sister baked.",
+    # #1228 (ADR-275): a determiner-less object with no clause, and a name right after the
+    # indirect object (no noun between them, so no zero relative)
+    "Fetch Tobin bread.",
+    "Bring Tobin Mirela safely.",
+    "Give Tobin Mirela back.",
 ]
 
 NOT_ASKED_OF = [
@@ -959,6 +964,14 @@ NOT_ASKED_OF = [
     "Fetch Tobin the knife Mirela and Halvard used on the captain.",
     "Bring Tobin the ale Mirela and Halvard ordered.",
     "Hand Tobin the letter Mirela once wrote.",
+    # #1228 (ADR-275): a bare plural, a mass noun or a numeral opens the object with no
+    # determiner, after a name, a joined pair of names or an object pronoun, or with none
+    "Fetch Tobin bread Mirela baked.",
+    "Hand Tobin letters Mirela wrote to her lover.",
+    "Hand Tobin two letters Mirela wrote.",
+    "Fetch me bread Mirela baked.",
+    "Fetch bread Mirela baked.",
+    "Give Halvard and Tobin bread Mirela baked.",
     # the name before the request, or in a statement of the next sentence
     "If Halvard asks, hand him the key.",
     "Give Tobin a hand. Tobin's been at it all night.",

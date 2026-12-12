@@ -1094,10 +1094,32 @@ def _zero_relative(beat: _Beat, i: int, verb: int, end: int) -> bool:
     if word in function:
         return False
     opened = [k for k in range(verb + 1, i) if beat.tokens[k].word in _DETERMINERS]
-    if not opened:
-        return False
-    noun = [beat.tokens[k].word for k in range(opened[-1] + 1, i)]
+    start = opened[-1] + 1 if opened else _past_indirect_object(beat, verb + 1, i, joins)
+    noun = [beat.tokens[k].word for k in range(start, i)]
     return bool(noun) and not function.intersection(noun)
+
+
+_OBJECT_PRONOUNS = frozenset({"me", "him", "her", "us", "them", "you"})
+"""#1228 (ADR-275): pronouns that stand as a request's indirect object ("fetch me bread")."""
+
+
+def _past_indirect_object(beat: _Beat, k: int, i: int, joins: frozenset[str]) -> int:
+    """#1228 (ADR-275): where a noun phrase with no determiner (a bare plural, a mass noun or a
+    numeral: "fetch Tobin bread", "hand Tobin two letters") starts, for a name at ``tokens[i]``:
+    after the request's indirect object when one opens at ``tokens[k]`` (a name, a ``subjects``
+    or object pronoun, or several names joined by "and"/"or"), else at ``k``."""
+    if beat.tokens[k].word in _OBJECT_PRONOUNS:
+        return k + 1
+    stop = _subject_end(beat, k, i)
+    if stop is None:
+        return k
+    while (
+        stop + 2 < i
+        and beat.tokens[stop + 1].word in joins
+        and (joined := _subject_end(beat, stop + 2, i)) is not None
+    ):
+        stop = joined
+    return stop + 1
 
 
 def _asked_of(beat: _Beat, mention: Mention) -> bool:

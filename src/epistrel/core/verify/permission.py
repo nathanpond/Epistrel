@@ -764,10 +764,12 @@ _BE = frozenset({"is", "are", "was", "were", "am", "be", "being"})
 _RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
     "report": frozenset({("to",)}),
     "answer": frozenset({("to",)}),
+    "put": frozenset({("in", "charge")}),
 }
 """#1199 (ADR-269): a lemma followed by these tokens names a standing relationship ("reports_to",
 "answers_to"), not an action. #1206 (ADR-272): the tokens may come anywhere after the lemma
-("reports_directly_to")."""
+("reports_directly_to"). #1218 (ADR-273): "put_in_charge_of" is one too, with or without a
+be-auxiliary."""
 
 _BASE_PARTICIPLES = frozenset({"set", "put"})
 """#1206 (ADR-272): ``OBSERVABLE_ACTION_VERBS`` whose past participle is the base form, so a
@@ -792,15 +794,17 @@ def action_verb(name: str) -> str | None:
     #1207): ``set`` and ``put`` are participles after a be-auxiliary too; the idiom's particle
     may follow an adverb ("reports_directly_to"); and a ``_by`` ending is passive only after a
     participle that is not a position or movement verb, so "stands_by", "is_standing_by" and
-    "stood_by" stay the subject's own position."""
+    "stood_by" stay the subject's own position. ADR-273 (#1216): the ``by`` may be followed by
+    other tokens ("followed_by_closely", "watched_by_from_afar"); "waits_by_the_door" stays the
+    subject's own position."""
     tokens = [t.casefold() for t in _TOKENS.split(name) if t]
-    agent_phrase = len(tokens) > 1 and tokens[-1] == "by"
     auxiliary = None
     if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
         auxiliary, tokens = tokens[0], tokens[1:]  # ADR-253: "is_waiting" is "waiting"
     if not tokens:
         return None
     word = tokens[0]
+    agent_phrase = "by" in tokens[1:]  # #1216 (ADR-273): "followed_by_closely" too
     participle = word.endswith("ed") or word in IRREGULAR_VERBS or word in _BASE_PARTICIPLES
     if auxiliary in _BE and participle:
         return None  # #1199/#1206: the passive "was_promised_to", "is_set_against"

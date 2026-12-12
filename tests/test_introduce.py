@@ -613,9 +613,13 @@ def test_only_an_extraction_finding_of_its_own_passes() -> None:
 def test_an_untracked_reason_with_candidates_does_not_pass(code: ReasonCode) -> None:
     """#1064 item 4: ``untracked_mention`` needs no candidates as well as an untracked reason.
     A resolution that found nothing by name or antecedent but still lists candidates is not a
-    silent pass; the same resolution with none is."""
+    silent pass; the same resolution with none is. #1218 item 2: ``untracked_weak`` (#479's
+    surfacing, a weak relation's argument) needs the same."""
     listed = Uncertain(Reason(code), candidates=("ent_a", "ent_b"))
     found = Unnormalizable(VerdictReason.UNRESOLVED_ENTITY, code.value, resolution=listed)
     assert not found.untracked_mention
     bare = dataclasses.replace(found, resolution=Uncertain(Reason(code)))
     assert bare.untracked_mention
+    weak = dataclasses.replace(found, weak_relation=True)
+    assert not weak.untracked_weak
+    assert dataclasses.replace(weak, resolution=Uncertain(Reason(code))).untracked_weak

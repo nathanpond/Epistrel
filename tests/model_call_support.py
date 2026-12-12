@@ -13,6 +13,8 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   #1071 added ``structured.effects``' outcome lines, ``images.targets.subject``' ``SCENE`` and
   ``core.genesis.render``'s Lite headings and ``PREVAIL``). ``core.turns.staged.FORK_CLOSURE``
   is not guarded: it is a beat's text, written to the story, not an instruction to a model.
+  Nor are ``core.verify.permission``'s ``OBSERVABLE_ACTION_VERBS`` and ``GREETING_VERBS``
+  (#1082 item 3, #1218 item 5): the verifier reads them, and no call sends them.
   Input-truncation caps count. A literal is hashed as written; a computed value at run time,
   except a computed ``dict``, ``list`` or ``set``, which may be a registry other imports fill.
 - **Named constants elsewhere** (``EXTRA_NAMES``): core's token ceilings that a call sends,

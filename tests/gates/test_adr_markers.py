@@ -38,6 +38,7 @@ SPEC_MARKER = re.compile(r"\*\[(amended|added) by (ADR-\d{3}[^:\]]*)", re.IGNORE
 
 REQUIREMENT_MARKERS: tuple[tuple[str, str, str], ...] = (
     ("FR-ADMIN-1", "amended", "228"),
+    ("FR-CONC-2", "amended", "276"),
     ("FR-DIRECT-2", "amended", "222"),
     ("FR-EXT-16", "amended", "236"),
     ("FR-EXT-16", "amended", "239"),

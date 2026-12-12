@@ -17,8 +17,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | Area | Spec | ADRs |
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243, 244, 258, 261 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242, 255 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239, 276 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242, 255, 276 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -53,7 +53,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
-| NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239, 276 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263, 272 |
 | NFR-PORT | §20 | 150, 224 |
@@ -294,7 +294,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
 | 228 | Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position | Current | — |
-| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Current | — |
+| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Partly superseded | 276 |
 | 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 | 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
@@ -337,6 +337,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274, 275 |
 | 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Partly superseded | 275 |
 | 275 | "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative | Current | — |
+| 276 | A turn whose commit transaction Postgres rolls back for a conflict is committed by one retry | Current | — |
 
 ---
 
@@ -2879,6 +2880,7 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 ### ADR-229 — A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict`
 
 **Status:** Accepted.
+**Amended by:** ADR-276 — a turn's commit transaction rolled back for a deadlock or serialization failure is retried once by the engine before it is refused.
 **Context:** #1124. A live SocialGambit council turn (26 s, 15 paid calls) failed with 503 on Postgres `deadlock detected`. The killed statement was retrieval's touch, `UPDATE memories SET last_accessed_at … WHERE id IN (…)`, run by the turn's deferred touches (`flush_touches`, #618) in the turn's `finally`. It took its row locks in the plan's scan order while a background memory writer (an `importance_scoring` or `consolidation` commit) held one of the rows and then asked for another the touch held. The writers serialize with each other on the story row lock (FR-CONC-2); the touch takes no story lock, so it was the one statement that could form a cycle with them. A database error escaping the touch also replaced a turn that had already committed and answered. Such an error reached the consumer as 503 `database_unavailable` with `details.reason` `connection`, the same as a lost connection.
 **Decision:**
 - **The touch never waits on a row lock.** `_touch` locks the rows it can in id order and skips any row another transaction holds (`UPDATE … WHERE id IN (SELECT id … ORDER BY id FOR UPDATE SKIP LOCKED)`). A statement that never waits cannot be one side of a deadlock. A skipped row keeps its old `last_accessed_at`, which is a recency hint (FR-MEM-8's "oldest last access"), not truth.
@@ -2889,7 +2891,7 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 **Alternatives considered:**
 - Ordered locks that still wait (`ORDER BY id FOR UPDATE`, no `SKIP LOCKED`): consistent order prevents a cycle only if every writer of those rows locks in the same order through every statement it runs. The touch would still wait behind a long commit, so the turn's answer would wait too.
 - Swallowing errors without `SKIP LOCKED`: the turn survives, but Postgres still aborts one side of the deadlock, and that side may be the background job's commit. It also waits up to `deadlock_timeout` first.
-- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path.
+- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path. *[superseded in part by ADR-276: the commit transaction alone, not the whole turn, is retried once]*
 
 **Consequences:**
 - Nothing a model call sends changes. No schema change.
@@ -3989,3 +3991,34 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
   - `tests/integration/test_m12_1160_lapse.py`: `test_a_rewound_plot_thread_keeps_nothing` (a thunk raised by a turn that is then truncated) and `test_an_expired_plot_thread_keeps_nothing`. Each fails under the mutant that drops its half of `open_clause`.
   - #1229's pins: `tests/integration/test_m12_1127.py::test_only_a_world_knowledge_uncertainty_is_position_texture` (item 2), `tests/test_structured_output.py::test_a_calls_own_timeout_under_a_turn_budget_stays_unavailable` and the stream half of `test_m12_1171_the_deadline_cuts_a_slow_stream` (item 3: mapping any timeout under a budget to 504 fails both).
   - `docs/OPERATIONS.md` names the plot-thread lapse exemption (item 4). `roles.judge`'s present check is marked defensive (item 6).
+
+### ADR-276 — A turn whose commit transaction Postgres rolls back for a conflict is committed by one retry
+
+**Status:** Accepted. Amends FR-CONC-2 and ADR-229.
+**Context:** #1126. ADR-229 (#1124) made a deadlock (`40P01`) or a serialization failure (`40001`) that reaches REST a 503 `database_unavailable` with `details.reason: conflict`. It left out the engine-side retry #1124 asked for, for two reasons: a whole-turn retry spends the paid model calls again, and the turn commit was not idempotent as written. The owner put the retry into M12 (2026-12-12), in the shape #1126 named: retry the commit transaction only, over the beats already rendered and verified, under the same operation id. A commit attempt runs `Operation._write_body`. That takes the story lock, revalidates (FR-CONC-4), positions the turn, writes its events and projections, runs every commit step the pipeline registered (`add_commit_step`), and then finalises. The rollback undoes the database half. It does not undo Python-side state the attempt changed, and an audit of every step a turn registers found several such pieces:
+- `Operation` itself. `_revalidate` appends the attempt record, which carries the attempt number. `_finalise` fills the stage entries' `revision` only where it is still `None`. The idempotency call's `bind` sets `committed_value` and `stored_in_commit`. A structured read set records the lookups the commit steps make (`record_salience`, `apply_dependences`, `settle_follow_up`). A thunk minted again with a new id hashes differently, which raises `ReadSetInconsistent`. `own_predicates` gains the predicates a stage auto-registers. `op.effects` collects the membership flips.
+- Per-turn caches. The turn memo remembers rows only the attempt wrote, such as a character it introduced (`reindex_story_subjects`' `story_subjects`, `entity_character`, `holder_ok`). The predicate registry's turn cache can hold a predicate the attempt registered.
+- The structured `write_turn` step. It appends to `checked.degradation`, sets report entries in `fixed` (some only on some branches), and books its time and an open `turn.stage.commit` span on the `StageClock`.
+- Prometheus counters incremented inside the transaction: repairs, claims, degradation, thunks, belief transitions, retirements, image points and others.
+- `evals/scenes.py`'s episode step extends a list it returns.
+No step makes a model call or an HTTP request. No step needs a schema change or a contract change to be made re-runnable.
+**Decision:** applied by #1126 (FR-CONC-2, FR-CONC-4, FR-STORE-5, NFR-REL-1).
+- **One retry, of the transaction only, for turns only.** `Operation.commit` runs its transaction (`_attempt`) again once when Postgres rolled it back for `core.db.transaction_conflict` (the predicate moved from `api.errors`, which now imports it) and the operation's kind is in `COMMIT_RETRY_KINDS` (`turn`). It writes the same staged events and runs the same commit steps under the same operation id. The progressive and staged continuations are included. The retry takes the story lock again and runs the FR-CONC-4 revalidation against the story as it then stands, so a change the conflicting transaction committed is decided as at any commit. A `RevalidationRequired` behaves as before. A lock timeout (423 `story_busy`, #472) is never retried. Neither is any other kind of operation, nor `write_in` (`OperationBatch`: ingest, the genesis opening turn).
+- **What the rolled-back attempt changed is put back first** (`Operation._attempt_state`, taken before the first attempt): the attempt records, the stage entries, `own_predicates`, the read set's keys, retrieved rows and rebase stamp (`StructuredReadSet.checkpoint`), the turn memo (`turn_memo.checkpoint`: it keeps what generation remembered, such as `preconditions.reads_at`, which `clear` would drop), the idempotency call's stored result, and a fresh `effects`. The registry turn cache is forgotten. The position is reset, or for a continuation the turn's committed position is kept (`_keep_continued`). Commit steps register their own undo with `Operation.on_commit_retry(undo)` before they change anything. The undos run latest first, only before a retry. The structured `write_turn` registers `pipeline._commit_undo`, which truncates `checked.degradation`, restores `fixed`, and ends the span and takes back the time booked on the `StageClock` (`StageClock.checkpoint`).
+- **Counters count once.** Every counter in `observability.metrics` holds its increments inside `metrics.holding_counts()`, which each commit attempt opens. The increments are made when the attempt ends. They are discarded only when the attempt is rolled back for a conflict that will be retried. A failed final attempt counts as a failed commit always has.
+- **A second conflict is answered as before**: 503 `database_unavailable`, `reason: conflict`, nothing written, the operation `failed`.
+- **Observed without content** (invariant 3). Each retry logs one warning with the operation id, story id, kind, exception class and SQLSTATE, and never the statement or its parameters. `epistrel_commit_retries_total{reason,outcome}` counts it: `reason` is `deadlock` or `serialization_failure`, and `outcome` is `committed`, `conflict` or `other`.
+**Alternatives considered:**
+- A whole-turn retry (generation included): it spends the paid model calls again, and ADR-229 already refused it.
+- Consumer retry only (#1124's state): every conflict costs the consumer a round trip and a replay. The owner chose the engine-side retry.
+- Re-registering the commit steps for each attempt (a step factory): it would change the `add_commit_step` contract that about 96 call sites use, and the pipeline's closures would still share `fixed`, `checked` and the clock.
+- `turn_memo.clear()` on retry, as a revalidation restart does: it would drop generation's precondition reads, which the commit's `causes` edges read. The checkpoint restores exactly the pre-attempt memo.
+- Accepting double counts on a retry: cheap, but every turn metric would over-count exactly when an operator looks at conflicts. Holding the counts is one wrapper in one module.
+- Retrying more than once, or for every operation kind: a background writer already retries through its job, and a second consecutive conflict points at a lock-order bug (find it in the Postgres log) rather than at bad luck.
+**Consequences:**
+- A deadlock or serialization failure in a turn's commit costs one more transaction, not a failed request. The answer, the turn report, the stored read set, the events and their `seq`, the attempt records, the stage log and the model calls are those of the same turn with no conflict.
+- `api.errors`'s docs, `core.db`, `core.events.operation`'s module docs, `observability.metrics`' inventory and `docs/OPERATIONS.md` ("Database conflicts") describe the retry and its counter. The OpenAPI tables are unchanged, and no schema changes.
+- `crash.hit` points inside the commit (`before_lock`, `after_events`, `during_projection`, `before_commit`) are hit again by a retried attempt. A crash plan counts hits, and conflicts are rare in crash tests.
+- A new commit step that changes Python-side state outside the transaction must register an undo (`on_commit_retry`). The steps of other operation kinds are not retry-safe today (`directives.py`'s `applied[...]` and `settlement.py`'s `written` lists accumulate), which is one more reason `COMMIT_RETRY_KINDS` is `turn` only.
+- `MODEL_CALL_REVISION` does not change: no model-facing literal moved.
+- Tests: `tests/integration/test_m12_1126_commit_retry.py` (core: a turn's first attempt rolled back by an injected 40P01 or 40001 after its whole attempt ran commits once, with its events once and dense `seq`, one attempt record, its step's change once, the counter once, and the retry logged with ids and the SQLSTATE only; a second conflict raises, writes nothing and fails the operation with no third attempt; a control operation is not retried; a lock timeout is not retried; a revision committed between the attempts is the one the retry's stage entry carries; a staged turn's continuation keeps its position; the retry's revalidation sees the operation unpositioned, and the read set, the turn memo and the registry cache drop the attempt's entries and keep generation's; a result the rolled-back attempt stored for the idempotent call is not kept. REST, with a real deadlock formed against the commit's story lock: a structured turn answers 200 with the same answer, report, events and model calls as a twin story's turn, and with the injected 40001 too; two real deadlocks are 503 `reason: conflict` with nothing written; a progressive turn's second speaker stage retried leaves the same stage log, revisions, beats and model calls as the twin's) and `tests/test_m12_1126_commit_undo.py` (`holding_counts`, `turn_memo.checkpoint`, `StructuredReadSet.checkpoint`, `StageClock.checkpoint`, `_commit_undo`, each with its complement). Mutation-checked, 11 mutants, each failing at least one test: no retry; no restore of the attempt records, the stage entries, the step undos, the read set, the memo, the position, the registry cache or the idempotency result; no discard of held counts; no `write_turn` undo.

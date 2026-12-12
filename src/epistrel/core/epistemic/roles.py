@@ -356,6 +356,9 @@ def judge(reaction: Reaction, bounds: Bounds) -> Bound:
     if cid in bounds.primaries or role.role == PRIMARY:
         return Bound(Outcome.DROP, "primary", category=category)
     if cid not in bounds.present:
+        # Defensive (#1229 item 6, ADR-275): ``bounds.roles`` holds only present characters
+        # today, so the ``role is None`` drop above already covers this; kept so ``judge`` does
+        # not depend on how its caller builds ``roles``.
         return Bound(Outcome.DROP, "not_present", category=category)
     if role.role == SILENT:
         return Bound(Outcome.DROP, FIXED_ROLE if role.fixed else SILENT, category=category)

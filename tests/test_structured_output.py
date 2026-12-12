@@ -582,6 +582,26 @@ async def test_a_hung_call_ends_at_its_timeout() -> None:
     assert (failed.value.code, failed.value.http_status) == ("model_unavailable", 503)
 
 
+async def test_a_calls_own_timeout_under_a_turn_budget_stays_unavailable() -> None:
+    """#1229 item 3 (#1104, OPERATIONS.md "Deadlines and model failures"): under a turn budget
+    whose deadline is far off, a call its own ``params.timeout`` cuts short is still the
+    provider's 503 ``model_unavailable`` (``reason=timeout``), never the deadline's 504. Fails
+    when ``send`` maps any timeout under a budget to ``TurnDeadlineExceeded``."""
+    mal = models()
+    mal.stub.fault("generation", "hang")
+    async with asyncio.timeout(WITHIN_S):
+        with pytest.raises(ModelUnavailable) as failed:
+            await mal.call(
+                "generation",
+                GENERATION,
+                ModelParams(timeout=0.2),
+                budget=TurnBudget(deadline_s=30.0),
+            )
+    assert not isinstance(failed.value, TurnDeadlineExceeded)
+    assert (failed.value.code, failed.value.http_status) == ("model_unavailable", 503)
+    assert failed.value.reason == "timeout"
+
+
 async def test_the_deadline_clamps_every_call() -> None:
     mal = models()
     mal.stub.fault("guardrail_check", "hang")

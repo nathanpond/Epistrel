@@ -578,9 +578,7 @@ async def test_a_rewound_plot_thread_keeps_nothing(
         await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
         kept = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
                                s=story))[0].n) - 1  # fmt: skip
-        await _thread(
-            engine, story, tray, salient=True, as_subject=False, kind=OperationKind.TURN
-        )
+        await _thread(engine, story, tray, salient=True, as_subject=False, kind=OperationKind.TURN)
         assert tray not in await _lapsed_now(engine, story)
         cut = await client.post(f"/stories/{story}/truncate", json={"to_turn": kept}, headers=WRITE)
         assert cut.status_code == 200, cut.text

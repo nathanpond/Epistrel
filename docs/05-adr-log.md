@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235, 274 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274, 275 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -334,8 +334,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
 | 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272 |
 | 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Partly superseded | 273, 274 |
-| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274 |
-| 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Current | — |
+| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274, 275 |
+| 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Partly superseded | 275 |
+| 275 | "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative | Current | — |
 
 ---
 
@@ -3896,7 +3897,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-273 — A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-258 and ADR-272.
-**Amended by:** ADR-274 — the position exemption holds only with the `by` directly after the position participle.
+**Amended by:** ADR-274 — the position exemption holds only with the `by` directly after the position participle; ADR-275 — "in charge" and "in command" are a relationship after any verb, not only `put`.
 **Context:** `/n8-verify M12` round 19 at `d32208da`.
 - #1216: ADR-272's `_by` rule read a passive only when `by` was the relation name's last token. "followed_by_closely", "watched_by_from_afar" and "helped_by_again" (the refused "followed_by" plus an adverb, with no auxiliary) gave the participle's lemma and were permitted as `action_texture` toward the player's character and toward a present character.
 - #1217: ADR-258's lead rule lists "no copied line" among a lead beat's conditions, and `find_lead` ran `copies.find` over the lead under several primaries. No test failed with the check removed.
@@ -3904,7 +3905,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 
 **Decision:** applied by #1216, #1217 and #1218 (FR-VERIFY-11, FR-MULTI-11, FR-EXT-16).
 - **`by` anywhere after the participle** (`core.verify.permission.action_verb`). A `by` token anywhere after the first verb token is the agent phrase. ADR-272's conditions are unchanged: a participle whose lemma is not a position or movement verb, or no action verb at all. *[superseded in part by ADR-274: a position participle is exempt only with the `by` directly after it, and a keep-auxiliary with an agent phrase is never exempt]* "followed_by_closely", "watched_by_from_afar", "helped_by_again" and "is_followed_by_closely" have no action verb. "stands_by_quietly", "waits_by_the_door" and "walked_by_slowly" keep their lemma. A non-position participle with a later `by` ("nodded_by_the_fire") is refused too, the safe direction.
-- **"put in charge of"** (`_RELATIONSHIP_IDIOMS`). `put` followed by "in charge" is a standing relationship, with or without a be-auxiliary: "put_in_charge_of", "puts_in_charge_of".
+- **"put in charge of"** (`_RELATIONSHIP_IDIOMS`). `put` followed by "in charge" is a standing relationship, with or without a be-auxiliary: "put_in_charge_of", "puts_in_charge_of". *[superseded in part by ADR-275: "in charge" or "in command" after any action lemma (`_OFFICE_PHRASES`): "placed_in_charge_of", "set_in_charge_of", "left_in_command_of"]*
 - **Kept without a lemma, by decision.** "replies_to"/"replied_to": an `-ies`/`-ied` → `-y` suffix rule would also give "carries" the lemma `carry`, and `carries` is a tracked possession relation, so it would widen the exception beyond these forms. "passed_by": `pass` stays off `_POSITION_LEMMAS`, so the reduced passive reading wins. All three fail safe (Denied) and are pinned.
 - **The lead checks no copied line** (`orchestrator.structured.pipeline`'s `find_lead`). A copy is a sentence repeating an earlier beat of **another** speaker (`copies.find`; FR-MULTI-11). The lead is only the turn's first render's (the first primary's, ADR-258; under `stream`, its streamed beats). `_beats_of` gives every beat of a character render the rendering character's id: a beat attributed to someone else is corrected and then dropped (#1092), and a character render returns no narration. Under `combined` renders the turn resolves exactly one render character. So `copies.find` returns nothing for any lead beat, and the clause is removed rather than kept untested. A copy by a later primary is still checked as FR-MULTI-11 says, after that primary's verification.
 
@@ -3925,13 +3926,14 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-274 — Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned
 
 **Status:** Accepted. Amends FR-VERIFY-11, FR-VERIFY-16, ADR-255, ADR-272 and ADR-273.
+**Amended by:** ADR-275 — the keep-auxiliary is only the participle "kept" ("keeps_standing_by" is the speaker's own position); the plot-thread clause's tests are named per half.
 **Context:** `/n8-verify M12` round 20 at `c0555fdb`.
 - #1220: ADR-272's `_POSITION_LEMMAS` exempted a position or movement participle from the `_by` rule wherever the `by` fell. With a particle between them ("waited_on_by": the other serves the speaker; "stepped_on_by", "sat_on_by", "leaned_on_by", "walked_out_on_by"), the passive kept the lemma and was permitted as `action_texture` toward the player's character and toward a present character. This was the fourth round (#1206, #1216, #1220) to find a new `_by` shape.
 - #1221: #1160's AC keeps "anything an author directive or a plot thread refers to". ADR-255 said the engine had no plot-thread record. It has one: the promissory ledger's salient open thunks (FR-COMMIT-7), which the render shows under `## Open threads` (`core.commit.threads`). A minted object an open thread names could lapse, so a later mention minted a fresh object the thread could never resolve against.
 - #1222: `find_lead`'s hallucination stop (`_hallucinated`) and screened stop (`TurnCheck.prefix_screened`) survived their mutants.
 
 **Decision:** applied by #1220, #1221 and #1222 (FR-VERIFY-11, FR-VERIFY-16, FR-VERIFY-10, FR-COMMIT-6, FR-MULTI-11).
-- **One own-position shape** (`core.verify.permission.action_verb`). With an agent phrase, a participle keeps its lemma only when it is a position or movement verb **and** the `by` is the very next token ("stood_by", "walked_by_slowly", "waits_by_the_door"). This is a closed shape: a token inserted between the participle and the `by` (a particle, an adverb, an object) ends the exemption, so no new insertion can reopen it. A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive ("was kept waiting by") and has no lemma.
+- **One own-position shape** (`core.verify.permission.action_verb`). With an agent phrase, a participle keeps its lemma only when it is a position or movement verb **and** the `by` is the very next token ("stood_by", "walked_by_slowly", "waits_by_the_door"). This is a closed shape: a token inserted between the participle and the `by` (a particle, an adverb, an object) ends the exemption, so no new insertion can reopen it. A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive ("was kept waiting by") and has no lemma. *[superseded in part by ADR-275: only the participle "kept" is that auxiliary; "keeps_standing_by" keeps `stand`]*
 - **The ambiguous forms, decided.** "stood_up_by" (jilted) and "sat_down_by" are refused, and "sat down by the fire" with it; "kept_waiting_by" is refused, and "kept_walking_by" with it. A refused own action is repaired; a permitted passive states another character's action. A present-tense position verb is never a passive, particle or not ("sits_down_by" keeps `sit`). All of these are pinned.
 - **Plot threads keep their objects** (`core.resolution.lapse`). An object never lapses while a salient thunk in the timeline that is effectively open (`lifecycle.open_clause`) names it as its subject or object. Once the thunk resolves or expires, the object's window applies again. A background (not salient) thunk keeps nothing: it carries no obligation and no open thread in the render. The read is not position-bounded, because lapse is decided at the head turn and every thread in the timeline was raised before it. The rebase `recheck` recomputes from current state, so a thread resolved while a turn ran regenerates it, like a consumed directive.
 - **The lead's stops are live guards, kept and pinned** (`orchestrator.structured.pipeline`'s `find_lead`).
@@ -3952,5 +3954,38 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 - `MODEL_CALL_REVISION` does not change: neither `permission`, `lapse` nor `find_lead` is hashed source.
 - Tests:
   - `tests/test_permission.py`: `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS`, `test_action_verb` and `test_active_by_relations_stay_permitted` gain the #1220 forms. Each rule was mutation-checked: dropping the adjacency condition or the keep-auxiliary condition fails 4 tests.
-  - `tests/integration/test_m12_1160_lapse.py`: `test_an_object_an_open_plot_thread_names_never_lapses` covers open, then resolved, and the subject half. `test_a_background_thunk_keeps_nothing` is the complement. Dropping the thread read, the salience filter, the open clause, or either argument column each fails one test.
+  - `tests/integration/test_m12_1160_lapse.py`: `test_an_object_an_open_plot_thread_names_never_lapses` covers open, then resolved, and the subject half. `test_a_background_thunk_keeps_nothing` is the complement. Dropping the thread read, the salience filter, the open clause, or either argument column each fails one test. *[superseded in part by ADR-275: the open clause's resolved half fails `test_an_object_an_open_plot_thread_names_never_lapses`, its timeline half `test_a_rewound_plot_thread_keeps_nothing`, its expiry half `test_an_expired_plot_thread_keeps_nothing`]*
   - `tests/integration/test_m12_1222_lead_stops.py`: `test_m12_1222_hallucinated_deceptive_say` and `test_m12_1222_screened_binding`, each under `lead` and `stream`. Each stop's mutant fails its own two tests.
+
+### ADR-275 — "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative
+
+**Status:** Accepted. Amends FR-VERIFY-11, ADR-260, ADR-271, ADR-273 and ADR-274.
+**Context:** `/n8-verify M12` round 21 at `d770f6ea`.
+- #1225: ADR-274's `_KEEP = {"keeps", "kept"}` made any keep-auxiliary with an agent phrase a passive, so the speaker's own present-tense position ("Maren keeps standing by Wren": `keeps_standing_by`, `keeps_waiting_by`, `keeps_walking_by`, `keeps_sitting_by`) was refused toward the player's character and toward a present character. That is a regression of round 43, the #1207 class.
+- #1226: ADR-273 keyed "in charge" on `put` alone. Its synonyms are action lemmas, so `placed_in_charge_of`, `set_in_charge_of` and `placed_in_command_of` were permitted as `action_texture`: a relationship claim about the other character, failing open (the #1199 family).
+- #1228: ADR-271's `_zero_relative` saw a relative clause with no relative word after a request's object only when a determiner opened the noun phrase. With a bare plural, a mass noun or a numeral ("Fetch Tobin bread Mirela baked.", "Hand Tobin two letters Mirela wrote."), a present character's name inside the clause was read as asked of, so no `uncovered_mention` was raised and, under gated extraction, the statement was never checked.
+- #1227 and #1229: the plot-thread clause's timeline and expiry halves had no test, ADR-274 named forms as pinned that were not, and the owner was asked about three edge forms of the `_by` rule.
+
+**Decision:** applied by #1225, #1226, #1227, #1228 and #1229 (FR-VERIFY-11, FR-VERIFY-13, FR-VERIFY-16).
+- **Only "kept" is the causative passive's auxiliary** (`core.verify.permission._KEEP`). "kept_waiting_by" is a reduced "was kept waiting by"; the present tense "keeps" can never be that reduced passive, and "is_kept_waiting_by" is the be-rule's. So `keeps_standing_by` keeps `stand`, and "kept_waiting_by", "was_kept_waiting_by" and "kept_walking_by" stay refused.
+- **Offices after any verb** (`_OFFICE_PHRASES`). "in charge" or "in command" anywhere after an action lemma is a standing relationship of office, with or without a be-auxiliary, whatever the verb (`put`, `place`, `set`, `leave`): "placed_in_charge_of", "left_in_command_of". This is a closed shape keyed on the office, not on the verb, so a later synonym needs no new round. `_RELATIONSHIP_IDIOMS` keeps only the lemma-bound `report`/`answer` → "to". The same verbs' own actions ("places_the_cup_by", "sets_down_the_tray_by", "puts_cup_before") stay `action_texture`.
+- **The `_by` edge forms, decided by the owner (#1229 item 7, 2026-12-12: "keep permitted").** A participle-only irregular form with no auxiliary and no agent phrase ("given_to", "shown_to", "spoken_to") stays the speaker's own action. A double-auxiliary active form ("has_been_waiting_by", "will_be_standing_by") and an adverb between a position participle and its `by` ("stood_close_by", "walked_right_by", ADR-274) stay refused, the safe direction. ADR-274's accepted collateral ("kept_walking_by", "sat_down_by_the_fire") is now pinned.
+- **A determiner-less object** (`core.verify.detect._zero_relative`). With no determiner after the request's verb, the noun phrase starts after the verb's indirect object: a name, names joined by "and"/"or", or an object pronoun ("me", "him", "her", "us", "them", "you"). With none, it starts right after the verb. A non-empty noun with no function word must still stand between that start and the name, so "Bring Tobin Mirela safely." (no noun) is still a request, and "Fetch Tobin bread." (no clause) is unchanged.
+- **Plot threads are not bounded by the render's list** (`core.resolution.lapse._threaded`; #1229 item 5). Every salient open thunk keeps the objects it names, although the render lists at most `threads.MAX_THREADS`, as with commitment off (ADR-274): both err toward keeping an object.
+
+**Alternatives considered:**
+- Requiring the reduced causative shape (`kept` followed by an `-ing` form) instead of dropping "keeps": it would also free "kept_walking_by", which ADR-274 decided against (its own reading is ambiguous).
+- Giving `place`, `set` and `leave` the idiom one by one (#1226's other fix direction): the next synonym ("installed_in_charge_of") would be another round.
+- Adding "in control" to the offices: no finding names it, and "holds_the_horse_in_control" would be refused; added when evidence shows it.
+- Any token before the name opening the phrase when no determiner does (the issue's minimal flip): "Bring Tobin Mirela safely." would read Tobin as the noun and refuse a request.
+
+**Consequences:**
+- The #1225 forms are permitted as `action_texture`; the #1226 forms are denied `player_character` or `other_character_secret` and repaired; the #1228 statements raise `uncovered_mention` and are checked.
+- FR-VERIFY-11's exception reads the same; its marker names the forms. FR-VERIFY-13 and FR-VERIFY-16 read the same.
+- `MODEL_CALL_REVISION` does not change: `permission`, `detect`, `lapse` and `roles` are not hashed source.
+- Tests:
+  - `tests/test_permission.py`: `test_keep_auxiliary_is_only_the_participle` (fails under ADR-274's `_KEEP`), `test_office_phrases_are_a_relationship_whatever_the_verb` (fails with the phrases keyed on `put`), `test_by_rule_edge_forms_as_decided`; `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS` and `test_action_verb` gain the forms.
+  - `tests/test_u_22.py`: `NOT_ASKED_OF` gains six determiner-less statements, `ASKED_OF` three requests. A determiner-less phrase never opening a clause, always opening one, and no indirect-object skip each fail one test.
+  - `tests/integration/test_m12_1160_lapse.py`: `test_a_rewound_plot_thread_keeps_nothing` (a thunk raised by a turn that is then truncated) and `test_an_expired_plot_thread_keeps_nothing`. Each fails under the mutant that drops its half of `open_clause`.
+  - #1229's pins: `tests/integration/test_m12_1127.py::test_only_a_world_knowledge_uncertainty_is_position_texture` (item 2), `tests/test_structured_output.py::test_a_calls_own_timeout_under_a_turn_budget_stays_unavailable` and the stream half of `test_m12_1171_the_deadline_cuts_a_slow_stream` (item 3: mapping any timeout under a budget to 504 fails both).
+  - `docs/OPERATIONS.md` names the plot-thread lapse exemption (item 4). `roles.judge`'s present check is marked defensive (item 6).

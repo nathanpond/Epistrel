@@ -123,6 +123,12 @@ class Suite:
     Lite stories of its own and so applies under any configuration; #233)."""
     calls_per_case: ClassVar[int] = 1
     """The model calls one case makes, for a certification run's estimate (#233)."""
+    plays_early_delivery: ClassVar[bool] = False
+    """Whether the suite runs under an early-delivery mode other than ``off`` (#1230, ``run
+    --early-delivery``): its cases play structured multi-character turns through
+    ``scenes.structured``, whose stories then take progressive delivery and the mode, and its
+    rows mean the same under every mode (E-06, the think-leak suite). Under ``lead`` or
+    ``stream`` every other suite is ``not_applicable``."""
     requires: ClassVar[tuple[str, ...]] = ()
     """Modules (``schema.MODULES`` names) the suite needs on, beyond the structured pipeline
     and what its ``guarantees`` rows need (#227): a preset without one reports the suite

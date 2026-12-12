@@ -26,6 +26,7 @@
         --real-purpose generation --concurrency 2       # #179: NFR-QUAL-1's exit evidence
     uv run python -m epistrel.evals run --suite q06 \
         --dial memory.episodic.profile_scope=full …     # #913: a run-level settings patch
+    uv run python -m epistrel.evals run --suite e06 --early-delivery stream …  # #1230
 
 ``run`` needs PostgreSQL: ``--database-url`` (a scratch database; the run writes the endpoint
 into its model configuration and plays its turns there), else a throwaway one started through
@@ -68,6 +69,15 @@ so its run id and file name, is the dialled configuration's, and the report name
 the same command with and without them makes two runs that can be compared, and never one run.
 A ``--suite`` rerun refuses to merge into a run whose dials differ, and ``certify`` takes no
 dials: a dialled run certifies nothing.
+
+``--early-delivery off|lead|stream`` (#1230; ``run`` only, default ``off``) plays every structured
+scratch story with ``delivery = progressive`` and that ``early_delivery`` (``presets``' module
+docstring): the API's early-delivery path, with the opener steer and, under ``stream``, the
+streamed first render. Only E-06 and ``priv_think_leak`` play it (``Suite.plays_early_delivery``):
+naming any other suite, or ``--all``, exits 2, and so does a preset with no structured turns
+(``--preset lite``). The mode is not in the fingerprint; it follows the preset in the run id and
+file name (``full-stream-<fingerprint[:12]>-<date>``), the report names it, and a ``--suite``
+rerun refuses to merge into a run of another mode. ``off`` changes nothing.
 """
 
 from __future__ import annotations
@@ -85,6 +95,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from epistrel.core.errors import InvalidRequest
+from epistrel.core.settings_schema import EARLY_DELIVERY_OFF
 from epistrel.evals import authoring
 from epistrel.evals import check as checks
 from epistrel.evals import report as reports
@@ -92,7 +103,14 @@ from epistrel.evals import sets as labeled_sets
 from epistrel.evals.gate import Verdict
 from epistrel.evals.journal import default_root
 from epistrel.evals.judge_model import JudgeEndpoint
-from epistrel.evals.presets import DEFAULT_PRESET, PRESET_NAMES, PRESETS
+from epistrel.evals.presets import (
+    DEFAULT_PRESET,
+    EARLY_DELIVERY_MODES,
+    PRESET_NAMES,
+    PRESETS,
+    PresetName,
+    early_delivery_refusal,
+)
 from epistrel.evals.runner import (
     BUILD_DIR,
     DEFAULT_SEED_BASE,
@@ -115,7 +133,7 @@ from epistrel.evals.runner import (
     run_suites,
     seeds_from,
 )
-from epistrel.evals.suites import SUITES, MalformedCase, get_suites
+from epistrel.evals.suites import SUITES, MalformedCase, Suite, get_suites
 from epistrel.evals.suites.e12_direct import E12_MODES, select_mode
 from epistrel.evals.trace import (
     CallTrace,
@@ -136,10 +154,34 @@ API_KEY_ENV = "EPISTREL_EVALS_API_KEY"
 the command line (or in the process list)."""
 
 
-def stub_markdown(preset: str) -> Path:
+def stub_markdown(preset: str, early_delivery: str | None = None) -> Path:
     """Where a stub run's Markdown goes by default: ``build/evals/stub-report-<preset>.md``
-    (#227: CI runs the stub once per preset)."""
-    return BUILD_DIR / f"stub-report-{preset}.md"
+    (#227: CI runs the stub once per preset), ``stub-report-<preset>-<mode>.md`` under an
+    early-delivery mode (#1230)."""
+    suffix = f"-{early_delivery}" if early_delivery else ""
+    return BUILD_DIR / f"stub-report-{preset}{suffix}.md"
+
+
+def early_delivery_problem(
+    mode: str, preset: PresetName, suites: Sequence[Suite], dials: dict[str, Any] | None = None
+) -> str | None:
+    """Why ``run --early-delivery mode`` cannot run (#1230), or ``None``: the preset plays no
+    structured turn (``presets.early_delivery_refusal``), or a chosen suite does not play the
+    early-delivery path (``Suite.plays_early_delivery``). ``off`` always runs."""
+    if mode == EARLY_DELIVERY_OFF:
+        return None
+    refusal = early_delivery_refusal(PRESETS[preset], mode, dials)
+    if refusal is not None:
+        return f"--early-delivery {mode} --preset {preset}: {refusal}"
+    others = sorted(s.name for s in suites if not s.plays_early_delivery)
+    if others:
+        playing = ", ".join(sorted(n for n, s in SUITES.items() if s.plays_early_delivery))
+        return (
+            f"--early-delivery {mode}: {', '.join(others)} do(es) not play early delivery; "
+            f"name only {playing} (a suite that does not would measure whole delivery under "
+            "this mode's name)"
+        )
+    return None
 
 
 class DialInvalid(ValueError):
@@ -422,6 +464,14 @@ def parser() -> argparse.ArgumentParser:
         "memory.episodic.profile_scope=full; the run's fingerprint names the dialled "
         "configuration",
     )
+    run.add_argument(
+        "--early-delivery",
+        choices=EARLY_DELIVERY_MODES,
+        default=EARLY_DELIVERY_OFF,
+        help="the early-delivery mode the structured scratch stories play (#1230; default off: "
+        "whole delivery); lead or stream sets delivery=progressive with it, for e06 and "
+        "priv_think_leak only, and names the mode in the run id and report",
+    )
     run.add_argument("--seed-base", type=int, default=DEFAULT_SEED_BASE, help="the first seed")
     run.add_argument("--sample", type=_positive, help="a seeded subset of each set's cases")
     run.add_argument(
@@ -574,6 +624,7 @@ def _config(args: argparse.Namespace, adapter: AdapterName) -> AdapterConfig:
         judge_for=judge_overrides(args),
         real_purposes=tuple(getattr(args, "real_purposes", None) or ()) or None,
         preset=getattr(args, "preset", DEFAULT_PRESET),
+        early_delivery=getattr(args, "early_delivery", EARLY_DELIVERY_OFF),
     )
 
 
@@ -656,6 +707,11 @@ async def _run(args: argparse.Namespace) -> int:
         if args.dials:
             print("error: --dial is for engine suites; e11 checks images", file=sys.stderr)
             return EX_USAGE
+        if args.early_delivery != EARLY_DELIVERY_OFF:
+            print(
+                "error: --early-delivery is for engine suites; e11 checks images", file=sys.stderr
+            )
+            return EX_USAGE
         return await _run_e11(args, adapter)
     if args.floors is not None:
         print("error: --floors is e11's (`run --suite e11 --floors …`)", file=sys.stderr)
@@ -677,6 +733,15 @@ async def _run(args: argparse.Namespace) -> int:
     except DialInvalid as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EX_USAGE
+    problem = early_delivery_problem(
+        args.early_delivery,
+        args.preset,
+        [s for s in get_suites(chosen) if s.name not in args.skip],
+        dials,
+    )
+    if problem is not None:
+        print(f"error: {problem}", file=sys.stderr)
+        return EX_USAGE
     if args.seeds is None:
         args.seeds = DEFAULT_SEEDS
     if adapter == "openai" and not (args.base_url and args.model):
@@ -691,7 +756,10 @@ async def _run(args: argparse.Namespace) -> int:
         real_purposes=routed_purposes(config),
         preset=config.preset,
     )
-    run_id, merge_from = _run_id(args, default_run_id(fingerprint_value, now, config.preset))
+    run_id, merge_from = _run_id(
+        args,
+        default_run_id(fingerprint_value, now, config.preset, early_delivery=config.early_delivery),
+    )
     prior = reports.Report.from_json(_load(merge_from)) if merge_from is not None else None
     if prior is not None and prior.only_cases:
         # #735: a partial run never takes later suites; this one starts its own.
@@ -701,6 +769,14 @@ async def _run(args: argparse.Namespace) -> int:
         print(
             f"error: run {run_id} ran with dials {prior.dials or 'none'}, this one with "
             f"{dials or 'none'}: a dialled run never merges with another (#913)",
+            file=sys.stderr,
+        )
+        return EX_USAGE
+    if prior is not None and (prior.early_delivery or EARLY_DELIVERY_OFF) != config.early_delivery:
+        print(
+            f"error: run {run_id} played early delivery "
+            f"{prior.early_delivery or EARLY_DELIVERY_OFF}, this one "
+            f"{config.early_delivery}: a run of one mode never merges with another (#1230)",
             file=sys.stderr,
         )
         return EX_USAGE
@@ -910,7 +986,9 @@ def _write(
     ``docs/evals``); the Markdown's path."""
     reports.write_json(final, json_path)
     if adapter == "stub":
-        markdown: Path = args.markdown or stub_markdown(final.preset or DEFAULT_PRESET)
+        markdown: Path = args.markdown or stub_markdown(
+            final.preset or DEFAULT_PRESET, final.early_delivery
+        )
     else:
         markdown = args.markdown or args.reports_dir / f"{final.run_id}.md"
     reports.write_markdown(final, markdown)

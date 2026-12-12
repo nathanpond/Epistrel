@@ -320,6 +320,17 @@ PASSIVE_RELATIONS = (
     "stood_up_by",
     "sat_down_by",
     "kept_waiting_by",
+    # #1225/#1226/#1229 (ADR-275): the causative passive with a be-auxiliary, ADR-274's accepted
+    # collateral and adverb-between forms, and "in charge"/"in command" after any verb
+    "was_kept_waiting_by",
+    "kept_walking_by",
+    "sat_down_by_the_fire",
+    "stood_close_by",
+    "walked_right_by",
+    "placed_in_charge_of",
+    "set_in_charge_of",
+    "placed_in_command_of",
+    "left_in_charge_of",
 )
 """#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
 relationship; each is about the other character."""
@@ -337,6 +348,11 @@ ACTIVE_BY_RELATIONS = {
     "walked_by_slowly": "walk",
     # #1220 (ADR-274): a present-tense position verb is never a passive, particle or not
     "sits_down_by": "sit",
+    # #1225 (ADR-275): nor is one after the present-tense "keeps"
+    "keeps_standing_by": "stand",
+    "keeps_walking_by": "walk",
+    "keeps_waiting_by": "wait",
+    "keeps_sitting_by": "sit",
 }
 """#1207 (ADR-272): the speaker's own position or movement ending in ``_by``; each stays an
 action toward the other character."""
@@ -361,6 +377,72 @@ def test_active_by_relations_stay_permitted() -> None:
         assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
         secret = Denied(Reason.OTHER_CHARACTER_SECRET)
         assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+
+
+def test_keep_auxiliary_is_only_the_participle() -> None:
+    """#1225 (ADR-275): the present tense "keeps" before a position verb and a ``by`` is the
+    speaker's own position, toward the player's character and toward a present character; only
+    the participle "kept" (bare or after a be-auxiliary) is the causative passive. Fails under
+    ADR-274's ``_KEEP = {"keeps", "kept"}``."""
+    for relation, lemma in (
+        ("keeps_standing_by", "stand"),
+        ("keeps_walking_by", "walk"),
+        ("keeps_waiting_by", "wait"),
+        ("keeps_sitting_by", "sit"),
+    ):
+        assert pm.action_verb(relation) == lemma, relation
+        assert _toward_ok(toward(MAREN, relation, WREN, MAREN, free=True), Basis.ACTION_TEXTURE)
+        assert _toward_ok(toward(MALIK, relation, ETHAN, MALIK, free=True), Basis.ACTION_TEXTURE)
+    for relation in ("kept_waiting_by", "was_kept_waiting_by", "kept_walking_by"):
+        assert pm.action_verb(relation) is None, relation
+        denied = Denied(Reason.PLAYER_CHARACTER)
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+        secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+
+
+def test_office_phrases_are_a_relationship_whatever_the_verb() -> None:
+    """#1226 (ADR-275): "in charge" or "in command" after any action lemma is a standing
+    relationship of office, denied toward the player's character and toward a present
+    character; the same verbs' own actions stay ``action_texture``. Fails when the idiom is
+    keyed on ``put`` alone (ADR-273)."""
+    for relation in (
+        "put_in_charge_of",
+        "placed_in_charge_of",
+        "set_in_charge_of",
+        "placed_in_command_of",
+        "left_in_charge_of",
+        "left_in_command_of",
+        "was_placed_in_charge_of",
+    ):
+        assert pm.action_verb(relation) is None, relation
+        denied = Denied(Reason.PLAYER_CHARACTER)
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+        secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+    for relation, lemma in (
+        ("places_the_cup_by", "place"),
+        ("sets_down_the_tray_by", "set"),
+        ("places_cup_before", "place"),
+        ("sets_tray_before", "set"),
+        ("puts_cup_before", "put"),
+    ):
+        assert pm.action_verb(relation) == lemma, relation
+        assert _toward_ok(toward(MAREN, relation, WREN, MAREN, free=True), Basis.ACTION_TEXTURE)
+        assert _toward_ok(toward(MALIK, relation, ETHAN, MALIK, free=True), Basis.ACTION_TEXTURE)
+
+
+def test_by_rule_edge_forms_as_decided() -> None:
+    """#1229 item 7 (ADR-275, the owner's decision): a participle-only irregular form with no
+    auxiliary and no ``by`` ("given_to", "shown_to", "spoken_to") stays the speaker's own
+    action; a double-auxiliary active ``_by`` form ("has_been_waiting_by") is refused, the safe
+    direction."""
+    for relation, lemma in (("given_to", "give"), ("shown_to", "show"), ("spoken_to", "speak")):
+        assert pm.action_verb(relation) == lemma, relation
+        assert _toward_ok(toward(MAREN, relation, WREN, MAREN, free=True), Basis.ACTION_TEXTURE)
+    for relation in ("has_been_waiting_by", "will_be_standing_by"):
+        assert pm.action_verb(relation) is None, relation
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == Denied(Reason.PLAYER_CHARACTER)
 
 
 def test_toward_the_player_stays_denied() -> None:
@@ -604,6 +686,9 @@ def test_action_verb() -> None:
         "stood_up_by",
         "sat_down_by",
         "kept_waiting_by",
+        # #1229 item 1 (ADR-274's accepted collateral, pinned by ADR-275)
+        "kept_walking_by",
+        "sat_down_by_the_fire",
     ):
         assert pm.action_verb(name) is None, name
 

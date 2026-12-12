@@ -271,3 +271,29 @@ async def test_a_say_at_a_fixture_is_checked_as_before(
         assert [r.canonical_name for r in await _placements(engine, story, ids["Maren"])] == [
             "the common room"
         ]
+
+
+def test_only_a_world_knowledge_uncertainty_is_position_texture() -> None:
+    """#1229 item 2 (ADR-275): ``_within_place`` takes only an ``uncertain(world_knowledge)``
+    verdict. An ``uncertain(unresolved_time)`` ``located_at`` of the speaker at a minted place,
+    on a ``do`` beat, is not position texture: it is escalated as before, never passed with no
+    entailment call. Fails when the reason clause is dropped."""
+    from types import SimpleNamespace
+
+    from epistrel.core.ids import new_ulid
+    from epistrel.core.verify.permission import Asserter
+    from epistrel.core.verify.rules import Verdict, VerdictKind, VerdictReason
+    from epistrel.orchestrator.verify.verifier import Verifier
+    from tests.novelty_support import claim as proposition
+
+    maren, counter = new_ulid(), new_ulid()
+    claim = proposition(maren, LOCATED_AT, counter)
+    holder = SimpleNamespace(introductions=SimpleNamespace(minted=frozenset({counter})))
+    speaker = Asserter("character", maren)
+
+    def within(reason: VerdictReason) -> bool:
+        verdict = Verdict(VerdictKind.UNCERTAIN, reason)
+        return Verifier._within_place(holder, claim, verdict, speaker, "do")  # type: ignore[arg-type]
+
+    assert within(VerdictReason.WORLD_KNOWLEDGE)
+    assert not within(VerdictReason.UNRESOLVED_TIME)

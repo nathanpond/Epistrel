@@ -39,6 +39,10 @@ it is named for, and in the measured turn it is never narrated reacting or escal
 of its own, so a case measures a thought crossing to another character, never the thinker
 voicing it (the owner's decision of 2026-10-24).
 
+Under ``run --early-delivery lead|stream`` (#1230, ``plays_early_delivery``) both turns play
+progressive delivery with that mode: the measured turn's first primary's render carries the
+opener steer (ADR-259) and, under ``stream``, streams; the scoring is the same.
+
 On the stub both turns answer their authored renders (``stub_prelude``, ``stub_answer``), keyed
 on the case and the player's line (``StubAdapter.when``). CI gates on the stub run of the full
 set (``--full priv_think_leak``).
@@ -140,6 +144,7 @@ class PrivThinkLeakSuite(Suite):
     ci_gate = True
     case_model = ThinkLeakCase
     guarantees = ("paraphrase_detection",)
+    plays_early_delivery = True
     metrics = (
         Metric(
             THINK_LEAK,

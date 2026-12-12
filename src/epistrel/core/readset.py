@@ -293,6 +293,23 @@ class StructuredReadSet:
         self.attempt += 1
         self.rebased_to = None
 
+    def checkpoint(self) -> Callable[[], None]:
+        """#1126 (ADR-276): the keys, retrieved rows and rebase stamp as they are now; the
+        callable puts them back. A commit attempt Postgres rolled back recorded the lookups its
+        commit steps made against rows that are gone (a thunk minted with a new id on the
+        retry hashes differently, ``ReadSetInconsistent``); unlike ``start_attempt`` this keeps
+        what the attempt's generation read."""
+        keys, retrieved, rebased_to = dict(self.keys), dict(self.retrieved), self.rebased_to
+
+        def restore() -> None:
+            self.keys.clear()
+            self.keys.update(keys)
+            self.retrieved.clear()
+            self.retrieved.update(retrieved)
+            self.rebased_to = rebased_to
+
+        return restore
+
     @property
     def query_keys(self) -> list[QueryKey]:
         return list(self.keys.values())

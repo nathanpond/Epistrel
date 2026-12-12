@@ -1,4 +1,4 @@
-"""Database engine construction."""
+"""Database engine construction, and what a database error means (``transaction_conflict``)."""
 
 from __future__ import annotations
 
@@ -62,3 +62,22 @@ def make_engine(
 def make_sync_engine(url: str, **kwargs: object) -> Engine:
     """Create a blocking engine on the same psycopg 3 dialect (Alembic, test fixtures)."""
     return create_engine(normalize_url(url), pool_pre_ping=True, **kwargs)
+
+
+TRANSACTION_CONFLICT = frozenset({"40P01", "40001"})
+"""``deadlock_detected``, ``serialization_failure``: Postgres rolled the transaction back to
+let a concurrent one through (#1124). A turn's commit is retried once on one (#1126, ADR-276,
+``core.events.operation``); REST answers one that remains 503 ``database_unavailable`` with
+``details.reason`` ``conflict`` (``api.errors``)."""
+
+
+def conflict_sqlstate(exc: BaseException) -> str | None:
+    """The SQLSTATE of ``exc`` when it is a deadlock or a serialization failure
+    (``TRANSACTION_CONFLICT``), else ``None``."""
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    return str(sqlstate) if sqlstate is not None and str(sqlstate) in TRANSACTION_CONFLICT else None
+
+
+def transaction_conflict(exc: BaseException) -> bool:
+    """Whether ``exc`` is a deadlock or a serialization failure (``TRANSACTION_CONFLICT``)."""
+    return conflict_sqlstate(exc) is not None

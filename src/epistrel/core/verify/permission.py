@@ -764,12 +764,16 @@ _BE = frozenset({"is", "are", "was", "were", "am", "be", "being"})
 _RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
     "report": frozenset({("to",)}),
     "answer": frozenset({("to",)}),
-    "put": frozenset({("in", "charge")}),
 }
 """#1199 (ADR-269): a lemma followed by these tokens names a standing relationship ("reports_to",
 "answers_to"), not an action. #1206 (ADR-272): the tokens may come anywhere after the lemma
-("reports_directly_to"). #1218 (ADR-273): "put_in_charge_of" is one too, with or without a
-be-auxiliary."""
+("reports_directly_to")."""
+
+_OFFICE_PHRASES = frozenset({("in", "charge"), ("in", "command")})
+"""#1218 (ADR-273), #1226 (ADR-275): after any action lemma, these tokens name a standing
+relationship of office ("put_in_charge_of", "placed_in_charge_of", "set_in_charge_of",
+"left_in_command_of"), with or without a be-auxiliary: whatever the verb, the subject was given
+the office, so the claim is about the relationship, not the subject's own action."""
 
 _BASE_PARTICIPLES = frozenset({"set", "put"})
 """#1206 (ADR-272): ``OBSERVABLE_ACTION_VERBS`` whose past participle is the base form, so a
@@ -780,8 +784,11 @@ _POSITION_LEMMAS = frozenset({"sit", "stand", "wait", "walk", "step", "lean"})
 the subject's own position ("stood_by", "walked_by": beside or past the other), never a
 passive. #1220 (ADR-274): only directly before it; "waited_on_by" is a passive."""
 
-_KEEP = frozenset({"keeps", "kept"})
-"""#1220 (ADR-274): the auxiliaries of the causative passive "kept_waiting_by"."""
+_KEEP = frozenset({"kept"})
+"""#1220 (ADR-274): the auxiliary of the causative passive "kept_waiting_by" (a reduced "was
+kept waiting by"). #1225 (ADR-275): only the participle; the present tense "keeps" is never that
+reduced passive, so "keeps_standing_by" and "keeps_waiting_by" stay the subject's own
+position."""
 
 
 def action_verb(name: str) -> str | None:
@@ -802,7 +809,9 @@ def action_verb(name: str) -> str | None:
     subject's own position. ADR-274 (#1220): a position participle is the subject's own only
     when the ``by`` comes directly after it, so a particle between them ("waited_on_by",
     "stood_up_by", "sat_down_by") is a passive; and a keep-auxiliary with an agent phrase
-    ("kept_waiting_by") is the causative passive."""
+    ("kept_waiting_by") is the causative passive. ADR-275: the keep-auxiliary is only "kept"
+    ("keeps_standing_by" keeps ``stand``, #1225), and "in charge" or "in command" after any lemma
+    is a relationship of office ("placed_in_charge_of", #1226)."""
     tokens = [t.casefold() for t in _TOKENS.split(name) if t]
     auxiliary = None
     if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
@@ -821,7 +830,9 @@ def action_verb(name: str) -> str | None:
         adjacent = tokens[1] == "by" and lemma in _POSITION_LEMMAS
         if lemma is None or auxiliary in _KEEP or (participle and not adjacent):
             return None  # #1199/#1207/#1220: "followed_by", "waited_on_by", "kept_waiting_by"
-    idioms = _RELATIONSHIP_IDIOMS.get(lemma, ()) if lemma is not None else ()
+    if lemma is None:
+        return None
+    idioms = _RELATIONSHIP_IDIOMS.get(lemma, frozenset()) | _OFFICE_PHRASES
     rest = tokens[1:]
     for idiom in idioms:
         if any(tuple(rest[i : i + len(idiom)]) == idiom for i in range(len(rest))):

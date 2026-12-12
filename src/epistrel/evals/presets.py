@@ -8,6 +8,17 @@ preset enables what it measures (``needs``): the structured pipeline (every suit
 structured turns), the modules ``Suite.requires`` names, and every module its guarantee rows need
 (``Suite.guarantees``, the guarantee table's rows, which ``CAPABILITY_MAP`` decides). A suite the
 preset cannot run is reported ``not_applicable`` with the modules it needs and is never executed.
+
+**Early delivery** (#1230): ``run --early-delivery off|lead|stream`` (default ``off``) is a run
+condition beside the preset. Under ``lead`` or ``stream`` every structured scratch story is set
+``delivery = progressive`` with that ``early_delivery`` (``scenes.structured``, through
+``RUN_EARLY_DELIVERY``), the story settings an author writes for the API's early-delivery path
+(ADR-258, ADR-261): the first primary's render carries the opener steer
+(``structured.render.opener_for``, ADR-259) and, under ``stream``, streams. ``off`` sets
+nothing, so the stories play whole delivery exactly as before. A preset whose effective
+settings play no structured turn (Lite) refuses ``lead`` and ``stream``
+(``early_delivery_refusal``): ``early_delivery`` has no effect there, so the run would play
+whole and report a mode it never exercised.
 """
 
 from __future__ import annotations
@@ -22,6 +33,7 @@ from epistrel.core.profiles.effective import merged_settings
 from epistrel.core.profiles.guarantees import GUARANTEE
 from epistrel.core.profiles.schema import ProfileSettings
 from epistrel.core.seeds import profiles as seeds
+from epistrel.core.settings_schema import EARLY_DELIVERY_OFF, EarlyDelivery
 
 PresetName = Literal["lite", "standard", "full", "max", "interactive"]
 PRESET_NAMES: tuple[PresetName, ...] = ("lite", "standard", "full", "max", "interactive")
@@ -77,6 +89,32 @@ RUN_PRESET: contextvars.ContextVar[Preset] = contextvars.ContextVar(
 )
 """The preset of the run in progress: ``scenes.structured`` assigns its profile."""
 
+EARLY_DELIVERY_MODES: tuple[EarlyDelivery, ...] = ("off", "lead", "stream")
+"""``run --early-delivery``'s values (#1230): the story setting ``early_delivery``'s."""
+RUN_EARLY_DELIVERY: contextvars.ContextVar[EarlyDelivery] = contextvars.ContextVar(
+    "evals_run_early_delivery", default=EARLY_DELIVERY_OFF
+)
+"""The early-delivery mode of the run in progress (#1230; the module docstring):
+``scenes.structured`` sets it on each scratch story when it is not ``off``."""
+
+
+def early_delivery_refusal(
+    preset: Preset, mode: str, dials: Mapping[str, Any] | None = None
+) -> str | None:
+    """Why ``preset`` (with ``dials``) cannot play early delivery ``mode`` (#1230), or ``None``
+    when it can: ``off`` always can; ``lead`` and ``stream`` need the structured pipeline, the
+    only one with progressive delivery (``early_delivery`` has no effect under Lite)."""
+    if mode == EARLY_DELIVERY_OFF:
+        return None
+    if mode not in EARLY_DELIVERY_MODES:
+        return f"unknown early-delivery mode {mode!r}"
+    if schema.level_of(preset.effective(dials), "pipeline") != STRUCTURED:
+        return (
+            f"early delivery {mode!r} needs the structured pipeline, and {preset.label} plays "
+            "Lite turns (early_delivery has no effect there)"
+        )
+    return None
+
 
 def needs(
     preset: Preset,
@@ -119,11 +157,14 @@ def needs_of(
 
 __all__ = [
     "DEFAULT_PRESET",
+    "EARLY_DELIVERY_MODES",
     "PRESETS",
     "PRESET_NAMES",
+    "RUN_EARLY_DELIVERY",
     "RUN_PRESET",
     "Preset",
     "PresetName",
+    "early_delivery_refusal",
     "needs",
     "needs_of",
 ]

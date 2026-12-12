@@ -247,7 +247,9 @@ async def _threaded(conn: AsyncConnection, story_id: str, ids: Sequence[str]) ->
     """#1221 (ADR-274): the ids a plot thread names, of the threads naming one of ``ids``: a
     salient thunk in the timeline and effectively open (as ``core.commit.threads`` lists them),
     with one of ``ids`` as its subject or object. Lapse is decided at the head turn, so every
-    thread in the timeline was raised before it: no position bound is needed."""
+    thread in the timeline was raised before it: no position bound is needed. #1229 item 5
+    (ADR-275): every such thread counts, though the render lists at most
+    ``threads.MAX_THREADS``, and whether or not commitment is on; both err toward keeping."""
     from epistrel.core.commit.lifecycle import open_clause
     from epistrel.core.tables.commitments import thunks
 

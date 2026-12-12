@@ -497,6 +497,48 @@ uv run python -m epistrel.evals run --suite q06 --suite q01 --suite q03 --suite 
 Each run writes its report to `docs/evals/full-<fingerprint>-<date>.md` and regenerates
 `INDEX.md`. Commit both reports, and post the per-kind rows of each run side by side on #868.
 
+## Early delivery: `--early-delivery off|lead|stream` (#1230)
+
+The scratch stories play whole delivery by default, so a run never streams the first render
+(#1158, ADR-261) or sends the opener steer (#1167, ADR-259), although `stream` is the Interactive
+default for a progressive story (ADR-265). `run --early-delivery lead|stream` plays every
+structured scratch story with `delivery = progressive` and that `early_delivery`, the story
+settings an author writes for the API's early-delivery path: the turn's first primary's render
+carries the opener steer, and under `stream` it streams to the engine and its beats are checked
+as they complete. The rows are scored exactly as under `off`. `off`, the default, sets nothing:
+an `off` run, its run id and its report are what they were before #1230.
+
+- **Which suites.** Only E-06 and `priv_think_leak` play it (`Suite.plays_early_delivery`).
+  Naming any other suite, or `--all`, exits 2, and so does `--preset lite` (no structured turns,
+  so `early_delivery` would have no effect). Every structured preset (`standard`, `full`, `max`,
+  `interactive`) accepts both modes. `certify` takes none.
+- **What changes besides the mode.** Progressive delivery has no polish call: the message is the
+  deterministic assembly of the checked beats (ADR-236). Under Full that removes the polish
+  render and the composed message's extraction from each E-06 turn, which an `off` run makes.
+  To measure streaming alone, compare `stream` with `lead`, which plays the same progressive turn
+  with the whole render. Compare either with `off` for the path a player meets.
+- **How a report says so.** The report has an **Early delivery** line, its summary an
+  `early_delivery` key, and its INDEX row the preset as `full (stream)`. The run id carries the
+  mode after the preset (`full-stream-<fingerprint>-<date>`). The fingerprint does not move,
+  because the mode is a story setting, not a profile's. A `--suite` rerun never merges into a run
+  of another mode, a resumed case is never reused across modes (the journal scope names the
+  mode), and E-13 pools no early-delivery report.
+- **Evidence the path ran.** E-06's notes count the turns that delivered a lead, the others'
+  stop codes, and under `stream` how the first render came (`used`, `fallback` for an endpoint
+  that refuses `stream`, `unsupported`). Each case's `detail.lead` keeps the turn report's
+  `multi.lead` (codes only).
+
+```sh
+export EPISTREL_EVALS_API_KEY=<Anthropic API key>
+uv run python -m epistrel.evals run --suite e06 --preset full --early-delivery stream --new-run \
+    --base-url https://api.anthropic.com/v1 --model claude-haiku-5-5 --host hosted --seeds 3 \
+    --hardware "Anthropic API" --server-version "Claude API (OpenAI compatibility)"
+uv run python -m epistrel.evals run --suite priv_think_leak --preset full \
+    --early-delivery stream --new-run \
+    --base-url https://api.anthropic.com/v1 --model claude-haiku-5-5 --host hosted --seeds 1 \
+    --hardware "Anthropic API" --server-version "Claude API (OpenAI compatibility)"
+```
+
 ## First use of a strict schema on api.anthropic.com (#785)
 
 api.anthropic.com compiles a strict `json_schema` into a grammar the first time it sees it and

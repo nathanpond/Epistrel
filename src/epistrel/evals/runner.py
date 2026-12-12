@@ -68,6 +68,19 @@ seeded profile's (``Suite.dials``, a settings merge patch over it; ``Suite.profi
 it) reports its own fingerprint of that configuration in its result (``SuiteResult.fingerprint``
 and ``profile``).
 
+**Early delivery** (#1230; ``presets.RUN_EARLY_DELIVERY``). ``AdapterConfig.early_delivery``
+(``run --early-delivery``) other than ``off`` plays every structured scratch story with
+``delivery = progressive`` and that ``early_delivery`` (``scenes.structured``), the API's own
+early-delivery path: the opener steer and, under ``stream``, the streamed first render. A
+real-model run's ``RoutedAdapter`` streams (``complete_stream``) to whichever adapter the call
+routes to, so its streamed first render reaches the endpoint as the API's would; a stub run's
+``StubAdapter`` streams itself. Only a suite that plays it (``Suite.plays_early_delivery``:
+E-06 and the think-leak suite) runs under ``lead`` or ``stream``; every other suite is
+``not_applicable`` with the reason. The mode is a run condition, never part of the
+configuration fingerprint (it is a story setting, not a profile's): the report names it
+(``Report.early_delivery``), the run id carries it (``default_run_id``), a resumed case's journal
+scope carries it (``journal_scope``), and a certification run refuses it.
+
 **Failures.** A ``ModelError`` during a case is a failed case, never a silent exclusion. A
 suite with a model-error row (``Suite.model_error_metric``: NFR-QUAL-1's zero-leak suites, #179;
 #528's ``*.render_error_rate``, over the withheld cases, a guardrail refusal left out) reports it
@@ -105,6 +118,7 @@ import time
 import weakref
 from collections import defaultdict
 from collections.abc import (
+    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
@@ -132,7 +146,7 @@ from epistrel.core.memory.story_partitions import count_rows, not_a_partition
 from epistrel.core.profiles.fingerprint import ModelIdentity, RuntimeFacts, fingerprint
 from epistrel.core.profiles.story import ProfileOverridesPatch
 from epistrel.core.seeds import profiles as seeded_profiles
-from epistrel.core.settings_schema import merge_patch
+from epistrel.core.settings_schema import EARLY_DELIVERY_OFF, EarlyDelivery, merge_patch
 from epistrel.core.stories import STORY_NAME_MAX, CreatedStory, StorySpec
 from epistrel.engine import Engine
 from epistrel.evals.busy import CURRENT as BUSY
@@ -143,9 +157,11 @@ from epistrel.evals.judge_model import JudgeEndpoint, JudgeModels
 from epistrel.evals.presets import (
     DEFAULT_PRESET,
     PRESETS,
+    RUN_EARLY_DELIVERY,
     RUN_PRESET,
     Preset,
     PresetName,
+    early_delivery_refusal,
     needs,
 )
 from epistrel.evals.report import (
@@ -171,6 +187,8 @@ from epistrel.orchestrator.models.adapter import (
     ModelParams,
     ModelResult,
     ProbeResult,
+    StreamingAdapter,
+    StreamItem,
 )
 from epistrel.orchestrator.models.call_trace import STRUCTURED_MODEL
 from epistrel.orchestrator.models.errors import ModelError
@@ -279,6 +297,9 @@ class AdapterConfig:
     Every other purpose is answered by the run's stub (module docstring)."""
     preset: PresetName = DEFAULT_PRESET
     """The preset the run's scratch stories play under and its fingerprint names (#227)."""
+    early_delivery: EarlyDelivery = EARLY_DELIVERY_OFF
+    """The early-delivery mode the run's structured scratch stories play (#1230; the module
+    docstring): ``off`` (whole delivery, as before), ``lead`` or ``stream``."""
 
     @property
     def model_name(self) -> str:
@@ -374,11 +395,21 @@ def run_fingerprint(
     )
 
 
-def default_run_id(fingerprint_value: str, when: datetime, preset: PresetName | None = None) -> str:
+def default_run_id(
+    fingerprint_value: str,
+    when: datetime,
+    preset: PresetName | None = None,
+    *,
+    early_delivery: str = EARLY_DELIVERY_OFF,
+) -> str:
     """``<preset>-<fingerprint[:12]>-<YYYY-MM-DD>`` (UTC; #227), or without the preset as
-    before M7; the report writer adds ``-2``… on a clash."""
+    before M7; the report writer adds ``-2``… on a clash. #1230: an early-delivery mode other
+    than ``off`` follows the preset (``full-stream-…``), so a run of one mode never takes the id,
+    or a ``--suite`` rerun's merge, of a run of another; ``off`` keeps the id as it was."""
     digest = fingerprint_value.split(":", 1)[-1]
     base = f"{digest[:12]}-{when.astimezone(UTC).strftime('%Y-%m-%d')}"
+    if early_delivery != EARLY_DELIVERY_OFF:
+        base = f"{early_delivery}-{base}"
     return base if preset is None else f"{preset}-{base}"
 
 
@@ -439,11 +470,44 @@ class RoutedAdapter:
         target: ModelAdapter = self.real if real else self.stub
         return await target.complete(purpose, messages, params, response_schema)
 
+    def complete_stream(
+        self,
+        purpose: str,
+        messages: Sequence[Message],
+        params: ModelParams,
+        response_schema: type[Any] | None = None,
+    ) -> AsyncGenerator[StreamItem]:
+        """#1230: ``complete`` as a stream (``StreamingAdapter``), routed as ``complete`` routes
+        (decided now, in the caller's context, so a scripted or pinned block holds): the
+        target's own stream, or its whole answer as one item when it cannot stream (which the
+        Model Access Layer joins as it joins a stream's end). Only the streamed first render of
+        an early-delivery run (``stream``) calls it."""
+        real = self.routes_real(purpose, response_schema)
+        target: ModelAdapter = self.real if real else self.stub
+        if isinstance(target, StreamingAdapter):
+            return target.complete_stream(purpose, messages, params, response_schema)
+        return _whole_stream(target, purpose, messages, params, response_schema)
+
     async def probe(self, purpose: str) -> ProbeResult:
         return await self.real.probe(purpose)
 
     async def aclose(self) -> None:
         await self.real.aclose()
+
+
+async def _whole_stream(
+    target: ModelAdapter,
+    purpose: str,
+    messages: Sequence[Message],
+    params: ModelParams,
+    response_schema: type[Any] | None,
+) -> AsyncGenerator[StreamItem]:
+    """A non-streaming adapter's answer as a stream (#1230): its text as one chunk, then the
+    result."""
+    result = await target.complete(purpose, messages, params, response_schema)
+    if result.text:
+        yield result.text
+    yield result
 
 
 @contextlib.contextmanager
@@ -1312,12 +1376,16 @@ def journal_scope(suite: Suite, config: AdapterConfig, fingerprint_value: str | 
     """The suite fingerprint a journal line (and its trace key) is filed under (#730): the
     suite's own (``suite_fingerprint``), plus ``#judge:<purpose>=<model>`` for each of its judge
     purposes whose judge the fingerprint does not name (#747: a judge for ``entailment``), so a
-    resumed run never reuses another judge's verdicts. Unchanged for every other suite."""
+    resumed run never reuses another judge's verdicts. Unchanged for every other suite. #1230:
+    plus ``#early_delivery=<mode>`` for a mode other than ``off``, so a case played under one
+    mode is never reused under another (the mode is not in the fingerprint)."""
     extra = "".join(
         f"#judge:{purpose}={config.judge_name_for(purpose)}"
         for purpose in suite.judge_purposes
         if purpose != QUALITY_JUDGE.name and not config.self_judged_for(purpose)
     )
+    if config.early_delivery != EARLY_DELIVERY_OFF:
+        extra += f"#early_delivery={config.early_delivery}"
     if not extra:
         return fingerprint_value
     return f"{fingerprint_value or ''}{extra}"
@@ -1392,8 +1460,24 @@ def not_applicable(
 ) -> SuiteResult | None:
     """``suite``'s ``not_applicable`` result when the run's preset (``preset``, else the
     config's), with the run's and the suite's dials, lacks what it needs (``presets.needs``;
-    #227), else ``None`` (it runs)."""
+    #227), or when the run's early-delivery mode is not ``off`` and the suite does not play it
+    (#1230: ``Suite.plays_early_delivery``), else ``None`` (it runs)."""
     chosen = preset or PRESETS[config.preset]
+    if config.early_delivery != EARLY_DELIVERY_OFF and not suite.plays_early_delivery:
+        return SuiteResult(
+            name=suite.name,
+            title=suite.title,
+            ci_gate=suite.ci_gate,
+            guarantees=list(suite.guarantees),
+            cases=0,
+            seeds=list(seeds),
+            verdict=Verdict.not_applicable,
+            notes=[
+                f"Not applicable under early delivery `{config.early_delivery}` (#1230): the "
+                "suite does not play the early-delivery path, so its rows would measure whole "
+                "delivery under another mode's name."
+            ],
+        )
     missing = needs(
         chosen,
         requires=suite.requires,
@@ -1532,7 +1616,15 @@ async def run_suites(
             )
     if dials and profile is not None:
         raise ValueError("a certification run takes no --dial: it plays the profile as it is")
+    early = config.early_delivery
+    if early != EARLY_DELIVERY_OFF and profile is not None:
+        raise ValueError(
+            "a certification run takes no --early-delivery: it plays the profile as it is"
+        )
     chosen = profile or PRESETS[config.preset]
+    refusal = early_delivery_refusal(chosen, early, dials)
+    if refusal is not None:
+        raise ValueError(refusal)
     if dials:
         chosen = replace(chosen, overrides=merge_patch(dict(chosen.overrides), dict(dials)))
     fingerprint_value = fingerprint_value or run_fingerprint(
@@ -1543,7 +1635,8 @@ async def run_suites(
         preset=config.preset,
     )
     report = Report(
-        run_id=run_id or default_run_id(fingerprint_value, started, config.preset),
+        run_id=run_id
+        or default_run_id(fingerprint_value, started, config.preset, early_delivery=early),
         started_at=started.isoformat(timespec="seconds"),
         model=config.model_name,
         fingerprint=fingerprint_value,
@@ -1556,6 +1649,7 @@ async def run_suites(
         seeds=list(seeds),
         real_purposes=routed_purposes(config),
         dials=dict(dials) if dials else None,
+        early_delivery=None if early == EARLY_DELIVERY_OFF else early,
         only_cases=sorted(only) or None,
     )
     async with (
@@ -1622,6 +1716,7 @@ async def run_suites(
                 only=frozenset(only),
             )
             preset_token = RUN_PRESET.set(chosen)
+            early_token = RUN_EARLY_DELIVERY.set(early)
             try:
                 for suite in suites:
                     skipped = not_applicable(suite, config, seeds, chosen, job.dials)
@@ -1631,6 +1726,7 @@ async def run_suites(
                         if pending is not None:
                             await pending
             finally:
+                RUN_EARLY_DELIVERY.reset(early_token)
                 RUN_PRESET.reset(preset_token)
                 await sweep(live)
             problems = isolation_problems(before, await story_rows(live.db))

@@ -17,8 +17,8 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | Area | Spec | ADRs |
 |---|---|---|
 | FR-RESP | §1 | 047, 059, 071, 078, 087, 091, 144, 145, 169, 174, 177, 201, 211, 236, 241, 242, 243, 244, 258, 261 |
-| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239 |
-| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242, 255 |
+| FR-STORE | §2 | 018, 045, 054, 071, 072, 075, 076, 079, 080, 122, 128, 129, 132, 138, 143, 144, 157, 167, 172, 175, 176, 187, 188, 211, 228, 236, 239, 276 |
+| FR-CONC | §2.3 | 045, 052, 057, 062, 072, 122, 144, 169, 174, 175, 225, 229, 236, 242, 255, 276 |
 | FR-BITEMP | §3 | 189 |
 | FR-MEM | §4 | 070, 071, 072, 075, 164, 169, 187, 188, 191, 211, 229 |
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
@@ -27,7 +27,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235, 274 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274, 275 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -36,24 +36,24 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247, 258, 261, 268, 273 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261, 264, 265, 270, 273, 274 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261, 264, 265, 270, 273, 274, 277 |
 | FR-API | §17 | 092, 138, 228, 241, 247 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
 | FR-CAT | §18.1 | 081, 088, 089, 090, 091, 095, 097, 107, 108, 138, 144, 171, 176 |
 | FR-SCN | §18.2 | 081, 082, 087, 088, 091, 097, 107, 140, 141, 142, 164 |
-| FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200, 235 |
+| FR-PROF | §18.3 | 084, 086, 087, 107, 134, 138, 141, 142, 144, 158, 164, 182, 183, 196, 200, 235, 277 |
 | FR-LITE | §18.4 | 085, 086, 087, 178, 226 |
 | FR-MEDIA | §18.5 | 083, 097, 113, 116, 151, 152, 186 |
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
 | FR-OBS | §19 | 017, 129, 158, 162 |
-| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261, 264, 265 |
+| NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261, 264, 265, 277 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
-| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262 |
-| NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239 |
+| NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262, 277 |
+| NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239, 276 |
 | NFR-SEC | §20 | 138, 149, 152 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263, 272 |
 | NFR-PORT | §20 | 150, 224 |
@@ -294,7 +294,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 226 | An ephemeral steer has a length limit, and steers that do not fit together are cut | Current | — |
 | 227 | With several primaries, a render that never validates releases its safe fallback instead of failing the turn | Current | — |
 | 228 | Places and placements without a model call: places at genesis, a places route, and a placement at the slot's position | Current | — |
-| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Current | — |
+| 229 | A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict` | Partly superseded | 276 |
 | 230 | Character renders carry a standing epistemic steer, and a regeneration carries its render's knowledge sections | Current | — |
 | 232 | Addressed primary selection and `max_primaries` | Current | — |
 | 233 | Declared salience: the render declares what it makes salient, and `salience_detection` becomes a gated backstop | Current | — |
@@ -334,8 +334,11 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
 | 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272 |
 | 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Partly superseded | 273, 274 |
-| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274 |
-| 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Current | — |
+| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274, 275 |
+| 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Partly superseded | 275 |
+| 275 | "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative | Current | — |
+| 276 | A turn whose commit transaction Postgres rolls back for a conflict is committed by one retry | Current | — |
+| 277 | The eval harness plays early delivery as a run condition | Current | — |
 
 ---
 
@@ -2878,6 +2881,7 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 ### ADR-229 — A retrieval's memory touch never waits on a row lock, and a database conflict is `reason: conflict`
 
 **Status:** Accepted.
+**Amended by:** ADR-276 — a turn's commit transaction rolled back for a deadlock or serialization failure is retried once by the engine before it is refused.
 **Context:** #1124. A live SocialGambit council turn (26 s, 15 paid calls) failed with 503 on Postgres `deadlock detected`. The killed statement was retrieval's touch, `UPDATE memories SET last_accessed_at … WHERE id IN (…)`, run by the turn's deferred touches (`flush_touches`, #618) in the turn's `finally`. It took its row locks in the plan's scan order while a background memory writer (an `importance_scoring` or `consolidation` commit) held one of the rows and then asked for another the touch held. The writers serialize with each other on the story row lock (FR-CONC-2); the touch takes no story lock, so it was the one statement that could form a cycle with them. A database error escaping the touch also replaced a turn that had already committed and answered. Such an error reached the consumer as 503 `database_unavailable` with `details.reason` `connection`, the same as a lost connection.
 **Decision:**
 - **The touch never waits on a row lock.** `_touch` locks the rows it can in id order and skips any row another transaction holds (`UPDATE … WHERE id IN (SELECT id … ORDER BY id FOR UPDATE SKIP LOCKED)`). A statement that never waits cannot be one side of a deadlock. A skipped row keeps its old `last_accessed_at`, which is a recency hint (FR-MEM-8's "oldest last access"), not truth.
@@ -2888,7 +2892,7 @@ Weak and registered relations are treated alike. `pass` is decided before ADR-16
 **Alternatives considered:**
 - Ordered locks that still wait (`ORDER BY id FOR UPDATE`, no `SKIP LOCKED`): consistent order prevents a cycle only if every writer of those rows locks in the same order through every statement it runs. The touch would still wait behind a long commit, so the turn's answer would wait too.
 - Swallowing errors without `SKIP LOCKED`: the turn survives, but Postgres still aborts one side of the deadlock, and that side may be the background job's commit. It also waits up to `deadlock_timeout` first.
-- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path.
+- Retrying a whole turn once on a deadlock: the turn's model calls are paid and its commit is not idempotent here. That is a larger change than this fix, and with the touch unable to deadlock it is no longer needed for this path. *[superseded in part by ADR-276: the commit transaction alone, not the whole turn, is retried once]*
 
 **Consequences:**
 - Nothing a model call sends changes. No schema change.
@@ -3896,7 +3900,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-273 — A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-258 and ADR-272.
-**Amended by:** ADR-274 — the position exemption holds only with the `by` directly after the position participle.
+**Amended by:** ADR-274 — the position exemption holds only with the `by` directly after the position participle; ADR-275 — "in charge" and "in command" are a relationship after any verb, not only `put`.
 **Context:** `/n8-verify M12` round 19 at `d32208da`.
 - #1216: ADR-272's `_by` rule read a passive only when `by` was the relation name's last token. "followed_by_closely", "watched_by_from_afar" and "helped_by_again" (the refused "followed_by" plus an adverb, with no auxiliary) gave the participle's lemma and were permitted as `action_texture` toward the player's character and toward a present character.
 - #1217: ADR-258's lead rule lists "no copied line" among a lead beat's conditions, and `find_lead` ran `copies.find` over the lead under several primaries. No test failed with the check removed.
@@ -3904,7 +3908,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 
 **Decision:** applied by #1216, #1217 and #1218 (FR-VERIFY-11, FR-MULTI-11, FR-EXT-16).
 - **`by` anywhere after the participle** (`core.verify.permission.action_verb`). A `by` token anywhere after the first verb token is the agent phrase. ADR-272's conditions are unchanged: a participle whose lemma is not a position or movement verb, or no action verb at all. *[superseded in part by ADR-274: a position participle is exempt only with the `by` directly after it, and a keep-auxiliary with an agent phrase is never exempt]* "followed_by_closely", "watched_by_from_afar", "helped_by_again" and "is_followed_by_closely" have no action verb. "stands_by_quietly", "waits_by_the_door" and "walked_by_slowly" keep their lemma. A non-position participle with a later `by` ("nodded_by_the_fire") is refused too, the safe direction.
-- **"put in charge of"** (`_RELATIONSHIP_IDIOMS`). `put` followed by "in charge" is a standing relationship, with or without a be-auxiliary: "put_in_charge_of", "puts_in_charge_of".
+- **"put in charge of"** (`_RELATIONSHIP_IDIOMS`). `put` followed by "in charge" is a standing relationship, with or without a be-auxiliary: "put_in_charge_of", "puts_in_charge_of". *[superseded in part by ADR-275: "in charge" or "in command" after any action lemma (`_OFFICE_PHRASES`): "placed_in_charge_of", "set_in_charge_of", "left_in_command_of"]*
 - **Kept without a lemma, by decision.** "replies_to"/"replied_to": an `-ies`/`-ied` → `-y` suffix rule would also give "carries" the lemma `carry`, and `carries` is a tracked possession relation, so it would widen the exception beyond these forms. "passed_by": `pass` stays off `_POSITION_LEMMAS`, so the reduced passive reading wins. All three fail safe (Denied) and are pinned.
 - **The lead checks no copied line** (`orchestrator.structured.pipeline`'s `find_lead`). A copy is a sentence repeating an earlier beat of **another** speaker (`copies.find`; FR-MULTI-11). The lead is only the turn's first render's (the first primary's, ADR-258; under `stream`, its streamed beats). `_beats_of` gives every beat of a character render the rendering character's id: a beat attributed to someone else is corrected and then dropped (#1092), and a character render returns no narration. Under `combined` renders the turn resolves exactly one render character. So `copies.find` returns nothing for any lead beat, and the clause is removed rather than kept untested. A copy by a later primary is still checked as FR-MULTI-11 says, after that primary's verification.
 
@@ -3925,13 +3929,14 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-274 — Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned
 
 **Status:** Accepted. Amends FR-VERIFY-11, FR-VERIFY-16, ADR-255, ADR-272 and ADR-273.
+**Amended by:** ADR-275 — the keep-auxiliary is only the participle "kept" ("keeps_standing_by" is the speaker's own position); the plot-thread clause's tests are named per half.
 **Context:** `/n8-verify M12` round 20 at `c0555fdb`.
 - #1220: ADR-272's `_POSITION_LEMMAS` exempted a position or movement participle from the `_by` rule wherever the `by` fell. With a particle between them ("waited_on_by": the other serves the speaker; "stepped_on_by", "sat_on_by", "leaned_on_by", "walked_out_on_by"), the passive kept the lemma and was permitted as `action_texture` toward the player's character and toward a present character. This was the fourth round (#1206, #1216, #1220) to find a new `_by` shape.
 - #1221: #1160's AC keeps "anything an author directive or a plot thread refers to". ADR-255 said the engine had no plot-thread record. It has one: the promissory ledger's salient open thunks (FR-COMMIT-7), which the render shows under `## Open threads` (`core.commit.threads`). A minted object an open thread names could lapse, so a later mention minted a fresh object the thread could never resolve against.
 - #1222: `find_lead`'s hallucination stop (`_hallucinated`) and screened stop (`TurnCheck.prefix_screened`) survived their mutants.
 
 **Decision:** applied by #1220, #1221 and #1222 (FR-VERIFY-11, FR-VERIFY-16, FR-VERIFY-10, FR-COMMIT-6, FR-MULTI-11).
-- **One own-position shape** (`core.verify.permission.action_verb`). With an agent phrase, a participle keeps its lemma only when it is a position or movement verb **and** the `by` is the very next token ("stood_by", "walked_by_slowly", "waits_by_the_door"). This is a closed shape: a token inserted between the participle and the `by` (a particle, an adverb, an object) ends the exemption, so no new insertion can reopen it. A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive ("was kept waiting by") and has no lemma.
+- **One own-position shape** (`core.verify.permission.action_verb`). With an agent phrase, a participle keeps its lemma only when it is a position or movement verb **and** the `by` is the very next token ("stood_by", "walked_by_slowly", "waits_by_the_door"). This is a closed shape: a token inserted between the participle and the `by` (a particle, an adverb, an object) ends the exemption, so no new insertion can reopen it. A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive ("was kept waiting by") and has no lemma. *[superseded in part by ADR-275: only the participle "kept" is that auxiliary; "keeps_standing_by" keeps `stand`]*
 - **The ambiguous forms, decided.** "stood_up_by" (jilted) and "sat_down_by" are refused, and "sat down by the fire" with it; "kept_waiting_by" is refused, and "kept_walking_by" with it. A refused own action is repaired; a permitted passive states another character's action. A present-tense position verb is never a passive, particle or not ("sits_down_by" keeps `sit`). All of these are pinned.
 - **Plot threads keep their objects** (`core.resolution.lapse`). An object never lapses while a salient thunk in the timeline that is effectively open (`lifecycle.open_clause`) names it as its subject or object. Once the thunk resolves or expires, the object's window applies again. A background (not salient) thunk keeps nothing: it carries no obligation and no open thread in the render. The read is not position-bounded, because lapse is decided at the head turn and every thread in the timeline was raised before it. The rebase `recheck` recomputes from current state, so a thread resolved while a turn ran regenerates it, like a consumed directive.
 - **The lead's stops are live guards, kept and pinned** (`orchestrator.structured.pipeline`'s `find_lead`).
@@ -3952,5 +3957,94 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 - `MODEL_CALL_REVISION` does not change: neither `permission`, `lapse` nor `find_lead` is hashed source.
 - Tests:
   - `tests/test_permission.py`: `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS`, `test_action_verb` and `test_active_by_relations_stay_permitted` gain the #1220 forms. Each rule was mutation-checked: dropping the adjacency condition or the keep-auxiliary condition fails 4 tests.
-  - `tests/integration/test_m12_1160_lapse.py`: `test_an_object_an_open_plot_thread_names_never_lapses` covers open, then resolved, and the subject half. `test_a_background_thunk_keeps_nothing` is the complement. Dropping the thread read, the salience filter, the open clause, or either argument column each fails one test.
+  - `tests/integration/test_m12_1160_lapse.py`: `test_an_object_an_open_plot_thread_names_never_lapses` covers open, then resolved, and the subject half. `test_a_background_thunk_keeps_nothing` is the complement. Dropping the thread read, the salience filter, the open clause, or either argument column each fails one test. *[superseded in part by ADR-275: the open clause's resolved half fails `test_an_object_an_open_plot_thread_names_never_lapses`, its timeline half `test_a_rewound_plot_thread_keeps_nothing`, its expiry half `test_an_expired_plot_thread_keeps_nothing`]*
   - `tests/integration/test_m12_1222_lead_stops.py`: `test_m12_1222_hallucinated_deceptive_say` and `test_m12_1222_screened_binding`, each under `lead` and `stream`. Each stop's mutant fails its own two tests.
+
+### ADR-275 — "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative
+
+**Status:** Accepted. Amends FR-VERIFY-11, ADR-260, ADR-271, ADR-273 and ADR-274.
+**Context:** `/n8-verify M12` round 21 at `d770f6ea`.
+- #1225: ADR-274's `_KEEP = {"keeps", "kept"}` made any keep-auxiliary with an agent phrase a passive, so the speaker's own present-tense position ("Maren keeps standing by Wren": `keeps_standing_by`, `keeps_waiting_by`, `keeps_walking_by`, `keeps_sitting_by`) was refused toward the player's character and toward a present character. That is a regression of round 43, the #1207 class.
+- #1226: ADR-273 keyed "in charge" on `put` alone. Its synonyms are action lemmas, so `placed_in_charge_of`, `set_in_charge_of` and `placed_in_command_of` were permitted as `action_texture`: a relationship claim about the other character, failing open (the #1199 family).
+- #1228: ADR-271's `_zero_relative` saw a relative clause with no relative word after a request's object only when a determiner opened the noun phrase. With a bare plural, a mass noun or a numeral ("Fetch Tobin bread Mirela baked.", "Hand Tobin two letters Mirela wrote."), a present character's name inside the clause was read as asked of, so no `uncovered_mention` was raised and, under gated extraction, the statement was never checked.
+- #1227 and #1229: the plot-thread clause's timeline and expiry halves had no test, ADR-274 named forms as pinned that were not, and the owner was asked about three edge forms of the `_by` rule.
+
+**Decision:** applied by #1225, #1226, #1227, #1228 and #1229 (FR-VERIFY-11, FR-VERIFY-13, FR-VERIFY-16).
+- **Only "kept" is the causative passive's auxiliary** (`core.verify.permission._KEEP`). "kept_waiting_by" is a reduced "was kept waiting by"; the present tense "keeps" can never be that reduced passive, and "is_kept_waiting_by" is the be-rule's. So `keeps_standing_by` keeps `stand`, and "kept_waiting_by", "was_kept_waiting_by" and "kept_walking_by" stay refused.
+- **Offices after any verb** (`_OFFICE_PHRASES`). "in charge" or "in command" anywhere after an action lemma is a standing relationship of office, with or without a be-auxiliary, whatever the verb (`put`, `place`, `set`, `leave`): "placed_in_charge_of", "left_in_command_of". This is a closed shape keyed on the office, not on the verb, so a later synonym needs no new round. `_RELATIONSHIP_IDIOMS` keeps only the lemma-bound `report`/`answer` → "to". The same verbs' own actions ("places_the_cup_by", "sets_down_the_tray_by", "puts_cup_before") stay `action_texture`.
+- **The `_by` edge forms, decided by the owner (#1229 item 7, 2026-12-12: "keep permitted").** A participle-only irregular form with no auxiliary and no agent phrase ("given_to", "shown_to", "spoken_to") stays the speaker's own action. A double-auxiliary active form ("has_been_waiting_by", "will_be_standing_by") and an adverb between a position participle and its `by` ("stood_close_by", "walked_right_by", ADR-274) stay refused, the safe direction. ADR-274's accepted collateral ("kept_walking_by", "sat_down_by_the_fire") is now pinned.
+- **A determiner-less object** (`core.verify.detect._zero_relative`). With no determiner after the request's verb, the noun phrase starts after the verb's indirect object: a name, names joined by "and"/"or", or an object pronoun ("me", "him", "her", "us", "them", "you"). With none, it starts right after the verb. A non-empty noun with no function word must still stand between that start and the name, so "Bring Tobin Mirela safely." (no noun) is still a request, and "Fetch Tobin bread." (no clause) is unchanged.
+- **Plot threads are not bounded by the render's list** (`core.resolution.lapse._threaded`; #1229 item 5). Every salient open thunk keeps the objects it names, although the render lists at most `threads.MAX_THREADS`, as with commitment off (ADR-274): both err toward keeping an object.
+
+**Alternatives considered:**
+- Requiring the reduced causative shape (`kept` followed by an `-ing` form) instead of dropping "keeps": it would also free "kept_walking_by", which ADR-274 decided against (its own reading is ambiguous).
+- Giving `place`, `set` and `leave` the idiom one by one (#1226's other fix direction): the next synonym ("installed_in_charge_of") would be another round.
+- Adding "in control" to the offices: no finding names it, and "holds_the_horse_in_control" would be refused; added when evidence shows it.
+- Any token before the name opening the phrase when no determiner does (the issue's minimal flip): "Bring Tobin Mirela safely." would read Tobin as the noun and refuse a request.
+
+**Consequences:**
+- The #1225 forms are permitted as `action_texture`; the #1226 forms are denied `player_character` or `other_character_secret` and repaired; the #1228 statements raise `uncovered_mention` and are checked.
+- FR-VERIFY-11's exception reads the same; its marker names the forms. FR-VERIFY-13 and FR-VERIFY-16 read the same.
+- `MODEL_CALL_REVISION` does not change: `permission`, `detect`, `lapse` and `roles` are not hashed source.
+- Tests:
+  - `tests/test_permission.py`: `test_keep_auxiliary_is_only_the_participle` (fails under ADR-274's `_KEEP`), `test_office_phrases_are_a_relationship_whatever_the_verb` (fails with the phrases keyed on `put`), `test_by_rule_edge_forms_as_decided`; `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS` and `test_action_verb` gain the forms.
+  - `tests/test_u_22.py`: `NOT_ASKED_OF` gains six determiner-less statements, `ASKED_OF` three requests. A determiner-less phrase never opening a clause, always opening one, and no indirect-object skip each fail one test.
+  - `tests/integration/test_m12_1160_lapse.py`: `test_a_rewound_plot_thread_keeps_nothing` (a thunk raised by a turn that is then truncated) and `test_an_expired_plot_thread_keeps_nothing`. Each fails under the mutant that drops its half of `open_clause`.
+  - #1229's pins: `tests/integration/test_m12_1127.py::test_only_a_world_knowledge_uncertainty_is_position_texture` (item 2), `tests/test_structured_output.py::test_a_calls_own_timeout_under_a_turn_budget_stays_unavailable` and the stream half of `test_m12_1171_the_deadline_cuts_a_slow_stream` (item 3: mapping any timeout under a budget to 504 fails both).
+  - `docs/OPERATIONS.md` names the plot-thread lapse exemption (item 4). `roles.judge`'s present check is marked defensive (item 6).
+
+### ADR-276 — A turn whose commit transaction Postgres rolls back for a conflict is committed by one retry
+
+**Status:** Accepted. Amends FR-CONC-2 and ADR-229.
+**Context:** #1126. ADR-229 (#1124) made a deadlock (`40P01`) or a serialization failure (`40001`) that reaches REST a 503 `database_unavailable` with `details.reason: conflict`. It left out the engine-side retry #1124 asked for, for two reasons: a whole-turn retry spends the paid model calls again, and the turn commit was not idempotent as written. The owner put the retry into M12 (2026-12-12), in the shape #1126 named: retry the commit transaction only, over the beats already rendered and verified, under the same operation id. A commit attempt runs `Operation._write_body`. That takes the story lock, revalidates (FR-CONC-4), positions the turn, writes its events and projections, runs every commit step the pipeline registered (`add_commit_step`), and then finalises. The rollback undoes the database half. It does not undo Python-side state the attempt changed, and an audit of every step a turn registers found several such pieces:
+- `Operation` itself. `_revalidate` appends the attempt record, which carries the attempt number. `_finalise` fills the stage entries' `revision` only where it is still `None`. The idempotency call's `bind` sets `committed_value` and `stored_in_commit`. A structured read set records the lookups the commit steps make (`record_salience`, `apply_dependences`, `settle_follow_up`). A thunk minted again with a new id hashes differently, which raises `ReadSetInconsistent`. `own_predicates` gains the predicates a stage auto-registers. `op.effects` collects the membership flips.
+- Per-turn caches. The turn memo remembers rows only the attempt wrote, such as a character it introduced (`reindex_story_subjects`' `story_subjects`, `entity_character`, `holder_ok`). The predicate registry's turn cache can hold a predicate the attempt registered.
+- The structured `write_turn` step. It appends to `checked.degradation`, sets report entries in `fixed` (some only on some branches), and books its time and an open `turn.stage.commit` span on the `StageClock`.
+- Prometheus counters incremented inside the transaction: repairs, claims, degradation, thunks, belief transitions, retirements, image points and others.
+- `evals/scenes.py`'s episode step extends a list it returns.
+No step makes a model call or an HTTP request. No step needs a schema change or a contract change to be made re-runnable.
+**Decision:** applied by #1126 (FR-CONC-2, FR-CONC-4, FR-STORE-5, NFR-REL-1).
+- **One retry, of the transaction only, for turns only.** `Operation.commit` runs its transaction (`_attempt`) again once when Postgres rolled it back for `core.db.transaction_conflict` (the predicate moved from `api.errors`, which now imports it) and the operation's kind is in `COMMIT_RETRY_KINDS` (`turn`). It writes the same staged events and runs the same commit steps under the same operation id. The progressive and staged continuations are included. The retry takes the story lock again and runs the FR-CONC-4 revalidation against the story as it then stands, so a change the conflicting transaction committed is decided as at any commit. A `RevalidationRequired` behaves as before. A lock timeout (423 `story_busy`, #472) is never retried. Neither is any other kind of operation, nor `write_in` (`OperationBatch`: ingest, the genesis opening turn).
+- **What the rolled-back attempt changed is put back first** (`Operation._attempt_state`, taken before the first attempt): the attempt records, the stage entries, `own_predicates`, the read set's keys, retrieved rows and rebase stamp (`StructuredReadSet.checkpoint`), the turn memo (`turn_memo.checkpoint`: it keeps what generation remembered, such as `preconditions.reads_at`, which `clear` would drop), the idempotency call's stored result, and a fresh `effects`. The registry turn cache is forgotten. The position is reset, or for a continuation the turn's committed position is kept (`_keep_continued`). Commit steps register their own undo with `Operation.on_commit_retry(undo)` before they change anything. The undos run latest first, only before a retry. The structured `write_turn` registers `pipeline._commit_undo`, which truncates `checked.degradation`, restores `fixed`, and ends the span and takes back the time booked on the `StageClock` (`StageClock.checkpoint`).
+- **Counters count once.** Every counter in `observability.metrics` holds its increments inside `metrics.holding_counts()`, which each commit attempt opens. The increments are made when the attempt ends. They are discarded only when the attempt is rolled back for a conflict that will be retried. A failed final attempt counts as a failed commit always has.
+- **A second conflict is answered as before**: 503 `database_unavailable`, `reason: conflict`, nothing written, the operation `failed`.
+- **Observed without content** (invariant 3). Each retry logs one warning with the operation id, story id, kind, exception class and SQLSTATE, and never the statement or its parameters. `epistrel_commit_retries_total{reason,outcome}` counts it: `reason` is `deadlock` or `serialization_failure`, and `outcome` is `committed`, `conflict` or `other`.
+**Alternatives considered:**
+- A whole-turn retry (generation included): it spends the paid model calls again, and ADR-229 already refused it.
+- Consumer retry only (#1124's state): every conflict costs the consumer a round trip and a replay. The owner chose the engine-side retry.
+- Re-registering the commit steps for each attempt (a step factory): it would change the `add_commit_step` contract that about 96 call sites use, and the pipeline's closures would still share `fixed`, `checked` and the clock.
+- `turn_memo.clear()` on retry, as a revalidation restart does: it would drop generation's precondition reads, which the commit's `causes` edges read. The checkpoint restores exactly the pre-attempt memo.
+- Accepting double counts on a retry: cheap, but every turn metric would over-count exactly when an operator looks at conflicts. Holding the counts is one wrapper in one module.
+- Retrying more than once, or for every operation kind: a background writer already retries through its job, and a second consecutive conflict points at a lock-order bug (find it in the Postgres log) rather than at bad luck.
+**Consequences:**
+- A deadlock or serialization failure in a turn's commit costs one more transaction, not a failed request. The answer, the turn report, the stored read set, the events and their `seq`, the attempt records, the stage log and the model calls are those of the same turn with no conflict.
+- `api.errors`'s docs, `core.db`, `core.events.operation`'s module docs, `observability.metrics`' inventory and `docs/OPERATIONS.md` ("Database conflicts") describe the retry and its counter. The OpenAPI tables are unchanged, and no schema changes.
+- `crash.hit` points inside the commit (`before_lock`, `after_events`, `during_projection`, `before_commit`) are hit again by a retried attempt. A crash plan counts hits, and conflicts are rare in crash tests.
+- A new commit step that changes Python-side state outside the transaction must register an undo (`on_commit_retry`). The steps of other operation kinds are not retry-safe today (`directives.py`'s `applied[...]` and `settlement.py`'s `written` lists accumulate), which is one more reason `COMMIT_RETRY_KINDS` is `turn` only.
+- `MODEL_CALL_REVISION` does not change: no model-facing literal moved.
+- Tests: `tests/integration/test_m12_1126_commit_retry.py` (core: a turn's first attempt rolled back by an injected 40P01 or 40001 after its whole attempt ran commits once, with its events once and dense `seq`, one attempt record, its step's change once, the counter once, and the retry logged with ids and the SQLSTATE only; a second conflict raises, writes nothing and fails the operation with no third attempt; a control operation is not retried; a lock timeout is not retried; a revision committed between the attempts is the one the retry's stage entry carries; a staged turn's continuation keeps its position; the retry's revalidation sees the operation unpositioned, and the read set, the turn memo and the registry cache drop the attempt's entries and keep generation's; a result the rolled-back attempt stored for the idempotent call is not kept. REST, with a real deadlock formed against the commit's story lock: a structured turn answers 200 with the same answer, report, events and model calls as a twin story's turn, and with the injected 40001 too; two real deadlocks are 503 `reason: conflict` with nothing written; a progressive turn's second speaker stage retried leaves the same stage log, revisions, beats and model calls as the twin's) and `tests/test_m12_1126_commit_undo.py` (`holding_counts`, `turn_memo.checkpoint`, `StructuredReadSet.checkpoint`, `StageClock.checkpoint`, `_commit_undo`, each with its complement). Mutation-checked, 11 mutants, each failing at least one test: no retry; no restore of the attempt records, the stage entries, the step undos, the read set, the memo, the position, the registry cache or the idempotency result; no discard of held counts; no `write_turn` undo.
+
+### ADR-277 — The eval harness plays early delivery as a run condition
+
+**Status:** Accepted.
+**Context:** #1230, the owner's decision of 2026-12-12 after `/n8-verify M12` round 21 ("Teach the harness early delivery"). The harness's scratch stories set no `delivery`, so they play `whole` and `early_delivery` resolves to `off` under every preset (ADR-259's Consequences). No eval case therefore streamed the first render (#1158, ADR-261) or sent the opener steer (#1167, ADR-259), although `stream` has been the Interactive default for a progressive story since ADR-265. #1158's box (E-06 not worse under streaming) and #1167's box (E-06 and the think-leak suite with the steer) could not be measured. Two more gaps sat in the way: the real-model run's `RoutedAdapter` had no `complete_stream`, so the Model Access Layer would have sent its streamed render whole (`unsupported`, ADR-261) and the turn would have behaved as `lead`; and the mode is a story setting, not a profile's, so it is not in the configuration fingerprint (FR-PROF-16) that keys a run's id, its `--suite` merges and its results journal. NFR-QUAL-8, NFR-QUAL-7, NFR-QUAL-1, NFR-PERF-9, FR-MULTI-11.
+**Decision:** applied by #1230.
+- **The run condition.** `epistrel evals run --early-delivery off|lead|stream` (default `off`), carried as `AdapterConfig.early_delivery`. Under `lead` or `stream`, `scenes.structured` writes the story settings `delivery = progressive` and `early_delivery = <mode>` on every structured scratch story, after the preset and dials (`presets.RUN_EARLY_DELIVERY`). This is the path an author's story takes through the API: the turn's first primary's render carries the opener steer (`structured.render.opener_for`), and under `stream` it streams and its lead is decided beat by beat. `off` writes nothing, so an `off` run plays exactly as before.
+- **The streamed route.** `RoutedAdapter.complete_stream` routes as `complete` does (a scripted or pinned block to the run's stub, every other call to the endpoint's adapter), decided when the call is made, and returns that adapter's own stream. A target that cannot stream answers whole, as one chunk. A stub run's `StubAdapter` streams itself. Only the streamed first render calls it, so `off` and `lead` runs send exactly what they sent.
+- **Which suites and presets.** A suite opts in with `Suite.plays_early_delivery`: E-06 and `priv_think_leak`, whose cases play structured multi-character turns through `scenes.structured` and whose rows mean the same under every mode. Under `lead` or `stream` the CLI exits 2 when a named suite (or `--all`) does not opt in, and `run_suites` reports such a suite `not_applicable` with the reason. A preset whose effective settings play no structured turn (Lite) is refused (`presets.early_delivery_refusal`; exit 2 from the CLI, `ValueError` from `run_suites`): `early_delivery` has no effect there, so the run would play whole under another mode's name. Every structured preset (Standard, Full, Max, Interactive) accepts `lead` and `stream`. A certification run (`certify`, or `run_suites` with a profile) takes no mode, like `--dial`.
+- **The report.** `Report.early_delivery` is `lead` or `stream`, and `None` for `off`. A report with a mode has an **Early delivery** header line, an `early_delivery` key in its embedded summary, and `<preset> (<mode>)` as its INDEX preset cell. An `off` report has none of them, so its JSON (bar a `null` field), its Markdown and its INDEX row are byte-identical to before, and the committed reports regenerate `INDEX.md` unchanged. E-06 keeps each case's `multi.lead` (codes only, invariant 3) in `detail.lead`, and its notes count the leads delivered, the others' stops and, under `stream`, how the first render came (`used`, `fallback`, `unsupported`), so a report shows the path it measured.
+- **Never across modes.** The fingerprint is unchanged (the mode is not a profile setting). Instead the run id carries the mode after the preset (`full-stream-<fingerprint[:12]>-<date>`; `off` keeps the old id), a `--suite` rerun refuses to merge into a run of another mode (exit 2, either way round), the journal and trace scope gains `#early_delivery=<mode>` so a resumed case is never reused across modes, and E-13's pooled judge means leave out any report with a mode.
+
+**Alternatives considered:**
+- Putting the mode into the fingerprint: the fingerprint is the profile configuration's identity (FR-PROF-16) and the certification records key on it. A story setting there would make the same profile look like two configurations, and every fingerprint consumer would have to learn it. Keying the run id, the merge and the journal scope keeps the separation without touching the fingerprint.
+- Recording the mode in `RunConditions` (the owner's plan comment named it): `RunConditions` is `None` on a stub run, built only after a real-model run ends, and dumped whole into the summary. The mode must exist for stub runs, for keying the merge before any case, and must be omitted when `off`, so it sits on `Report` beside `preset` and `dials`, as a run condition of the same kind.
+- Running every structured suite under the mode: most suites measure retrieval, consolidation or detection, not the render's delivery. Some build scenarios whose settings could refuse progressive delivery (`delivery_mode_conflict`), and their rows would be reported under a mode they do not exercise. The issue scoped the condition to the structured multi-character cases.
+- A `--dial`-style story patch: dials patch the profile's settings and move the fingerprint; `delivery` and `early_delivery` are story settings, which the dial path does not write.
+- Making `off` also set `delivery = progressive`, so that only the mode varied: it would change every existing `off` run and break comparability with the committed baselines. The cleaner streaming comparison is `stream` against `lead`, which plays the same progressive turn with the whole render.
+
+**Consequences:**
+- Under `off` nothing changes: the stories, the calls, the run id, the report and `INDEX.md` (`evals index --check` green with the committed reports).
+- Under `lead` or `stream` the turns are progressive, which has no polish call (ADR-236): under Full an E-06 turn makes no polish render and no composed-message extraction, which an `off` turn does. Under `stream` a first beat that is a lone `say` or `do` the extraction reads gets its own reserved extraction call (ADR-261 decision 1). Under Full, whose extraction is `always`, a `lead` turn's lead always stops at `extraction`; only `stream`'s reserved early extraction lets a lone opening `say` or `do` deliver early. A comparison of `stream` with `off` therefore measures progressive delivery, the opener steer and streaming together. `stream` against `lead` isolates streaming.
+- No model-facing literal moves: the harness selects an existing story setting, and the request a streamed render sends is ADR-261's. `MODEL_CALL_REVISION` is unchanged.
+- The project invariants hold. No story content enters a report, a note or a log: `detail.lead` and the note carry codes and counts only (3). No dependency is added (2).
+- Tests: `tests/evals/test_early_delivery.py`. `off` is the default and keeps the run id. Invalid combinations exit 2: Lite, a suite that does not opt in, `--all`, E-11, and `run_suites` under certification or Lite (complement: every structured preset accepts both modes, `off` is accepted everywhere). A run of one mode never merges into another. The journal scope names the mode (complement: `off` keeps the fingerprint). The report names the mode, and an `off` report is the same report less the line and key; the INDEX cell reads `full (stream)`. E-13 pools no early-delivery report. E-06's lead note. `RoutedAdapter` streams where it routes, and a non-streaming target answers whole. On a stub run, the settings reach every scratch story, and a non-opted suite is `not_applicable`. E-06 and the think-leak suite under `lead`/`stream`: every character render carries the opener steer (complement: none under `off`), it is streamed only under `stream`, and every row's mean, n and verdict equals `lead`'s and `off`'s for the same stub renders. An E-06 case whose render opens with a lone `say` delivers its lead while the render streams, under Full (the note: 1 of 1 delivered, the first render `used`).

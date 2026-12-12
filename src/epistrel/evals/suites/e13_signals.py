@@ -106,10 +106,13 @@ def pool(into: Pooled, fingerprint: str, mean: float, n: int) -> None:
 def committed_voice_means_by_judge(reports_dir: Path) -> dict[str, Pooled]:
     """The judge's voice-consistency means per fingerprint in the committed reports' embedded
     summaries (#463), pooled by n, per judge model (#475: a row's ``judge``, else its report's
-    ``model``); a report without them adds nothing."""
+    ``model``); a report without them adds nothing, and neither does a report played under an
+    early-delivery mode (#1230: its rows are never pooled with whole delivery's)."""
     found: dict[str, Pooled] = {}
     for path in report_files(reports_dir):
         summary = read_summary(path) or {}
+        if summary.get("early_delivery"):
+            continue
         for row in _voice_rows(summary.get("judged") or []):
             judge = str(row.get("judge") or summary.get("model") or "")
             pool(found.setdefault(judge, {}), row["fingerprint"], float(row["mean"]), int(row["n"]))

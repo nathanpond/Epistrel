@@ -18,7 +18,9 @@ the story lock never reaches this handler: the commit raises 423 ``story_busy`` 
 (``40P01``) or for a serialization failure (``40001``) is 503 ``database_unavailable`` with
 ``details.reason`` ``conflict`` (#1124): nothing was written, the connection is fine and the
 pool is kept, and a retry under the same ``Idempotency-Key`` is expected to succeed. It is
-never ``model_unavailable``.
+never ``model_unavailable``. A turn's commit reaches it only after the engine retried the
+commit transaction once (#1126, ADR-276; ``core.events.operation``). The predicate is
+``core.db.transaction_conflict``.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from starlette.exceptions import HTTPException
 
 from epistrel.api.idempotency import accepted_handler, reference_handler
+from epistrel.core.db import transaction_conflict
 from epistrel.core.errors import (
     DatabaseUnavailable,
     EpistrelError,
@@ -93,17 +96,6 @@ def connection_lost(exc: Exception) -> bool:
         return True
     sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
     return sqlstate is None or str(sqlstate).startswith("08") or sqlstate in SERVER_GONE
-
-
-TRANSACTION_CONFLICT = frozenset({"40P01", "40001"})
-"""``deadlock_detected``, ``serialization_failure``: Postgres rolled the transaction back to
-let a concurrent one through (#1124)."""
-
-
-def transaction_conflict(exc: Exception) -> bool:
-    """Whether ``exc`` is a deadlock or a serialization failure (``TRANSACTION_CONFLICT``)."""
-    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
-    return sqlstate is not None and str(sqlstate) in TRANSACTION_CONFLICT
 
 
 async def database_error_handler(request: Request, exc: Exception) -> JSONResponse:

@@ -420,6 +420,17 @@ async def test_m12_1171_the_deadline_cuts_a_slow_stream() -> None:
     assert not isinstance(caught.value, TurnDeadlineExceeded)
     assert [c.outcome for c in log.calls] == ["timeout"]
 
+    # #1229 item 3: under a turn budget whose deadline is far off, the call's own timeout is
+    # still 503 ``timeout``, not the deadline's 504.
+    mal.stub.script_stream("generation", ["one ", ("two", 2.0)])
+    far = TurnBudget(deadline_s=30.0)
+    stream = mal.send_stream("generation", HELLO, ModelParams(timeout=0.2), None, budget=far)
+    with recording() as log, pytest.raises(ModelUnavailable) as caught:
+        await drain(stream)
+    assert caught.value.details["reason"] == "timeout"
+    assert not isinstance(caught.value, TurnDeadlineExceeded)
+    assert [c.outcome for c in log.calls] == ["timeout"]
+
 
 async def test_m12_1171_a_cut_stream_is_a_connection_failure() -> None:
     """FR-MODEL-6: a stream that breaks after some chunks raises ``connection`` after them, one

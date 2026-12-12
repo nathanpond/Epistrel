@@ -28,6 +28,13 @@ decimals. A clean zero-tolerance row reads "0 observed in n cases, one-sided 95 
 comment (``<!-- epistrel-eval-report {...} -->``), which ``render_index`` reads to regenerate
 ``docs/evals/INDEX.md``: date (UTC), model, preset (#227; ``structured`` before it),
 fingerprint, host, and the verdict per NFR-QUAL requirement the run measured, newest first.
+
+**Early delivery** (#1230). A run played under ``run --early-delivery lead|stream`` names its mode
+in ``early_delivery``: a header line in the Markdown, the summary's ``early_delivery`` key, and
+the INDEX's preset cell (``full (stream)``). An ``off`` run, and every report before #1230, has
+none of them (``None``), so its JSON, Markdown and INDEX row are what they were. A report of one
+mode is never merged into, or pooled with, a report of another (``cli``'s ``--suite`` rerun,
+``suites.e13_signals``' pooled judge means).
 """
 
 from __future__ import annotations
@@ -318,6 +325,11 @@ class Report(BaseModel):
     dials: dict[str, Any] | None = None
     """The run's own settings merge patch over its preset (#913: ``run --dial``), which its
     fingerprint names; ``None``: the preset as it is (every report before #913)."""
+    early_delivery: str | None = None
+    """#1230 (``run --early-delivery``): the early-delivery mode the run's scratch stories
+    played, ``lead`` or ``stream``; ``None``: ``off`` (whole delivery), as every report before
+    #1230. A story setting, not part of the fingerprint: reports of different modes share a
+    fingerprint and are told apart by this field (and the run id)."""
     only_cases: list[str] | None = None
     """#735 (``run --case``): the only case ids the run played; ``None``: every selected case.
     Such a report is partial: it never merges with another run and certifies nothing."""
@@ -523,6 +535,8 @@ def summary(report: Report) -> dict[str, Any]:
         "judges": {
             s.name: s.judge.model_dump(mode="json") for s in report.suites if s.judge is not None
         },
+        # #1230: optional; absent on an ``off`` run and on every report before it.
+        **({"early_delivery": report.early_delivery} if report.early_delivery is not None else {}),
         # #818: optional; absent on a stub run and on every report before it.
         **(
             {"run_conditions": report.run_conditions.model_dump(mode="json")}
@@ -574,6 +588,28 @@ profile."""
 def preset_of(report: Report) -> str:
     """The preset a report's run played under (#227), ``structured`` before presets existed."""
     return report.preset or LEGACY_PRESET
+
+
+def early_delivery_line(mode: str) -> str:
+    """The report's **Early delivery** line (#1230)."""
+    streamed = (
+        ", and its render streams to the engine, its beats checked as they complete (ADR-261)"
+        if mode == "stream"
+        else ""
+    )
+    return (
+        f"- **Early delivery:** `{mode}`: every scratch story plays `delivery = progressive` "
+        f"with `early_delivery = {mode}`; the first primary's render carries the opener steer "
+        f"(ADR-259){streamed}. Compare it only with reports of the same mode (#1230)"
+    )
+
+
+def preset_cell(summary: Mapping[str, Any]) -> str:
+    """A run's INDEX preset cell: its preset, with its early-delivery mode when it has one
+    (#1230: ``full (stream)``)."""
+    preset = str(summary.get("preset") or LEGACY_PRESET)
+    early = summary.get("early_delivery")
+    return f"{preset} ({early})" if early else preset
 
 
 def judged_means(report: Report) -> list[dict[str, Any]]:
@@ -733,6 +769,7 @@ def render_markdown(report: Report) -> str:
         f"- **Adapter:** {endpoint}",
         judge_line,
         f"- **Preset:** `{preset_of(report)}`",
+        *([early_delivery_line(report.early_delivery)] if report.early_delivery else []),
         f"- **Fingerprint:** `{report.fingerprint}` ({report.fingerprint_profile}, with the model "
         "as every story purpose's"
         + (" and the judge as `quality_judge`'s" if report.judge is not None else "")
@@ -908,7 +945,7 @@ def render_index(
         cells = [
             s["date"],
             f"`{s['model']}`",
-            str(s.get("preset") or LEGACY_PRESET),
+            preset_cell(s),
             f"`{digest}`",
             s["host"],
             suites or EM_DASH,
@@ -983,9 +1020,11 @@ __all__ = [
     "SuiteJudge",
     "SuiteResult",
     "calibration_text",
+    "early_delivery_line",
     "index_text",
     "judge_text",
     "percent",
+    "preset_cell",
     "preset_of",
     "read_summary",
     "render_index",

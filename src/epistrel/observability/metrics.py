@@ -75,6 +75,10 @@ The registry holds:
 - ``epistrel_turn_degradation_total{step}`` (#456): each degradation step a committed turn took
   (NFR-PERF-7's and every other stage's, the names its ``degradation`` lists), counted at the
   turn's commit (``count_degradation``); a name outside the identifier grammar is ``other``;
+- ``epistrel_commit_retries_total{reason,outcome}`` (#1126, ADR-276): each turn commit
+  transaction run again after Postgres rolled it back, by ``reason`` (``deadlock``: 40P01,
+  ``serialization_failure``: 40001) and how the one retry ended (``committed``; ``conflict``,
+  a second conflict, answered 503 ``database_unavailable``; ``other``);
 - ``epistrel_budget_rejected_total{reason}`` (#456): calls and queued turns refused 422
   before any model call, by the error code: ``budget_below_safety_minimum`` (the call budget)
   or (#602) ``deadline_below_safety_minimum`` (the deadline at the latency estimates); counted
@@ -102,6 +106,7 @@ import contextlib
 import re
 import threading
 from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 
 from fastapi import APIRouter, Response
 from prometheus_client import (
@@ -110,10 +115,10 @@ from prometheus_client import (
     PLATFORM_COLLECTOR,
     PROCESS_COLLECTOR,
     REGISTRY,
-    Counter,
     Histogram,
     generate_latest,
 )
+from prometheus_client import Counter as PrometheusCounter
 from prometheus_client.metrics_core import GaugeMetricFamily, Metric
 from prometheus_client.registry import Collector
 from sqlalchemy import Engine, select, text
@@ -126,6 +131,61 @@ from epistrel.core.tables import deployment_state
 for _default in (PROCESS_COLLECTOR, PLATFORM_COLLECTOR, GC_COLLECTOR):
     with contextlib.suppress(KeyError):
         REGISTRY.unregister(_default)
+
+
+class HeldCounts:
+    """The increments ``holding_counts`` holds back: each ``(child, amount, exemplar)``.
+    ``discard`` drops them; once its scope ended, an increment is never held (a task the scope
+    started may outlive it)."""
+
+    def __init__(self) -> None:
+        self.held: list[tuple[PrometheusCounter, float, dict[str, str] | None]] = []
+        self.open = True
+
+    def discard(self) -> None:
+        self.held.clear()
+
+
+_HELD: ContextVar[HeldCounts | None] = ContextVar("epistrel_held_counts", default=None)
+
+
+class Counter(PrometheusCounter):
+    """Every counter of this module: an increment made inside ``holding_counts`` is held until
+    the scope ends (#1126, ADR-276), so the counts of a turn commit attempt that is rolled back
+    and retried can be dropped with it; anywhere else it counts at once."""
+
+    def inc(self, amount: float = 1, exemplar: dict[str, str] | None = None) -> None:
+        held = _HELD.get()
+        if held is None or not held.open:
+            super().inc(amount, exemplar)
+            return
+        self._raise_if_not_observable()  # type: ignore[no-untyped-call]
+        if amount < 0:
+            raise ValueError("Counters can only be incremented by non-negative amounts.")
+        held.held.append((self, amount, exemplar))
+
+
+@contextlib.contextmanager
+def holding_counts() -> Iterator[HeldCounts]:
+    """Hold this module's counter increments made in the block (in this task and the tasks it
+    starts) and make them when it ends, unless ``HeldCounts.discard`` dropped them first: a
+    turn's commit attempt (``core.events.operation``), whose rolled-back work a retry redoes
+    and counts again (#1126). A nested scope hands what it kept to the enclosing one."""
+    outer = _HELD.get()
+    held = HeldCounts()
+    token = _HELD.set(held)
+    try:
+        yield held
+    finally:
+        _HELD.reset(token)
+        held.open = False
+        if outer is not None and outer.open:
+            outer.held.extend(held.held)
+        else:
+            for child, amount, exemplar in held.held:
+                PrometheusCounter.inc(child, amount, exemplar)
+        held.held.clear()
+
 
 REQUEST_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 UNMATCHED_ROUTE = "unmatched"
@@ -474,6 +534,14 @@ BUDGET_REJECTED = Counter(
     "could not fit them at the latency estimates (reason deadline_below_safety_minimum).",
     ("reason",),
 )
+COMMIT_RETRIES = Counter(
+    "epistrel_commit_retries",
+    "Turn commit transactions run again after Postgres rolled them back for a deadlock or a "
+    "serialization failure, by reason (deadlock, serialization_failure) and how the retry "
+    "ended (committed; conflict: a second conflict, answered 503 database_unavailable; other: "
+    "any other error or a revalidation).",
+    ("reason", "outcome"),
+)
 IMAGE_COUNTER_DRIFT = Counter(
     "epistrel_image_counter_drift",
     "Image limit counters whose stored sums differ from their reservation records' (scope "
@@ -594,6 +662,19 @@ def count_budget_rejected(reason: str = "budget_below_safety_minimum") -> None:
     """Count one call or queued turn refused before any model call
     (``epistrel_budget_rejected_total{reason}``; #456; #602's ``reason``: the error code)."""
     BUDGET_REJECTED.labels(reason).inc()
+
+
+COMMIT_RETRY_REASONS = {"40P01": "deadlock", "40001": "serialization_failure"}
+COMMIT_RETRY_OUTCOMES = ("committed", "conflict", "other")
+
+
+def count_commit_retry(sqlstate: str, outcome: str) -> None:
+    """Count one retried turn commit (``epistrel_commit_retries_total{reason,outcome}``; #1126,
+    ADR-276) by the SQLSTATE that caused it; a SQLSTATE or an outcome outside the bounded sets
+    is a programming error."""
+    if sqlstate not in COMMIT_RETRY_REASONS or outcome not in COMMIT_RETRY_OUTCOMES:
+        raise ValueError(f"unknown commit retry {sqlstate} or outcome {outcome}")
+    COMMIT_RETRIES.labels(reason=COMMIT_RETRY_REASONS[sqlstate], outcome=outcome).inc()
 
 
 HOT_SCOPES = ("character", "story")

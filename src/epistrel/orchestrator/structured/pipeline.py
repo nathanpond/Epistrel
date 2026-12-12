@@ -9368,6 +9368,9 @@ async def play(
         checked: Checked,
         outcome_step: bool = False,
     ) -> None:
+        # #1126 (ADR-276): a commit Postgres rolled back for a conflict runs this again; what
+        # it changes outside the transaction is put back first.
+        op.on_commit_retry(_commit_undo(checked, fixed, clock))
         # #168 (FR-STORE-31): every record a beat derives takes the beat's declared step.
         owners = render_steps.beat_steps([b for b in checked.beats if not b.narrator])
         with beat_steps(op.operation_id, owners):
@@ -10925,6 +10928,25 @@ def _relation(claims: Sequence[AssertedClaim], kind: str) -> str:
 
     del kind
     return objective_relation_of(claims)
+
+
+def _commit_undo(checked: Checked, fixed: dict[str, Any], clock: StageClock) -> Callable[[], None]:
+    """#1126 (ADR-276): what a turn's ``write_turn`` commit step changes outside its
+    transaction, as it is now: the degradation steps it appends to ``checked``, the report
+    entries it sets in ``fixed`` (some only on some branches) and the commit time and span it
+    books on ``clock``. The callable puts them back before a retried commit runs the step
+    again (``Operation.on_commit_retry``)."""
+    degradation = len(checked.degradation)
+    kept = dict(fixed)
+    timing = clock.checkpoint()
+
+    def undo() -> None:
+        del checked.degradation[degradation:]
+        fixed.clear()
+        fixed.update(kept)
+        timing()
+
+    return undo
 
 
 def _degradation(

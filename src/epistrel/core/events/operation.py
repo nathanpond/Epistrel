@@ -45,7 +45,12 @@ one transaction that does all of the following:
    original whose key a retry took over is refused, so a key never maps to two commits.
 
 Any failure rolls the transaction back, so no event row survives, and the operation is then
-marked ``failed`` in a separate transaction. Leaving the ``async with`` block without
+marked ``failed`` in a separate transaction. A ``turn`` whose transaction Postgres rolled back
+for a deadlock (40P01) or a serialization failure (40001) is first run again, once (#1126,
+ADR-276, ``COMMIT_RETRY_KINDS``): the same staged events and commit steps, under the same
+operation id, with no model call made again; what the rolled-back attempt changed outside the
+database is put back first (``_attempt_state``, ``on_commit_retry``). A lock timeout is never
+retried. Leaving the ``async with`` block without
 ``commit()`` marks it ``failed`` when an exception escapes and ``abandoned`` otherwise.
 
 ``valid_time`` equals ``tx_time`` (both ``transaction_timestamp()``) until the world clock
@@ -132,6 +137,7 @@ from epistrel.core.concurrency import (
     attempt_record,
     touched_members,
 )
+from epistrel.core.db import conflict_sqlstate
 from epistrel.core.enums import (
     UNFINISHED_TURN_STAGES,
     Authority,
@@ -160,12 +166,13 @@ from epistrel.core.errors import (
 from epistrel.core.events.registry import EventPayload, lookup, validate
 from epistrel.core.ids import new_ulid
 from epistrel.core.membership import Position, follow
+from epistrel.core.propositions import registry as predicate_registry
 from epistrel.core.ratings.stamp import guardrail_stamp
 from epistrel.core.settings_schema import StorySettings
 from epistrel.core.tables import events, operations, stories, turn_queue
 from epistrel.core.timeline_effects import Collected
 from epistrel.observability import context as telemetry
-from epistrel.observability import stages, tracing
+from epistrel.observability import metrics, stages, tracing
 from epistrel.testing import crash
 
 logger = logging.getLogger(__name__)
@@ -227,6 +234,12 @@ def story_lock_busy(story_id: str) -> StoryBusy:
         retry_after=LOCK_RETRY_AFTER_S,
     )
 
+
+COMMIT_RETRY_KINDS = frozenset({OperationKind.TURN})
+"""#1126 (ADR-276): the kinds whose commit transaction is run again, once, when Postgres
+rolled it back for a deadlock or a serialization failure (``core.db.transaction_conflict``).
+A turn's model calls are paid and already made, so only its transaction runs again, over the
+same staged events and commit steps, under the same operation id."""
 
 DEPLOYMENT_LOCK_KEY = 0x45_5049_5354  # "EPIST": serialises story-less operations' seq
 """``pg_advisory_xact_lock`` key that stands in for the story row lock when ``story_id`` is
@@ -520,6 +533,8 @@ class Operation:
         """The story's revision after this operation committed."""
         self._staged: list[StagedEvent] = []
         self._commit_steps: list[CommitStep] = []
+        self._retry_undos: list[Callable[[], None]] = []
+        """#1126: what the running commit attempt's steps registered (``on_commit_retry``)."""
         self._followed: list[str] = []
         """Operations this commit made ``dormant`` (a regenerate, a rewound tail), for the
         structured projections (#137)."""
@@ -956,6 +971,15 @@ class Operation:
         self._require_in_flight("add a commit step to")
         self._commit_steps.append(step)
 
+    def on_commit_retry(self, undo: Callable[[], None]) -> None:
+        """#1126 (ADR-276): ``undo`` puts back the Python-side state the running commit attempt
+        is about to change (a commit step's appends to a report it shares with the caller). A
+        turn whose commit transaction Postgres rolled back for a conflict runs its commit steps
+        again; first, every ``undo`` the rolled-back attempt registered runs, latest first.
+        Call it from inside a commit step, before the change; each attempt starts with none,
+        and a commit that is not retried never runs them."""
+        self._retry_undos.append(undo)
+
     @property
     def staged(self) -> tuple[StagedEvent, ...]:
         return tuple(self._staged)
@@ -973,15 +997,7 @@ class Operation:
             raise InvalidRequest("only a story operation with a base revision revalidates")
         started = time.perf_counter()
         try:
-            with (
-                tracing.span("commit", self._span_attributes()),
-                timeline_effects.collecting() as collected,
-            ):
-                # Filled as the flips run: a result built inside the commit reads it (#211).
-                self.effects = collected
-                async with self._connection() as conn, conn.begin():
-                    await set_lock_timeout(conn)
-                    await self._write(conn, decide)
+            await self._attempts(decide)
         except RevalidationRequired:
             if self._continuing:
                 # #1113 (ADR-236): a progressive turn's later stage keeps the turn's position
@@ -1015,6 +1031,106 @@ class Operation:
         if self.kind is OperationKind.TURN:
             # After the transaction: the summary port's scheduling (#72), reported apart.
             stages.observe("post_commit", time.perf_counter() - posted)
+
+    async def _attempts(self, decide: Decide | None) -> None:
+        """The commit transaction, run again once for a ``COMMIT_RETRY_KINDS`` operation that
+        Postgres rolled back for a deadlock or a serialization failure (#1126, ADR-276).
+
+        Nothing of the rolled-back attempt was written. Before the retry, what the attempt
+        changed on this object is put back (``_attempt_state``): its position, ``seqs``, the
+        revalidation attempt it recorded, the stage entries' revision, the idempotency call's
+        stored result, and what its commit steps registered with ``on_commit_retry``. The retry
+        then takes the story lock, revalidates (FR-CONC-4) and positions the operation again,
+        as the first attempt did. A second conflict is raised like the first would have been
+        (503 ``database_unavailable``, ``reason: conflict``). The retry is logged with ids and
+        the SQLSTATE only (invariant 3) and counted (``epistrel_commit_retries_total``)."""
+        retryable = self.kind in COMMIT_RETRY_KINDS
+        restore = self._attempt_state() if retryable else None
+        try:
+            await self._attempt(decide, retryable=retryable)
+            return
+        except DBAPIError as exc:
+            sqlstate = conflict_sqlstate(exc)
+            if sqlstate is None or restore is None:
+                raise
+            logger.warning(
+                "commit of operation %s retried: story=%s kind=%s error=%s sqlstate=%s",
+                self.operation_id,
+                self.story_id,
+                self.kind.value,
+                type(exc).__name__,
+                sqlstate,
+            )
+        restore()
+        outcome = "other"
+        try:
+            await self._attempt(decide, retryable=False)
+            outcome = "committed"
+        except DBAPIError as exc:
+            if conflict_sqlstate(exc) is not None:
+                outcome = "conflict"
+            raise
+        finally:
+            metrics.count_commit_retry(sqlstate, outcome)
+
+    async def _attempt(self, decide: Decide | None, *, retryable: bool) -> None:
+        """One run of the commit transaction (see ``commit``). The counters its work increments
+        count when it ends (``metrics.holding_counts``), except when ``retryable`` and Postgres
+        rolled it back for a conflict: the retry counts them again."""
+        self._retry_undos = []
+        with metrics.holding_counts() as held:
+            try:
+                with (
+                    tracing.span("commit", self._span_attributes()),
+                    timeline_effects.collecting() as collected,
+                ):
+                    # Filled as the flips run: a result built inside the commit reads it (#211).
+                    self.effects = collected
+                    async with self._connection() as conn, conn.begin():
+                        await set_lock_timeout(conn)
+                        await self._write(conn, decide)
+            except DBAPIError as exc:
+                if retryable and conflict_sqlstate(exc) is not None:
+                    held.discard()
+                raise
+
+    def _attempt_state(self) -> Callable[[], None]:
+        """#1126: what a commit attempt changes on this object, as it is now; the returned
+        callable puts it back after a rolled-back attempt (before the retry)."""
+        attempts = [dict(record) for record in self.attempts]
+        stages = [dict(entry) for entry in self._stages]
+        own = set(self.own_predicates)
+        keyed = self._keyed()
+        read_set = None if keyed is None else keyed.checkpoint()
+        memo = turn_memo.checkpoint()
+        call = idempotency.current_call()
+        stored = None if call is None else (call.committed_value, call.stored_in_commit)
+
+        def restore() -> None:
+            for undo in reversed(self._retry_undos):
+                undo()
+            self._retry_undos = []
+            self.attempts[:] = [dict(record) for record in attempts]
+            self._stages = [dict(entry) for entry in stages]
+            # In place: ``own_predicates.recording`` holds this set while the turn runs.
+            self.own_predicates.intersection_update(own)
+            if read_set is not None:
+                read_set()
+            if call is not None and stored is not None:
+                call.committed_value, call.stored_in_commit = stored
+            self._followed = []
+            self.effects = Collected()
+            # The turn's memo and registry cache may hold what only the rolled-back
+            # transaction wrote (a character it introduced, a predicate it registered).
+            memo()
+            predicate_registry.forget()
+            if self._continuing:
+                # A progressive or staged turn's later stage keeps the turn's position.
+                self._keep_continued()
+            else:
+                self._reset_position()
+
+        return restore
 
     async def _after_commit(self) -> None:
         """A committed turn may leave the Lite summary behind its window: ask the summary port

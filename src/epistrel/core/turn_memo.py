@@ -113,6 +113,23 @@ def forget_bound() -> None:
     forget(BOUND)
 
 
+def checkpoint() -> Callable[[], None]:
+    """#1126 (ADR-276): the memo as it is now; the callable puts it back (a no-op outside a
+    scope). A turn commit attempt Postgres rolled back may have remembered rows only it
+    wrote (a character it introduced); unlike ``clear`` this keeps what the turn's
+    generation remembered for its commit (``preconditions.reads_at``)."""
+    found = _MEMO.get()
+    if found is None:
+        return lambda: None
+    kept = dict(found)
+
+    def restore() -> None:
+        found.clear()
+        found.update(kept)
+
+    return restore
+
+
 def clear() -> None:
     found = _MEMO.get()
     if found is not None:
@@ -124,6 +141,7 @@ __all__ = [
     "MISSING",
     "active",
     "bound",
+    "checkpoint",
     "clear",
     "forget",
     "forget_bound",

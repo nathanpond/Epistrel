@@ -138,7 +138,8 @@ async def _episode(engine: Engine, story_id: str, actor: str, line: str) -> list
 
         async def step(conn: AsyncConnection, op: Operation = op) -> None:
             beats = await records.beats_of_operation(conn, op.operation_id)
-            kept.extend(await records.write_episodic(conn, op, beats))
+            # Assigned, not extended: a retried commit (#1126) writes them again.
+            kept[:] = await records.write_episodic(conn, op, beats)
 
         op.add_commit_step(step)
         await op.commit()

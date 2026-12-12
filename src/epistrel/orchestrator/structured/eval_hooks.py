@@ -28,7 +28,7 @@ time is booked (``add``). The ``entailment`` stage's spans open around each enta
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -62,6 +62,20 @@ class StageClock:
         while self.open:
             self.open.pop()[1].close(error=True, restore=False)
         self.seconds = dict.fromkeys(STAGES, 0.0)
+
+    def checkpoint(self) -> Callable[[], None]:
+        """#1126 (ADR-276): the clock as it is now; the callable ends every span opened since
+        (status ``ERROR``, the context left alone: the rolled-back commit attempt's exception
+        already unwound it) and takes back the time booked since, so a retried commit is timed
+        once."""
+        depth, seconds = len(self.open), dict(self.seconds)
+
+        def restore() -> None:
+            while len(self.open) > depth:
+                self.open.pop()[1].close(error=True, restore=False)
+            self.seconds = dict(seconds)
+
+        return restore
 
     def begin(self, stage: str) -> None:
         """#1102: ``stage``'s timer starts: its ``turn.stage.<stage>`` span opens and is current

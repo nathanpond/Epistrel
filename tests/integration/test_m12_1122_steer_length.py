@@ -3,8 +3,9 @@ time but not together are cut at the next turn, never a 500. Played on the stub 
 
 - ``test_a_steer_that_can_never_fit_is_refused``: on a structured story, a steer one character
   over ``directives.steer_limit()`` is 422 ``steer_too_long`` naming the limit, with nothing
-  queued. Complement: a steer of exactly the limit is queued (200), and the next turn's renders
-  carry it whole.
+  queued (#1223: no ``directives`` row for the story, ``queued_steers`` empty, and the next
+  turn's renders never carry it). Complement: a steer of exactly the limit is queued (200),
+  and the next turn's renders carry it whole.
 - ``test_steers_that_do_not_fit_together_are_cut``: two steers, each within the limit, whose
   joined text passes what the narrator's steering line can hold: the turn answers 200 with the
   ``steers_cut`` degradation; the older steer reaches the render whole and both are consumed.
@@ -26,6 +27,7 @@ from epistrel.config import Settings
 from epistrel.orchestrator import directives
 from epistrel.orchestrator.structured.pipeline import STEERS_CUT
 from tests.auth_support import auth_settings
+from tests.event_support import scalar
 from tests.respond_support import FIRST, PLAYER, body, new_story, respond, respond_client
 from tests.story_support import WRITE
 from tests.structured_turn_support import structured_story
@@ -71,6 +73,11 @@ async def test_a_steer_that_can_never_fit_is_refused(
         assert error["code"] == "steer_too_long"
         assert error["details"] == {"field": "body.text", "length": limit + 1, "limit": limit}
         assert str(limit) in error["message"]
+        # #1223: nothing was queued, asserted directly (not only through the next turn).
+        count = "SELECT count(*) FROM directives WHERE story_id = :s"
+        assert await scalar(engine, count, s=story) == 0
+        async with engine.connect() as conn:
+            assert await directives.queued_steers(conn, story) == []
 
         exact = _words(limit, "storm")
         assert len(exact) == limit
@@ -83,6 +90,7 @@ async def test_a_steer_that_can_never_fit_is_refused(
         assert turn.status_code == 200, turn.text
         assert STEERS_CUT not in turn.json()["degradation"]
         assert exact in _sent(stub)
+        assert "rain rain" not in _sent(stub)
 
 
 async def test_steers_that_do_not_fit_together_are_cut(

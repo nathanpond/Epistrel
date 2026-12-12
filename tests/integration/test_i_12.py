@@ -32,7 +32,8 @@ M12 round 8 adds: a rejected regeneration's metric and a think's repair entry re
 viewpoints (``test_i_12__m12_failed_regeneration``, #1051, #1053), the render counters with an
 unregenerated render (``..._render_budget_limit``, #1052), a player-echo and a simultaneous
 middle primary's copy (``..._copied_lines_player_echo``, ``..._simultaneous_middle``, #1048,
-#1049) and an escalated character's copy (``..._copied_lines_escalated``, #944).
+#1049) and an escalated character's copy (``..._copied_lines_escalated``, #944; and
+``..._escalated_middle``, #1223, where the copier is not the last primary).
 
 M12 round 26 adds the drop rule across a turn's renders (``..._drop_rule_follow_up``, #1140,
 ADR-243): the first render's narration fallback line is dropped by the follow-up's narration,
@@ -1840,6 +1841,65 @@ async def test_i_12__m12_copied_lines_escalated(
         (prompt,) = _regeneration_prompts(stub)
         assert "Do not repeat what Bobby just said" in prompt
         report = await turn_report(engine, b.story_id)
+        assert report["multi"]["copied"] == 1
+
+
+JENNI_OWN = "Let me pour another round before we decide anything."
+"""Jenni's escalated line in ``..._escalated_middle``: shares no sentence with anyone's."""
+
+
+@pytest.mark.part("M12", "FR-MULTI-11; FR-REPAIR-5")
+async def test_i_12__m12_copied_lines_escalated_middle(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#944 (#1223, FR-MULTI-11, FR-MULTI-10): the escalated copier is not the last primary.
+    Bobby (the only render target) narrates two reactions longer than an interjection, Ada's
+    then Jenni's, so both escalate (order: Bobby, Ada, Jenni). Ada's render repeats Bobby's
+    line word for word; Jenni's is her own. Ada's copy is checked at her own repair, the
+    per-primary copy scope (the turn's final repair checks only the last primary's and the
+    follow-up's beats): it is regenerated (``no_copy`` naming Bobby), ``multi.copied`` is 1,
+    and Jenni's line commits as rendered."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        # Room for both escalations and the regeneration (the default call budget drops the copy).
+        b = await rs.bar(client, engine, model_calls=50)
+        stub.reset()
+        reactions = [
+            rs.reaction(
+                b["Ada"], '"I told you this would happen, Bobby, every time."', kind="interjection"
+            ),
+            rs.reaction(
+                b["Jenni"], '"Nobody ever listens to the bartender in here."', kind="interjection"
+            ),
+        ]
+        ms.renders_for(
+            stub,
+            "Bobby",
+            rs.render(beat("say", VOTE_LINE, intent="sincere"), reactions=reactions),
+        )
+        ms.renders_for(stub, "Ada", rs.render(beat("say", VOTE_LINE, intent="sincere")))
+        ms.renders_for(stub, "Jenni", rs.render(beat("say", JENNI_OWN, intent="sincere")))
+        stub.script("regeneration", [_regenerated(JARED_OWN)])
+        answer = await respond(
+            client,
+            b.story_id,
+            body(b["Cal"], "Let's vote first.", render_character_ids=[b["Bobby"]]),
+        )
+        assert answer.status_code == 200, answer.text
+        played = answer.json()
+        assert rs.character_renders(stub) == ["Bobby", "Ada", "Jenni"]
+        for name in ("Ada", "Jenni"):
+            assert played["roles"][b[name]] == {"role": "primary", "source": "escalated"}
+        ids = {name: b[name] for name in ("Bobby", "Ada", "Jenni")}
+        lines = _lines(played, ids)
+        assert lines["Bobby"] == [VOTE_LINE], lines
+        assert JARED_OWN in lines["Ada"], lines
+        assert VOTE_LINE not in lines["Ada"], lines  # her narrated reaction may stay
+        assert JENNI_OWN in lines["Jenni"], lines
+        (prompt,) = _regeneration_prompts(stub)
+        assert "Do not repeat what Bobby just said" in prompt
+        report = await turn_report(engine, b.story_id)
+        assert report["multi"]["order"] == [b["Bobby"], b["Ada"], b["Jenni"]]
         assert report["multi"]["copied"] == 1
 
 

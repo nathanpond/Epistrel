@@ -17228,3 +17228,36 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
 - **MODEL_CALL_REVISION stays 17** (guard green; no hashed source changed).
 - **Full suite.** As in rounds 40–41, CI's sharded run on the PR head is the full-suite evidence; the local sequential run projects to about 9 h. Locally: the targeted set (309 passed: the lead, stream, invariant, two-phase, copied-lines and i_12 tests plus the touched test files), the CI lint job's checks, and mypy are all green.
 - Affected: none beyond M12.
+
+## /n8-exec M12 round 43 — 2026-12-12 (#1220–#1223: verify round 20's findings)
+
+- **Scope.** All three round-20 sev:high findings (#1220, #1221, #1222) and the low bundle #1223. #1203 item 8 is still the owner's call, and so is #1223 item 7, which overlaps it. #1214 (needs-triage) is untouched.
+- **#1220 (ADR-274): a structural rule, as the AC asked.**
+  - With an agent phrase, a participle keeps its lemma only as a position or movement verb with the `by` as the very next token. Any token between them ends the exemption, so the shape that produced #1206, #1216 and #1220 is closed rather than patched.
+  - A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive.
+  - The ambiguous forms are decided Denied, the safe direction (a repair, not a leak): "stood_up_by", "sat_down_by", "kept_waiting_by".
+  - Accepted collateral: "sat down by the fire" and "kept_walking_by" are refused too. A present-tense position verb is never a passive ("sits_down_by" keeps `sit`).
+  - Rejected: a particle deny list (the next shape would need another round); dropping `_POSITION_LEMMAS` (it would re-break #1207).
+- **#1221 (ADR-274): "plot thread" read as the promissory ledger's salient open thunks.**
+  - This matches the owner's own 2026-12-07 wording in the #1160 ad-hoc entry ("referred to by a directive or plot thread never lapses"), so it was not an owner question.
+  - `lapse.lapsed` keeps an object that such a thunk names as subject or object; once the thunk resolves or expires, the window applies again.
+  - Background (not salient) thunks keep nothing (the AC's "if that is the decided reading": decided yes).
+  - Not gated on commitment being on: the ledger is the record either way, and keeping an object is the safe direction.
+  - No position bound: lapse is decided at the head turn, and threads from truncated turns are already excluded by `open_clause`'s membership check. The bound could never fire, so it was left out as #1217 did.
+  - The direct `thunks` read is outside `KeyedLookup` like `_directed`'s. The rebase `recheck` recomputes from current state, so a thread resolved while a turn runs still regenerates it.
+- **#1222: both stops are live, so both are kept and pinned.**
+  - The hallucination stop alone holds a hallucinated `deceptive` say, because `_violations` waives deceptive says.
+  - The screened stop alone holds a beat whose binding `resolution.determined` turns into a `hidden_conflict`; the lead's own verification calls it novel.
+  - Found while probing: the screened set's self-attested half is over-cautious, not load-bearing. The lead's verification already marks self-attestation, and `_violations` stops it. It is kept (it only delays a beat) and recorded in ADR-274.
+  - The tests import S-KNOCK's `_house`/`_knock`/`_knockers` from `tests/scenario/test_s_knock.py`, following the precedent of the lead tests' cross-module imports.
+- **#1223.** A helper in its own worktree did items 1, 2 and 4 as tests only; I cherry-picked them and re-ran the #944 and #1059 mutants myself.
+  - Item 2's test needed `model_calls=50`: with the default budget, Ada's copy is dropped rather than regenerated.
+  - Item 3: no change. The bug guards live in `test_i_12.py`'s outcome-step tests, which the bugs' own repro files do not need to duplicate.
+  - Item 5: the two `check_references` filters are a recorded redundant pair; no change.
+  - Item 6: superseded in part by ADR-274's accepted collateral; an allowlist waits for evidence of fallbacks in real renders.
+  - Item 8: P-04's multi smoke keeps failing clearly without `--group perf`. A skip would hide a missing group in the perf job.
+- **docs/03.** FR-VERIFY-11 and FR-VERIFY-16 gain `[amended by ADR-274]`, both pinned in `REQUIREMENT_MARKERS`. FR-VERIFY-16's text now names the plot-thread clause. ADR-255, ADR-272 and ADR-273 gain Amended-by lines and inline markers.
+- **MODEL_CALL_REVISION stays 17.** `permission`, `lapse` and `find_lead` are not hashed source; the guard test is in the targeted set.
+- **Full suite.** As in rounds 40–42, CI's sharded run on the PR head is the full-suite evidence; the local sequential run projects to about 9 h. Locally: the targeted set, every CI lint-job check, and mypy.
+- **Process lapse.** For #1220–#1222, the plan comments went up after the code was written locally, though before any commit.
+- Affected: none beyond M12.

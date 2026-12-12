@@ -24,10 +24,10 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EPI | §5 | 024, 025, 034, 035, 069, 167, 168, 171, 173, 174, 193 |
 | FR-BELIEF | §5.1 | 026, 069, 075, 168, 170, 172, 173, 199 |
 | FR-TURN | §6 | 024, 043, 143, 166, 169, 170, 202, 203, 211, 228, 230, 261 |
-| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235 |
+| FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235, 274 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
@@ -36,7 +36,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247, 258, 261, 268, 273 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
-| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261, 264, 265, 270, 273 |
+| FR-MULTI | §16 | 043, 054, 126, 216, 217, 220, 227, 232, 236, 240, 258, 259, 261, 264, 265, 270, 273, 274 |
 | FR-API | §17 | 092, 138, 228, 241, 247 |
 | FR-AUTH | §17.1 | 078, 091, 093, 144, 149, 152 |
 | FR-ADMIN | §18 | 046, 080, 103, 128, 129, 138, 144, 153, 154, 155, 156, 157, 159, 161, 176, 186, 228 |
@@ -316,7 +316,7 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 252 | A handover with no recipient mints nothing, and money is never an item | Amended | 257 |
 | 253 | Waiting on, deferring to and attending to a present character are the speaker's own actions | Amended | 267, 269 |
 | 254 | In a spoken beat that quotes its speech, a name outside the quotes is a scene mention | Current | — |
-| 255 | Scene objects lapse by importance, and a declared indefinite object mints | Current | — |
+| 255 | Scene objects lapse by importance, and a declared indefinite object mints | Partly superseded | 274 |
 | 256 | NFR-PERF-9 is judged over several ordinary scenarios, with the gala as the stress case | Current | — |
 | 257 | A request or offer is not a transfer or possession claim | Amended | 260 |
 | 258 | Early delivery: the first speaker's clean lead commits before its render is extracted | Partly superseded | 259, 261, 265, 273 |
@@ -333,8 +333,9 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 269 | A passive or a standing relationship is not the speaker's own action | Partly superseded | 272 |
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
 | 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272 |
-| 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Partly superseded | 273 |
-| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Current | — |
+| 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Partly superseded | 273, 274 |
+| 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274 |
+| 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Current | — |
 
 ---
 
@@ -3399,11 +3400,12 @@ Unchanged: a place the story holds is never a fixture, so being at a different k
 ### ADR-255 — Scene objects lapse by importance, and a declared indefinite object mints
 
 **Status:** Accepted. Amends ADR-249, ADR-251 and the indefinite rule of FR-COMMIT-5 (`normalize.open_phrase`: an indefinite leaves its argument open) for a declared claim's object in an auto-registered relation.
+**Amended by:** ADR-274 — the engine's plot-thread record is the promissory ledger's salient open thunks (FR-COMMIT-7); an object one names never lapses while it is open.
 **Context:** #1160, for #1137 (NFR-PERF-9). In the captured P-12 seasons on Haiku 5.5 (2026-12-07), openers declared claims such as `Brann | spilled | a tray`. The object was an indefinite, so ADR-251 did not mint it; the claim stayed `uncertain(unresolved_entity)`, covered nobody for the extraction gate, and its line waited about 1.5 s for an extraction call. Minting indefinites had been held back because minted entities persist for good and pile up: an old "tray" from another scene would match or contradict a new one. The owner, 2026-12-07: "We are tracking small, seemingly innocuous objects in order to provide continuity … that's like a short-lived tracking … after an hour or so … it's available for story use again", and chose "lapse by importance, whichever comes first".
 **Decision:** applied by #1160 (FR-VERIFY-16; `core.resolution.lapse`, `core.resolution.restated`, `core.verify.introduce`, `core.canon.canonize`, `orchestrator.verify.extraction`, `core.retrieval.pipeline`; migration 0157).
 - **Minted objects are marked.** `entities.minted` is set only by `canonize.introduce`, the commit of an object a turn minted (#479, ADR-249, ADR-251). An author's, a scenario's or a rewrite's entity, and every entity from before migration 0157, is unmarked and never lapses.
 - **Lapse is derived when it is read.** When a turn builds its name index (the detection environment, `extraction.open_env`) and its render context (`retrieval.retrieve(lapse_objects=True)`, the two turn-time retrievals), a minted `item` or `other` that is not important is left out once it has lapsed. Nothing is deleted or closed (invariant 6). Other readers (the API, canon tools, consolidation, the protected index) see every entity.
-- **Important** (never lapses): a name (not a description starting with a determiner, a capitalized later word, or an alias an author or scenario gave); owned (a possessive name, "Ada's ring", or a current `owns` fact); a current fact naming it that is `author_locked`, visibility-scoped (not `objective`/`public`), or the author's or scenario's (provenance `author`/`seed`: an applied directive or an edit); or named by a pending directive's parsed changes. A possessive pronoun ("her glass") names no owner and does not count. There is no plot-thread record in the engine yet, so none is consulted.
+- **Important** (never lapses): a name (not a description starting with a determiner, a capitalized later word, or an alias an author or scenario gave); owned (a possessive name, "Ada's ring", or a current `owns` fact); a current fact naming it that is `author_locked`, visibility-scoped (not `objective`/`public`), or the author's or scenario's (provenance `author`/`seed`: an applied directive or an edit); or named by a pending directive's parsed changes. A possessive pronoun ("her glass") names no owner and does not count. There is no plot-thread record in the engine yet, so none is consulted. *[superseded by ADR-274: a salient open thunk is that record; an object one names (its subject or object) never lapses while the thunk is open]*
 - **Whichever comes first.** It lapses when its last mention is `object_lapse_minutes` (a new interpretive story setting, 1 to 10,080, default 60) or more story minutes before the turn on the world clock (the stand-in's ten minutes a turn when the clock is off); or when the scene's place as the turn starts is known and differs from the scene's place at the turn of its last mention; or when no current fact names it (a rewind, swap or fork that left its claims out).
 - **A mention is a fact or a restatement.** The last mention is the latest of: a current fact naming it, at the turn and beat it was written; and an active committed turn before this one whose claim about it restated canon (a `supported` verdict). The restatement's record is the turn's own: `operations.turn_report` lists each verdict (`verify`, `verify_follow_up`), and a `supported` verdict's `evidence_ids` are the propositions it matched, which name the object. Only `active` turns count, so a truncated or swapped-out turn drops its restatements, and a fork's copied turns carry theirs with remapped ids. A restatement reads as the turn's first beat (a verdict records no beat). A new fact or a restatement restarts the window. No new table.
 - **A lapsed object is never revived by name.** "The tray" then resolves to nothing, so the turn mints a fresh tray, and a claim that would have contradicted the old one ("Maren does not hold the tray") is `novel`. Past events about the old tray stay its history.
@@ -3855,7 +3857,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-272 — Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-263, ADR-269 and ADR-271.
-**Amended by:** ADR-273 — the `by` of a `_by` passive may be followed by other tokens ("followed_by_closely"); "put_in_charge_of" is a standing relationship with no auxiliary.
+**Amended by:** ADR-273 — the `by` of a `_by` passive may be followed by other tokens ("followed_by_closely"); "put_in_charge_of" is a standing relationship with no auxiliary; ADR-274 — a position participle is the subject's own only with the `by` directly after it ("waited_on_by" is a passive); a keep-auxiliary with an agent phrase is the causative passive.
 **Context:** `/n8-verify M12` round 18 at `07506681`.
 - #1206: ADR-269's passive rule only recognised `-ed` and irregular participles, so `is_set_against`, `was_put_in_charge_of` and `were_set_upon` were still the speaker's own action. Its idiom rule matched `to` only as the very next token, so `reports_directly_to` was too.
 - #1207: ADR-269's `_by` rule refused active own positions as well, so `stands_by`, `sits_by`, `waits_by`, `walks_by` and `is_standing_by` were denied. They had been permitted before ADR-269.
@@ -3865,7 +3867,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 
 **Decision:** applied by #1206, #1207, #1208, #1212 and #1213 (FR-VERIFY-11, FR-VERIFY-13, NFR-PRIV-4).
 - **Passives** (`core.verify.permission.action_verb`, `_BASE_PARTICIPLES`). `set` and `put` are participles after a be-auxiliary, like an `-ed` or irregular form. A standing-relationship idiom's particle may come anywhere after the lemma ("reports_directly_to", "answers_directly_to").
-- **`_by` endings** (`_POSITION_LEMMAS`). A `_by` ending has no action verb when the first verb token is a participle (an `-ed` form, an irregular one, `set`, `put`) whose lemma is not a position or movement verb (sit, stand, wait, walk, step, lean), or when the token is no action verb at all. So "followed_by", "is_followed_by", "was_helped_by" and "set_by" stay refused. "stands_by", "is_standing_by", "walks_by", "stood_by" and "sat_by" are the subject's own position beside or past the other. *[superseded in part by ADR-273: a `by` token anywhere after that participle, not only a `_by` ending]*
+- **`_by` endings** (`_POSITION_LEMMAS`). A `_by` ending has no action verb when the first verb token is a participle (an `-ed` form, an irregular one, `set`, `put`) whose lemma is not a position or movement verb (sit, stand, wait, walk, step, lean), or when the token is no action verb at all. So "followed_by", "is_followed_by", "was_helped_by" and "set_by" stay refused. "stands_by", "is_standing_by", "walks_by", "stood_by" and "sat_by" are the subject's own position beside or past the other. *[superseded in part by ADR-273: a `by` token anywhere after that participle, not only a `_by` ending]* *[superseded in part by ADR-274: a position participle keeps its lemma only when the `by` comes directly after it, and a keep-auxiliary with an agent phrase has none]*
 - **Unknowable masks** (`orchestrator.verify.verifier.Verifier.verify`). Every verdict the permission did not decide carries the speaker's unknowable set: a contradiction, a hidden conflict, a contested or unsupported claim. A permission decision keeps its own set, which #649's fiat re-call may clear. `RepairLadder._constraint` masks every unknowable entity in every branch it renders. A hidden conflict that names one says "Do not settle anything about `UNKNOWABLE_SUBJECT`: this speaker does not know it; leave it open." (#1198, round 40).
 - **The ladder's mask layers.** The top-level name mask and the hidden-conflict wording are each pinned by a test (#1213 item 3). The `unpermitted` branch's own `about in unknowable` check is redundant given the top-level mask: removing it changes no output. It is kept, because `_constraint` is hashed source and removing it would bump `MODEL_CALL_REVISION` for a prompt that does not change.
 - **Zero relatives** (`core.verify.detect._zero_relative`, `_subject_end`, `_adverb`; the possession table's `requests.adverbs`).
@@ -3894,13 +3896,14 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-273 — A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-258 and ADR-272.
+**Amended by:** ADR-274 — the position exemption holds only with the `by` directly after the position participle.
 **Context:** `/n8-verify M12` round 19 at `d32208da`.
 - #1216: ADR-272's `_by` rule read a passive only when `by` was the relation name's last token. "followed_by_closely", "watched_by_from_afar" and "helped_by_again" (the refused "followed_by" plus an adverb, with no auxiliary) gave the participle's lemma and were permitted as `action_texture` toward the player's character and toward a present character.
 - #1217: ADR-258's lead rule lists "no copied line" among a lead beat's conditions, and `find_lead` ran `copies.find` over the lead under several primaries. No test failed with the check removed.
 - #1218: "put_in_charge_of" with no auxiliary gave `put` and was permitted, unlike "was_put_in_charge_of". "replies_to", "replied_to" and "passed_by" give no lemma.
 
 **Decision:** applied by #1216, #1217 and #1218 (FR-VERIFY-11, FR-MULTI-11, FR-EXT-16).
-- **`by` anywhere after the participle** (`core.verify.permission.action_verb`). A `by` token anywhere after the first verb token is the agent phrase. ADR-272's conditions are unchanged: a participle whose lemma is not a position or movement verb, or no action verb at all. "followed_by_closely", "watched_by_from_afar", "helped_by_again" and "is_followed_by_closely" have no action verb. "stands_by_quietly", "waits_by_the_door" and "walked_by_slowly" keep their lemma. A non-position participle with a later `by` ("nodded_by_the_fire") is refused too, the safe direction.
+- **`by` anywhere after the participle** (`core.verify.permission.action_verb`). A `by` token anywhere after the first verb token is the agent phrase. ADR-272's conditions are unchanged: a participle whose lemma is not a position or movement verb, or no action verb at all. *[superseded in part by ADR-274: a position participle is exempt only with the `by` directly after it, and a keep-auxiliary with an agent phrase is never exempt]* "followed_by_closely", "watched_by_from_afar", "helped_by_again" and "is_followed_by_closely" have no action verb. "stands_by_quietly", "waits_by_the_door" and "walked_by_slowly" keep their lemma. A non-position participle with a later `by` ("nodded_by_the_fire") is refused too, the safe direction.
 - **"put in charge of"** (`_RELATIONSHIP_IDIOMS`). `put` followed by "in charge" is a standing relationship, with or without a be-auxiliary: "put_in_charge_of", "puts_in_charge_of".
 - **Kept without a lemma, by decision.** "replies_to"/"replied_to": an `-ies`/`-ied` → `-y` suffix rule would also give "carries" the lemma `carry`, and `carries` is a tracked possession relation, so it would widen the exception beyond these forms. "passed_by": `pass` stays off `_POSITION_LEMMAS`, so the reduced passive reading wins. All three fail safe (Denied) and are pinned.
 - **The lead checks no copied line** (`orchestrator.structured.pipeline`'s `find_lead`). A copy is a sentence repeating an earlier beat of **another** speaker (`copies.find`; FR-MULTI-11). The lead is only the turn's first render's (the first primary's, ADR-258; under `stream`, its streamed beats). `_beats_of` gives every beat of a character render the rendering character's id: a beat attributed to someone else is corrected and then dropped (#1092), and a character render returns no narration. Under `combined` renders the turn resolves exactly one render character. So `copies.find` returns nothing for any lead beat, and the clause is removed rather than kept untested. A copy by a later primary is still checked as FR-MULTI-11 says, after that primary's verification.
@@ -3918,3 +3921,36 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
   - `tests/test_permission.py`: `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS` and `test_action_verb` gain the #1216 and #1218 forms. Each rule was mutation-checked (the old last-token rule fails `test_toward_the_player_stays_denied`).
   - `tests/test_foreign_beats.py`: `test_a_character_render_holds_one_speaker_so_no_copy_is_found_in_it` pins the premise.
   - `tests/test_introduce.py`: `untracked_weak` needs no candidates, as #1064 item 4 pinned for `untracked_mention` (#1218 item 2).
+
+### ADR-274 — Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned
+
+**Status:** Accepted. Amends FR-VERIFY-11, FR-VERIFY-16, ADR-255, ADR-272 and ADR-273.
+**Context:** `/n8-verify M12` round 20 at `c0555fdb`.
+- #1220: ADR-272's `_POSITION_LEMMAS` exempted a position or movement participle from the `_by` rule wherever the `by` fell. With a particle between them ("waited_on_by": the other serves the speaker; "stepped_on_by", "sat_on_by", "leaned_on_by", "walked_out_on_by"), the passive kept the lemma and was permitted as `action_texture` toward the player's character and toward a present character. This was the fourth round (#1206, #1216, #1220) to find a new `_by` shape.
+- #1221: #1160's AC keeps "anything an author directive or a plot thread refers to". ADR-255 said the engine had no plot-thread record. It has one: the promissory ledger's salient open thunks (FR-COMMIT-7), which the render shows under `## Open threads` (`core.commit.threads`). A minted object an open thread names could lapse, so a later mention minted a fresh object the thread could never resolve against.
+- #1222: `find_lead`'s hallucination stop (`_hallucinated`) and screened stop (`TurnCheck.prefix_screened`) survived their mutants.
+
+**Decision:** applied by #1220, #1221 and #1222 (FR-VERIFY-11, FR-VERIFY-16, FR-VERIFY-10, FR-COMMIT-6, FR-MULTI-11).
+- **One own-position shape** (`core.verify.permission.action_verb`). With an agent phrase, a participle keeps its lemma only when it is a position or movement verb **and** the `by` is the very next token ("stood_by", "walked_by_slowly", "waits_by_the_door"). This is a closed shape: a token inserted between the participle and the `by` (a particle, an adverb, an object) ends the exemption, so no new insertion can reopen it. A keep-auxiliary with an agent phrase ("kept_waiting_by") is the causative passive ("was kept waiting by") and has no lemma.
+- **The ambiguous forms, decided.** "stood_up_by" (jilted) and "sat_down_by" are refused, and "sat down by the fire" with it; "kept_waiting_by" is refused, and "kept_walking_by" with it. A refused own action is repaired; a permitted passive states another character's action. A present-tense position verb is never a passive, particle or not ("sits_down_by" keeps `sit`). All of these are pinned.
+- **Plot threads keep their objects** (`core.resolution.lapse`). An object never lapses while a salient thunk in the timeline that is effectively open (`lifecycle.open_clause`) names it as its subject or object. Once the thunk resolves or expires, the object's window applies again. A background (not salient) thunk keeps nothing: it carries no obligation and no open thread in the render. The read is not position-bounded, because lapse is decided at the head turn and every thread in the timeline was raised before it. The rebase `recheck` recomputes from current state, so a thread resolved while a turn ran regenerates it, like a consumed directive.
+- **The lead's stops are live guards, kept and pinned** (`orchestrator.structured.pipeline`'s `find_lead`).
+  - `_violations` waives a `deceptive` say, so a hallucinated declared lie (no contrary belief, about a value canon settles; FR-VERIFY-10) is stopped only by `_hallucinated`.
+  - The lead's verification never runs the commitment screen. A beat whose binding `resolution.determined` would turn into a `hidden_conflict` (a second value for a resolved reference; FR-COMMIT-6) is stopped only by `screened`.
+  - The screened set's self-attested half (a beat of an `act` step citing a `believe` step) is over-cautious, not load-bearing: the lead's own verification already marks a self-attested claim, and `_violations` stops it. It is kept as the conservative direction (it delays a beat; it never delivers one).
+
+**Alternatives considered:**
+- Adding the particles to a lexical deny list: the fifth shape would need another round.
+- Dropping `_POSITION_LEMMAS`, so every `_by` after a participle is passive: "stood_by" and "walked_by" (the speaker beside or past the other) would be refused again (#1207).
+- Requiring commitment to be on before consulting threads: the ledger is the record whether or not this turn renders it, and keeping an object is the safe direction.
+- Removing the screened stop as equivalent (as #1217 did for the copied-line clause): its commitment-screen half is not equivalent.
+
+**Consequences:**
+- The #1220 forms are denied `player_character` or `other_character_secret` and repaired. FR-VERIFY-11's exception reads the same; the forms it names are unchanged.
+- FR-VERIFY-16 names the plot-thread clause. An object an open thread names stays in the turn's name index and the render's context until the thread resolves.
+- A lead is decided as before; the pins change no behaviour.
+- `MODEL_CALL_REVISION` does not change: neither `permission`, `lapse` nor `find_lead` is hashed source.
+- Tests:
+  - `tests/test_permission.py`: `PASSIVE_RELATIONS`, `ACTIVE_BY_RELATIONS`, `test_action_verb` and `test_active_by_relations_stay_permitted` gain the #1220 forms. Each rule was mutation-checked: dropping the adjacency condition or the keep-auxiliary condition fails 4 tests.
+  - `tests/integration/test_m12_1160_lapse.py`: `test_an_object_an_open_plot_thread_names_never_lapses` covers open, then resolved, and the subject half. `test_a_background_thunk_keeps_nothing` is the complement. Dropping the thread read, the salience filter, the open clause, or either argument column each fails one test.
+  - `tests/integration/test_m12_1222_lead_stops.py`: `test_m12_1222_hallucinated_deceptive_say` and `test_m12_1222_screened_binding`, each under `lead` and `stream`. Each stop's mutant fails its own two tests.

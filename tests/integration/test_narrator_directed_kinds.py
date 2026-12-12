@@ -15,6 +15,11 @@ attempt (as ``claude-haiku-5-5`` did on the real-use run that found it).
   carries the plain direction line.
 - ``test_a_narrator_answer_of_only_character_beats__still_refused``: complement, a narrator
   answer with nothing but a ``say`` has nothing to keep, so the turn still fails as structure.
+- ``test_a_follow_up_narrator_acting_out_a_line__dropped`` (#1223): the same drop in the
+  follow-up render (``pipeline._follow_up``). Bo knocks (the knock fixture's open "who"), so
+  the turn owes a follow-up; no narrator renders up front, and the follow-up narrator answers a
+  narration and a ``say``. The ``say`` is dropped and the turn still reports
+  ``narrator_kind_dropped``, from the follow-up's own report.
 """
 
 from __future__ import annotations
@@ -25,13 +30,15 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
+from epistrel.core.propositions import registry, store
+from tests import commit_support
 from tests import effect_support as es
 from tests import multi_support as ms
 from tests import rewrite_support as rs
 from tests.auth_support import auth_settings
 from tests.respond_support import body, played, respond, respond_client
 from tests.story_support import WRITE
-from tests.structured_turn_support import beat, render, structured_story
+from tests.structured_turn_support import beat, claim, render, structured_story, turn_report
 
 pytestmark = pytest.mark.integration
 
@@ -124,3 +131,53 @@ async def test_a_narrator_answer_of_only_character_beats__still_refused(
         errors = error["details"]["structural_errors"]
         assert errors
         assert all("beats.0.kind: not a kind this render may return" in e for e in errors)
+
+
+KNOCK = "Someone knocks at the door."
+"""The knock fixture's salient ``do`` (``tests/commit_support``): who knocked is open."""
+SETTLED = "The mailman knocked at the door."
+
+
+async def test_a_follow_up_narrator_acting_out_a_line__dropped(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        stub = epistrel.models.stub
+        story, ids = await structured_story(client, "Wren", "Bo")
+        await ms.per_character(engine, story, model_calls=50)
+        async with engine.begin() as conn:
+            await store.add_entity(conn, story, "item", "door")
+            await store.add_entity(conn, story, "person", "mailman")
+            await registry.auto_register(conn, story, "knocked_at")
+        stub.reset()
+        ms.renders_for(stub, "Bo", ms.render(beat("do", KNOCK)))
+        stub.when(
+            "## Settle now",
+            render(
+                beat("narration", SETTLED, propositions=[claim("mailman", "knocked_at", "door")]),
+                beat("say", DROPPED),
+            ),
+            purpose="generation",
+        )
+        stub.when(
+            KNOCK,
+            commit_support.salience_answer((2, KNOCK, commit_support.KNOCK)),
+            purpose="salience_detection",
+        )
+        result = await played(
+            client, story, body(ids["Wren"], "Well?", render_character_ids=[ids["Bo"]])
+        )
+        follow = (await turn_report(engine, story))["commit"]["follow_up"]
+        assert follow["ran"] is True, follow
+        narrator = _prompts(stub, "NarratorRender")
+        assert narrator, "the follow-up narrator rendered"
+        assert all("## Settle now" in p for p in narrator), "no narrator render up front"
+        texts = [b["text"] for b in result["beats"]]
+        assert KNOCK in texts
+        assert SETTLED in texts
+        assert not any(DROPPED in t for t in texts)
+        assert "narrator_kind_dropped" in result["degradation"]
+        (detail,) = [
+            d for d in result["degradation_details"] if d["step"] == "narrator_kind_dropped"
+        ]
+        assert detail["cause"] == "narrator"

@@ -776,9 +776,12 @@ _BASE_PARTICIPLES = frozenset({"set", "put"})
 be-auxiliary before them is passive ("is_set_against", "was_put_in_charge_of")."""
 
 _POSITION_LEMMAS = frozenset({"sit", "stand", "wait", "walk", "step", "lean"})
-"""#1207 (ADR-272): intransitive position and movement lemmas. Before a ``_by`` ending they are
+"""#1207 (ADR-272): intransitive position and movement lemmas. Directly before a ``by`` they are
 the subject's own position ("stood_by", "walked_by": beside or past the other), never a
-passive."""
+passive. #1220 (ADR-274): only directly before it; "waited_on_by" is a passive."""
+
+_KEEP = frozenset({"keeps", "kept"})
+"""#1220 (ADR-274): the auxiliaries of the causative passive "kept_waiting_by"."""
 
 
 def action_verb(name: str) -> str | None:
@@ -796,7 +799,10 @@ def action_verb(name: str) -> str | None:
     participle that is not a position or movement verb, so "stands_by", "is_standing_by" and
     "stood_by" stay the subject's own position. ADR-273 (#1216): the ``by`` may be followed by
     other tokens ("followed_by_closely", "watched_by_from_afar"); "waits_by_the_door" stays the
-    subject's own position."""
+    subject's own position. ADR-274 (#1220): a position participle is the subject's own only
+    when the ``by`` comes directly after it, so a particle between them ("waited_on_by",
+    "stood_up_by", "sat_down_by") is a passive; and a keep-auxiliary with an agent phrase
+    ("kept_waiting_by") is the causative passive."""
     tokens = [t.casefold() for t in _TOKENS.split(name) if t]
     auxiliary = None
     if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
@@ -809,8 +815,12 @@ def action_verb(name: str) -> str | None:
     if auxiliary in _BE and participle:
         return None  # #1199/#1206: the passive "was_promised_to", "is_set_against"
     lemma = _lemma(word)
-    if agent_phrase and (lemma is None or (participle and lemma not in _POSITION_LEMMAS)):
-        return None  # #1199/#1207: "followed_by" states the other's action; "stands_by" not
+    if agent_phrase:
+        # #1220 (ADR-274): the one own-position shape is a position participle with ``by``
+        # directly after it ("stood_by", "walked_by_slowly"); nothing may come between them.
+        adjacent = tokens[1] == "by" and lemma in _POSITION_LEMMAS
+        if lemma is None or auxiliary in _KEEP or (participle and not adjacent):
+            return None  # #1199/#1207/#1220: "followed_by", "waited_on_by", "kept_waiting_by"
     idioms = _RELATIONSHIP_IDIOMS.get(lemma, ()) if lemma is not None else ()
     rest = tokens[1:]
     for idiom in idioms:

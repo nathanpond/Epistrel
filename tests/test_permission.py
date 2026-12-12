@@ -310,6 +310,16 @@ PASSIVE_RELATIONS = (
     "is_followed_by_closely",
     # #1218 item 1 (ADR-273): a standing relationship with no auxiliary
     "put_in_charge_of",
+    # #1220 (ADR-274): a particle between a position participle and the ``by``, and the
+    # causative "kept waiting by"
+    "waited_on_by",
+    "stepped_on_by",
+    "sat_on_by",
+    "leaned_on_by",
+    "walked_out_on_by",
+    "stood_up_by",
+    "sat_down_by",
+    "kept_waiting_by",
 )
 """#1199 (ADR-269): free relations whose subject is acted on, or that name a standing
 relationship; each is about the other character."""
@@ -325,6 +335,8 @@ ACTIVE_BY_RELATIONS = {
     "stands_by_quietly": "stand",
     "waits_by_the_door": "wait",
     "walked_by_slowly": "walk",
+    # #1220 (ADR-274): a present-tense position verb is never a passive, particle or not
+    "sits_down_by": "sit",
 }
 """#1207 (ADR-272): the speaker's own position or movement ending in ``_by``; each stays an
 action toward the other character."""
@@ -333,14 +345,17 @@ action toward the other character."""
 def test_active_by_relations_stay_permitted() -> None:
     """#1207 (ADR-272): an active ``_by`` form gives its lemma and is ``action_texture`` toward
     the player's character and toward another present character, while the passive ``_by``
-    forms beside it stay denied."""
+    forms beside it stay denied. #1220 (ADR-274): those include a particle between a position
+    participle and the ``by`` ("waited_on_by") and the causative "kept_waiting_by"."""
     for relation, lemma in ACTIVE_BY_RELATIONS.items():
         assert pm.action_verb(relation) == lemma, relation
         found = toward(MAREN, relation, WREN, MAREN, free=True)
         assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
         found = toward(MALIK, relation, ETHAN, MALIK, free=True)
         assert _toward_ok(found, Basis.ACTION_TEXTURE), relation
-    for relation in ("is_followed_by", "was_helped_by", "followed_by", "set_by"):
+    passives = ("is_followed_by", "was_helped_by", "followed_by", "set_by")
+    particles = ("waited_on_by", "stepped_on_by", "sat_on_by", "leaned_on_by")
+    for relation in (*passives, *particles, "walked_out_on_by", "kept_waiting_by"):
         assert pm.action_verb(relation) is None, relation
         denied = Denied(Reason.PLAYER_CHARACTER)
         assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
@@ -580,6 +595,15 @@ def test_action_verb() -> None:
         "replies_to",
         "replied_to",
         "passed_by",
+        # #1220 (ADR-274): only "<position participle>_by" is the subject's own position
+        "waited_on_by",
+        "stepped_on_by",
+        "sat_on_by",
+        "leaned_on_by",
+        "walked_out_on_by",
+        "stood_up_by",
+        "sat_down_by",
+        "kept_waiting_by",
     ):
         assert pm.action_verb(name) is None, name
 

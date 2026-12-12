@@ -3,7 +3,9 @@
 - ``structured(engine, ctx, story_id, dials)``: put a scratch story on the run's preset (#227;
   Full, the seeded structured row, by default) at its latest version
   (``Engine.assign_engine_profile``) with dial overrides (``Engine.set_profile_overrides``), as
-  an author would.
+  an author would; under the run's early-delivery mode (#1230, ``presets.RUN_EARLY_DELIVERY``)
+  other than ``off``, also the story settings ``delivery = progressive`` and that
+  ``early_delivery`` (``Engine.update_story_settings``).
 - ``add_entities``: the story's entities (#131's store), the cast's own with their character.
 - ``episodes``: turns whose commit writes their episodic memories through
   ``core.memory.records.write_episodic`` (each a ``do`` beat of its actor), the
@@ -33,13 +35,13 @@ from epistrel.core.events import Operation
 from epistrel.core.memory import records, story_partitions
 from epistrel.core.profiles.story import ProfileAssignment, ProfileOverridesPatch
 from epistrel.core.propositions import store
-from epistrel.core.settings_schema import merge_patch
+from epistrel.core.settings_schema import EARLY_DELIVERY_OFF, PROGRESSIVE_DELIVERY, merge_patch
 from epistrel.core.stories import CreatedStory
 from epistrel.core.tables.jobs import jobs
 from epistrel.core.tables.model_config import model_config
 from epistrel.engine import Engine
 from epistrel.evals import busy
-from epistrel.evals.presets import RUN_PRESET
+from epistrel.evals.presets import RUN_EARLY_DELIVERY, RUN_PRESET
 from epistrel.orchestrator.embeddings.adapter import EMBEDDING
 from epistrel.orchestrator.jobs import queue
 from epistrel.orchestrator.jobs.handlers import memory_partitions, reembed
@@ -56,7 +58,8 @@ async def structured(
     dials: Mapping[str, Any] | None = None,
 ) -> None:
     """Run ``story_id`` on the run's preset (``presets.RUN_PRESET``, #227: Full unless the run
-    names another) at its latest version, with ``dials`` (a settings merge patch)."""
+    names another) at its latest version, with ``dials`` (a settings merge patch), and under the
+    run's early-delivery mode (#1230: progressive delivery with it, unless ``off``)."""
     preset = RUN_PRESET.get()
     await engine.assign_engine_profile(
         ctx,
@@ -72,6 +75,11 @@ async def structured(
             ProfileOverridesPatch.model_validate(
                 {"settings": dict(dials), "ignore_warnings": True}
             ),
+        )
+    early = RUN_EARLY_DELIVERY.get()
+    if early != EARLY_DELIVERY_OFF:
+        await engine.update_story_settings(
+            ctx, story_id, {"delivery": PROGRESSIVE_DELIVERY, "early_delivery": early}
         )
 
 

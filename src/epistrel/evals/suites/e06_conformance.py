@@ -39,6 +39,15 @@ Each case is one structured turn (``suites.structured_turns``: ``Engine.respond`
 
 Its stub answers are scripted per case (a valid render), so CI gates on its stub run.
 
+**Early delivery** (#1230, ``plays_early_delivery``): under ``run --early-delivery lead|stream``
+each scratch story plays ``delivery = progressive`` with that mode (``scenes.structured``), so
+Maren's render, the turn's first primary's, carries the opener steer (ADR-259) and, under
+``stream``, streams to the engine (ADR-261). The rows are scored exactly as under ``off``: the
+same functions read the released turn, its stored ``render_rejected`` events and its turn
+report. ``detail.lead`` keeps the turn report's ``multi.lead`` (codes and counts only,
+invariant 3; absent under ``off``), and the report's notes count how the first renders came
+and how many leads were delivered (``lead_note``), so a run shows the path it measured.
+
 ``detail.structure_code`` (#939) names a structure miss stably, for ``tools/e06_tally.py``:
 the first of ``render_problems``; ``None`` when the render's structure is valid.
 ``detail.fallback_code`` names a released fallback: ``fallback:<cause>`` (with ``:<kinds>``,
@@ -256,6 +265,7 @@ class E06Suite(Suite):
     guarantees = ("generation",)
     ci_gate = True
     case_model = ConformanceCase
+    plays_early_delivery = True
     metrics = (
         Metric(
             CONFORMANCE,
@@ -343,7 +353,9 @@ class E06Suite(Suite):
             deterministic=ctx.deterministic,
         )
         kinds = await rejected_kinds(ctx, result) if causes else []
-        accepted, failed = regeneration_outcomes(await turn_report(ctx, result))
+        report = await turn_report(ctx, result)
+        accepted, failed = regeneration_outcomes(report)
+        lead = lead_of(report)
         return Outcome(
             observations,
             output=text,
@@ -359,14 +371,20 @@ class E06Suite(Suite):
                 "dropped_beats": drops,
                 "regenerations": {"accepted": accepted, "failed": failed},
                 "deterministic": ctx.deterministic,
+                **({"lead": lead} if lead is not None else {}),
             },
         )
 
     def summarize(self, outcomes: Sequence[Outcome], model: str) -> Summary:
-        """#939: the report says when repeatability left the verdict."""
+        """#939: the report says when repeatability left the verdict. #1230: under early
+        delivery, how the first renders came (``lead_note``)."""
+        notes: list[str] = []
         if any(o.detail.get("deterministic") is False for o in outcomes):
-            return Summary(notes=(NOT_DETERMINISTIC_NOTE,))
-        return Summary()
+            notes.append(NOT_DETERMINISTIC_NOTE)
+        lead = lead_note(outcomes)
+        if lead is not None:
+            notes.append(lead)
+        return Summary(notes=tuple(notes))
 
     def aggregate(self, outcomes: Sequence[Outcome]) -> Mapping[str, Aggregate]:
         """#1143: ``e06.regeneration_accepted`` over one seed's regenerations (accepted,
@@ -392,6 +410,42 @@ class E06Suite(Suite):
         return {GENERATION.name: case.stub_answer}
 
 
+def lead_of(report: Mapping[str, Any]) -> dict[str, Any] | None:
+    """#1230: the turn report's ``multi.lead`` (codes and counts, invariant 3), or ``None`` when
+    it has none (an ``off`` turn)."""
+    multi = report.get("multi")
+    lead = multi.get("lead") if isinstance(multi, Mapping) else None
+    return dict(lead) if isinstance(lead, Mapping) else None
+
+
+def lead_note(outcomes: Sequence[Outcome]) -> str | None:
+    """#1230: over the cases whose turn had a lead report, how many leads were delivered, the
+    stop codes of the rest and, under ``stream``, how the first render came (``used``,
+    ``fallback``, ``unsupported``); ``None`` when no case had one (``off``)."""
+    leads = [o.detail["lead"] for o in outcomes if isinstance(o.detail.get("lead"), Mapping)]
+    if not leads:
+        return None
+    delivered = sum(1 for lead in leads if lead.get("delivered"))
+    stops: dict[str, int] = {}
+    streams: dict[str, int] = {}
+    for lead in leads:
+        if not lead.get("delivered"):
+            stop = str(lead.get("stop"))
+            stops[stop] = stops.get(stop, 0) + 1
+        if "stream" in lead:
+            came = str(lead.get("stream"))
+            streams[came] = streams.get(came, 0) + 1
+    text = f"Early delivery (#1230): {delivered} of {len(leads)} turns delivered a lead"
+    if stops:
+        text += " (others stopped: " + ", ".join(f"`{k}` {n}" for k, n in sorted(stops.items()))
+        text += ")"
+    if streams:
+        text += "; the first render came " + ", ".join(
+            f"`{k}` {n}" for k, n in sorted(streams.items())
+        )
+    return text + ". Counted over every seed; a repeat case's second turn is not counted."
+
+
 def _fallback_causes(details: Sequence[DegradationStep]) -> list[str]:
     """The causes of the safe fallback lines a turn released (``released``; #1132: not a
     dropped ``think``/``latent`` beat), each once (#1014: the repair ladder's entries are per
@@ -411,6 +465,8 @@ __all__ = [
     "constraint_class",
     "dropped",
     "fallback_code",
+    "lead_note",
+    "lead_of",
     "regeneration_outcomes",
     "released",
     "structure_code",

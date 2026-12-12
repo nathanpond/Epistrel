@@ -10,7 +10,9 @@ stand-in gives each turn ten story minutes (``STORY_MINUTES_PER_TURN``): with
   The old tray and its fact stay (invariant 6).
 - A new fact about the tray restarts its window, and so does a claim that only restates canon
   (``supported``); a rewind drops such a restatement with its turn.
-- A named or owned object never lapses, nor one a pending directive names.
+- A named or owned object never lapses, nor one a pending directive names, nor one an open
+  plot thread (a salient open thunk) names (#1221, ADR-274); a resolved or background thunk
+  keeps nothing.
 - A rewind computes lapse from its own timeline: with the minting turn truncated, the tray's
   facts are not current, so it lapses.
 - A declared indefinite object mints ("Maren polishes a lantern" → "the lantern").
@@ -29,12 +31,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
-from epistrel.core.enums import OperationKind
+from epistrel.core.commit import lifecycle
+from epistrel.core.commit.sketch import ThunkSketch
+from epistrel.core.enums import OpenSlot, OperationKind
 from epistrel.core.propositions.model import Interval, Proposition
 from epistrel.core.propositions.vocabulary import LOCATED_AT, OWNS
 from epistrel.core.readset import KeyedLookup, StructuredReadSet
 from epistrel.core.resolution import lapse
 from epistrel.core.resolution.context import load_index, load_time_basis
+from tests import canon_support
 from tests import perception_support as ps
 from tests.auth_support import auth_settings
 from tests.canon_support import commit
@@ -460,6 +465,96 @@ async def test_an_object_a_pending_directive_names_never_lapses(
                 conn, story, index, position=(head, 0), lookup=lookup, basis=basis
             )
         assert tray in gone
+
+
+async def _lapsed_now(engine: AsyncEngine, story: str) -> frozenset[str]:
+    """``lapse.lapsed`` at the story's next turn."""
+    head = int((await rows(engine, "SELECT next_turn_index n FROM stories WHERE id = :s",
+                           s=story))[0].n)  # fmt: skip
+    async with engine.connect() as conn:
+        index = await load_index(conn, story)
+        lookup = KeyedLookup(conn, StructuredReadSet())
+        return await lapse.lapsed(conn, story, index, position=(head, 0), lookup=lookup)
+
+
+async def _thread(
+    engine: AsyncEngine, story: str, tray: str, *, salient: bool, as_subject: bool
+) -> tuple[Any, Any]:
+    """#1221: an open thunk naming ``tray`` (its object, or its subject), on the tray's own
+    predicate, introduced by a position-less operation; answers the thunk and the tray's fact
+    (``id``, ``operation_id``) a resolution can cite."""
+    (fact,) = await rows(
+        engine,
+        "SELECT f.id, f.operation_id, f.predicate_id FROM facts f "
+        "JOIN predicates p ON p.id = f.predicate_id WHERE f.story_id = :s AND p.name = 'holds'",
+        s=story,
+    )
+    if as_subject:
+        sketch = ThunkSketch(
+            subject_text="the tray",
+            relation_text="belongs_to",
+            object_text="someone",
+            predicate_id=str(fact.predicate_id),
+            subject_id=tray,
+            open_slot=OpenSlot.OBJECT,
+        )
+    else:
+        sketch = ThunkSketch(
+            subject_text="someone",
+            relation_text="holds",
+            object_text="the tray",
+            predicate_id=str(fact.predicate_id),
+            object_id=tray,
+            open_slot=OpenSlot.SUBJECT,
+        )
+
+    async def owe(conn: Any, op: Any) -> Any:
+        return await lifecycle.introduce(conn, op, sketch, valid_time=0, salient=salient, on=True)
+
+    _, thunk = await canon_support.run(engine, story, owe, kind=OperationKind.CONTROL)
+    assert thunk is not None
+    return thunk, fact
+
+
+async def test_an_object_an_open_plot_thread_names_never_lapses(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1221 (ADR-274): past the window, a tray a salient open thunk names (as its object, or
+    as its subject) still binds; once the thunk resolves, the tray's window applies again and
+    it lapses."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        tray = await _minted_tray(client, engine, epistrel.models.stub, story, ids["Wren"])
+        await _window(client, story, 10)
+        thunk, fact = await _thread(engine, story, tray, salient=True, as_subject=False)
+        await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
+        assert tray not in await _lapsed_now(engine, story)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE thunks SET state = 'resolved', resolved_fact_id = :f, "
+                    "resolution_operation_id = :o WHERE id = :id"
+                ),
+                {"f": fact.id, "o": fact.operation_id, "id": thunk.id},
+            )
+        assert tray in await _lapsed_now(engine, story)
+        # The subject half: a thread whose subject is the tray keeps it too.
+        await _thread(engine, story, tray, salient=True, as_subject=True)
+        assert tray not in await _lapsed_now(engine, story)
+
+
+async def test_a_background_thunk_keeps_nothing(
+    stub_settings: Settings, engine: AsyncEngine, drained_embedding_jobs: None
+) -> None:
+    """#1221 (ADR-274), complement: a thunk that is not salient (no obligation, no open thread
+    in the render) does not keep the tray it names past the window."""
+    async with respond_client(stub_settings, engine) as (client, epistrel):
+        story, ids = await structured_story(client, "Wren", "Maren")
+        tray = await _minted_tray(client, engine, epistrel.models.stub, story, ids["Wren"])
+        await _window(client, story, 10)
+        await _thread(engine, story, tray, salient=False, as_subject=False)
+        await _turn(client, epistrel.models.stub, story, ids["Wren"], "Maren hums.")
+        assert tray in await _lapsed_now(engine, story)
 
 
 async def test_a_rewind_sees_lapse_as_of_its_own_timeline(

@@ -19,7 +19,11 @@ character and nothing makes important. **Important** (never lapses):
   than everyone (``visibility.scope`` other than ``objective``/``public``);
 - **an author's**: a current fact naming it is the author's or the scenario's (provenance
   ``author``/``seed``: an applied directive, an author edit), or a pending directive's parsed
-  changes name it.
+  changes name it;
+- **in a plot thread** (#1221, ADR-274): a salient open thunk in the timeline names it (its
+  ``subject_id`` or ``object_id``; the promissory ledger's open threads, FR-COMMIT-7, that the
+  render shows under ``## Open threads``). Once the thunk resolves or expires, the object's
+  window applies again. A background (not salient) thunk keeps nothing.
 
 Places, events, people and any entity no turn minted never lapse.
 
@@ -56,7 +60,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Text, cast, select
+from sqlalchemy import Text, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from epistrel.core.errors import InvalidRequest
@@ -239,6 +243,26 @@ async def _directed(conn: AsyncConnection, story_id: str, ids: Sequence[str]) ->
     return {i for i in ids if any(i in t for t in texts)}
 
 
+async def _threaded(conn: AsyncConnection, story_id: str, ids: Sequence[str]) -> set[str]:
+    """#1221 (ADR-274): the ids a plot thread names, of the threads naming one of ``ids``: a
+    salient thunk in the timeline and effectively open (as ``core.commit.threads`` lists them),
+    with one of ``ids`` as its subject or object. Lapse is decided at the head turn, so every
+    thread in the timeline was raised before it: no position bound is needed."""
+    from epistrel.core.commit.lifecycle import open_clause
+    from epistrel.core.tables.commitments import thunks
+
+    t = thunks.alias("t")
+    rows = await conn.execute(
+        select(t.c.subject_id, t.c.object_id).where(
+            t.c.story_id == story_id,
+            t.c.salient.is_(True),
+            open_clause(t),
+            or_(t.c.subject_id.in_(ids), t.c.object_id.in_(ids)),
+        )
+    )
+    return {str(i) for r in rows for i in (r.subject_id, r.object_id) if i is not None}
+
+
 async def _place(lookup: KeyedLookup, story_id: str, as_of: int, *, starting: bool) -> str | None:
     try:
         scene = await lookup.scene(story_id, as_of=as_of, starting=starting)
@@ -275,7 +299,7 @@ async def lapsed(
     for row in rows:
         for name in row.names:
             by_entity.setdefault(name, []).append(row)
-    directed = await _directed(conn, story_id, ids)
+    directed = await _directed(conn, story_id, ids) | await _threaded(conn, story_id, ids)
     now = basis.at((turn, 0))
     # A restatement matters only for an object some current fact still names, and only if it is
     # later than that fact and inside the window: the scan starts at the earliest such turn.

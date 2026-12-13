@@ -8,11 +8,11 @@
 
 | Test | Requirement | Budget | Measured p95 | Result | Host |
 |---|---|---|---|---|---|
-| P-01 retrieval | NFR-PERF-1 | p95 ≤ 150 ms | 154.7 ms | **over budget** | github-runner (not the reference host) |
-| P-01 retrieval, runner target (note, #868) | not a requirement | p95 ≤ 200 ms on github-runner | 154.7 ms | within target | github-runner (not the reference host) |
-| P-01 retrieval, as Ada Ashdown's message (#906) | NFR-PERF-1 | reported, not gated | 157.6 ms | reported | github-runner (not the reference host) |
-| P-02 deterministic verify | NFR-PERF-2 | p95 ≤ 50 ms | 54.2 ms | **over budget** | github-runner (not the reference host) |
-| P-02 could_have_known | NFR-PERF-2 | p95 ≤ 50 ms | 61.1 ms | **over budget** | github-runner (not the reference host) |
+| P-01 retrieval | NFR-PERF-1 | p95 ≤ 150 ms | 183.0 ms | **over budget** | github-runner (not the reference host) |
+| P-01 retrieval, runner target (note, #868) | not a requirement | p95 ≤ 200 ms on github-runner | 183.0 ms | within target | github-runner (not the reference host) |
+| P-01 retrieval, as Ada Ashdown's message (#906) | NFR-PERF-1 | reported, not gated | 179.2 ms | reported | github-runner (not the reference host) |
+| P-02 deterministic verify | NFR-PERF-2 | p95 ≤ 50 ms | 53.4 ms | **over budget** | github-runner (not the reference host) |
+| P-02 could_have_known | NFR-PERF-2 | p95 ≤ 50 ms | 73.0 ms | **over budget** | github-runner (not the reference host) |
 
 ## P-01: retrieval latency by stage (NFR-PERF-1)
 
@@ -20,31 +20,31 @@
 
 | Stage | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) |
 |---|---|---|---|---|
-| assemble | 9.3 | 12.2 | 42.1 | 499.6 |
+| assemble | 11.9 | 15.0 | 114.8 | 465.1 |
 | beliefs | 0.0 | 0.0 | 0.0 | 0.0 |
-| fuse | 5.9 | 6.4 | 7.2 | 14.5 |
-| lexical | 41.7 | 60.3 | 70.3 | 546.8 |
-| occasion | 0.0 | 13.6 | 15.3 | 106.5 |
-| profiles | 12.8 | 49.4 | 70.1 | 540.5 |
-| resolve | 24.8 | 30.7 | 37.4 | 42.5 |
-| total | 121.7 | 154.7 | 598.8 | 660.6 |
-| vector | 12.7 | 14.3 | 18.9 | 24.9 |
+| fuse | 6.7 | 7.5 | 9.0 | 13.0 |
+| lexical | 44.5 | 68.4 | 73.2 | 165.7 |
+| occasion | 0.0 | 14.4 | 17.7 | 18.5 |
+| profiles | 13.4 | 54.5 | 116.6 | 490.4 |
+| resolve | 30.4 | 36.9 | 41.4 | 46.4 |
+| total | 140.0 | 183.0 | 544.2 | 598.0 |
+| vector | 15.3 | 17.4 | 19.5 | 22.1 |
 
 ### As a character's message (#906)
 
-The same 500 queries as Ada Ashdown's message (`character:01M95GG5PB3WHYMSPT8N6W6392`, Ada Ashdown the speaker), as a render retrieves for the character. Reported, not gated. Host: github-runner (not the reference host).
+The same 500 queries as Ada Ashdown's message (`character:01M9R4YD67ERPNAJ3YS6W9FRTB`, Ada Ashdown the speaker), as a render retrieves for the character. Reported, not gated. Host: github-runner (not the reference host).
 
 | Stage | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) |
 |---|---|---|---|---|
-| assemble | 9.3 | 12.3 | 46.1 | 546.8 |
+| assemble | 11.8 | 14.7 | 61.8 | 512.3 |
 | beliefs | 0.0 | 0.0 | 0.0 | 0.0 |
-| fuse | 5.9 | 6.4 | 6.8 | 13.0 |
-| lexical | 42.0 | 59.6 | 65.9 | 528.3 |
-| occasion | 0.0 | 13.2 | 15.1 | 22.2 |
-| profiles | 13.9 | 50.2 | 93.3 | 574.9 |
-| resolve | 25.7 | 31.7 | 37.6 | 40.0 |
-| total | 124.5 | 157.6 | 609.0 | 672.5 |
-| vector | 12.7 | 14.3 | 16.1 | 25.1 |
+| fuse | 6.7 | 7.5 | 8.0 | 12.1 |
+| lexical | 44.5 | 68.6 | 78.7 | 493.6 |
+| occasion | 0.0 | 14.6 | 17.9 | 55.7 |
+| profiles | 14.4 | 55.5 | 86.5 | 174.8 |
+| resolve | 31.8 | 38.4 | 41.9 | 45.7 |
+| total | 143.3 | 179.2 | 555.0 | 657.5 |
+| vector | 15.3 | 17.5 | 21.6 | 23.8 |
 
 ## P-02: deterministic verify latency (NFR-PERF-2)
 
@@ -52,7 +52,7 @@ The same 500 queries as Ada Ashdown's message (`character:01M95GG5PB3WHYMSPT8N6W
 
 | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) |
 |---|---|---|---|
-| 36.8 | 54.2 | 64.0 | 550.7 |
+| 35.9 | 53.4 | 57.2 | 436.1 |
 
 Verdicts (built → found): contradicted->contradicted 600, novel->novel 400, supported->supported 800, uncertain->uncertain 200.
 
@@ -62,11 +62,11 @@ Verdicts (built → found): contradicted->contradicted 600, novel->novel 400, su
 
 | Path | p50 (ms) | p95 (ms) | p99 (ms) | max (ms) |
 |---|---|---|---|---|
-| all | 13.6 | 61.1 | 69.9 | 733.9 |
-| believed | 5.5 | 5.9 | 6.7 | 7.7 |
-| canon | 12.0 | 13.5 | 13.6 | 13.8 |
-| exposed | 58.4 | 69.7 | 73.7 | 733.9 |
-| no_path | 15.2 | 16.4 | 17.6 | 27.9 |
+| all | 17.3 | 73.0 | 74.7 | 665.8 |
+| believed | 7.3 | 8.2 | 10.9 | 13.5 |
+| canon | 14.7 | 16.0 | 16.5 | 20.8 |
+| exposed | 69.8 | 74.5 | 76.5 | 665.8 |
+| no_path | 18.6 | 20.2 | 23.0 | 23.9 |
 
 ## The forced-retirement spike (#147, FR-MEM-8)
 
@@ -74,55 +74,55 @@ This is the commit in which an overflow episode reaches its deadline. It ranks e
 
 | Vectors ranked | Ranking (ms) | Forced run (ms) | Retired | vs 250 ms | vs 2 s |
 |---|---|---|---|---|---|
-| 49,760 | 170.2 | 232.0 | {"covered": 177, "floor": 323} | under | under |
+| 49,760 | 195.0 | 296.4 | {"covered": 177, "floor": 323} | over | under |
 
 ## P-04: the structured reference workload (NFR-PERF-4, M4)
 
-**FAIL** on host class `ci` (reported, not gated): Linux x86_64, 4 CPUs, 16 GB RAM, engine `1f976a1b8fbc`, started 2026-12-06 11:05 UTC. 10 structured stories of 10,000 memories and 20,000 events, one single-character turn every 60 s each for 30 minutes, open loop, `turn_concurrency = queue`, the stub at 2 s per call with 10% contradicted and 10% novel claims. The full report is committed under `perf/results/`.
+**FAIL** on host class `ci` (reported, not gated): Linux x86_64, 4 CPUs, 16 GB RAM, engine `0da9b326bc39`, started 2026-12-13 16:49 UTC. 10 structured stories of 10,000 memories and 20,000 events, one single-character turn every 60 s each for 30 minutes, open loop, `turn_concurrency = queue`, the stub at 2 s per call with 10% contradicted and 10% novel claims. The full report is committed under `perf/results/`.
 
 | Criterion | Measured | Bound | Result |
 |---|---|---|---|
-| turn commit p95 (server commit stage) | 92.9% of 281 commits ≤ 250 ms | ≥ 95% ≤ 250 ms | **FAIL** |
+| turn commit p95 (server commit stage) | 97.5% of 281 commits ≤ 250 ms | ≥ 95% ≤ 250 ms | PASS |
 | failed requests | 0 | 0 | PASS |
 | lost or duplicated turns | 0 lost, 0 duplicated | 0 | PASS |
-| retrieval p95 (server retrieve stage) | 86.5% of 281 retrievals ≤ 150 ms | ≥ 95% ≤ 150 ms | **FAIL** |
+| retrieval p95 (server retrieve stage) | 85.1% of 281 retrievals ≤ 150 ms | ≥ 95% ≤ 150 ms | **FAIL** |
 | deterministic verify p95 (server verify stage) | 98.3% of 60 claims checked ≤ 50 ms | ≥ 95% ≤ 50 ms | PASS |
 
 Per story (queue keeps up, waits within one interval, front to first call p95 ≤ 1 s): 10 of 10 stories pass.
 
 | Stage | Observations | p50 | p95 | p99 |
 |---|---|---|---|---|
-| commit | 281 | ≤ 200 ms | ≤ 500 ms | ≤ 500 ms |
+| commit | 281 | ≤ 200 ms | ≤ 250 ms | ≤ 500 ms |
 | retrieve | 281 | ≤ 150 ms | ≤ 200 ms | ≤ 500 ms |
 | verify | 60 | ≤ 50 ms | ≤ 50 ms | ≤ 500 ms |
-| front_to_first_call | 281 | ≤ 500 ms | ≤ 500 ms | ≤ 1000 ms |
+| front_to_first_call | 281 | ≤ 250 ms | ≤ 500 ms | ≤ 500 ms |
 
 ## P-04: the multi-character reference workload (NFR-PERF-4, M5)
 
-**FAIL** on host class `ci` (reported, not gated): Linux x86_64, 4 CPUs, 16 GB RAM, engine `1f976a1b8fbc`, started 2026-12-06 12:40 UTC. 10 structured stories with per-character knowledge of 10,000 memories and 20,000 events, one two-character sequential turn every 60 s each for 30 minutes, open loop, `turn_concurrency = queue`, the stub at 2 s per call with 10% contradicted and 10% novel claims. The full report is committed under `perf/results/`.
+**FAIL** on host class `ci` (reported, not gated): Linux x86_64, 4 CPUs, 16 GB RAM, engine `0da9b326bc39`, started 2026-12-13 18:22 UTC. 10 structured stories with per-character knowledge of 10,000 memories and 20,000 events, one two-character sequential turn every 60 s each for 30 minutes, open loop, `turn_concurrency = queue`, the stub at 2 s per call with 10% contradicted and 10% novel claims. The full report is committed under `perf/results/`.
 
 | Criterion | Measured | Bound | Result |
 |---|---|---|---|
 | turn commit p95 (server commit stage) | 0.0% of 281 commits ≤ 250 ms | ≥ 95% ≤ 250 ms | **FAIL** |
 | failed requests | 0 | 0 | PASS |
 | lost or duplicated turns | 0 lost, 0 duplicated | 0 | PASS |
-| retrieval p95 (server retrieve stage) | 78.8% of 562 retrievals ≤ 150 ms | ≥ 95% ≤ 150 ms | **FAIL** |
-| deterministic verify p95 (server verify stage) | 98.2% of 562 claims checked ≤ 50 ms | ≥ 95% ≤ 50 ms | PASS |
+| retrieval p95 (server retrieve stage) | 2.3% of 562 retrievals ≤ 150 ms | ≥ 95% ≤ 150 ms | **FAIL** |
+| deterministic verify p95 (server verify stage) | 79.0% of 562 claims checked ≤ 50 ms | ≥ 95% ≤ 50 ms | **FAIL** |
 | both primaries' beats in every committed turn | 281/281 in the results, 0 incomplete in history | all | PASS |
 | reduced, deferred or escalation-deferred characters | reduced_characters 0, deferred_characters 0, escalation_deferred 0 | 0 | PASS |
 | per-character stages observed (context_ms, compose_ms) | both | both | PASS |
 | degradation steps beyond the stub's composition fallback | lazy_resolution_capped 9, testimony_defaulted 10 | none (gated on the reference host only) | PASS |
 
-Per story (queue keeps up, waits within one interval, front to first call p95 ≤ 1 s): 5 of 10 stories pass.
+Per story (queue keeps up, waits within one interval, front to first call p95 ≤ 1 s): 0 of 10 stories pass.
 
 | Stage | Observations | p50 | p95 | p99 |
 |---|---|---|---|---|
-| commit | 281 | ≤ 500 ms | ≤ 2000 ms | ≤ 5000 ms |
-| retrieve | 562 | ≤ 150 ms | ≤ 500 ms | ≤ 1000 ms |
-| verify | 562 | ≤ 20 ms | ≤ 50 ms | ≤ 100 ms |
-| context | 562 | ≤ 500 ms | ≤ 2000 ms | ≤ 5000 ms |
+| commit | 281 | ≤ 2000 ms | ≤ 5000 ms | ≤ 5000 ms |
+| retrieve | 562 | ≤ 250 ms | ≤ 1000 ms | ≤ 1000 ms |
+| verify | 562 | ≤ 50 ms | ≤ 100 ms | ≤ 200 ms |
+| context | 562 | ≤ 1000 ms | ≤ 2000 ms | ≤ 10000 ms |
 | compose | 281 | ≤ 1000 ms | ≤ 2000 ms | ≤ 2000 ms |
-| front_to_first_call | 281 | ≤ 500 ms | ≤ 1000 ms | ≤ 2000 ms |
+| front_to_first_call | 281 | ≤ 1000 ms | ≤ 2000 ms | ≤ 5000 ms |
 
 Profile `Full v4`, perception `full`. Degradation steps: `lazy_resolution_capped` 9, `testimony_defaulted` 10.
 
@@ -310,7 +310,6 @@ E-06 Full is not rebaselined for #1177: no eval suite sets `early_delivery: stre
 - On the stub, speculation narrows the gap by at most about 10 %, against the 1–1.5 s #1117 expected on a hit, and it lengthens the turn's wall time in both local runs. The speculated render runs alongside the earlier primary's extraction, and the stub sleeps on every call, so the overlap the stub can show is small.
 - The benchmark asserted `on < off` on the mean gap until #1190. At these margins that comparison sits inside a shared runner's noise, and it failed once in 25 CI runs. It now reports the gaps and asserts the mechanism instead: under `on` every later primary's speculation is started and adopted in each turn, and the turns make the same render calls as under `off`.
 - NFR-PERF-9 is judged by P-12 on the reference model, not by this benchmark. P-12's scenarios run with speculation off.
-
 <!-- stub-latency-baseline:end -->
 
 ## History
@@ -328,4 +327,5 @@ One row per run, oldest first.
 | 2026-11-15 | f3620e76a1bc | github-runner (not the reference host) | ubuntu26 20261111.196.1 | 16.16 | 0.8.7 | 4 / 15.6 GB | 144.6 | 48.2 | 271.5 |
 | 2026-11-29 | 1da8f6b7ea08 | github-runner (not the reference host) | ubuntu26 20261122.9.1 | 16.16 | 0.8.7 | 4 / 15.3 GB | 140.7 | 36.1 | 215.8 |
 | 2026-12-06 | 1f976a1b8fbc | github-runner (not the reference host) | ubuntu26 20261129.15.1 | 16.16 | 0.8.7 | 4 / 15.6 GB | 154.7 | 54.2 | 232.0 |
+| 2026-12-13 | 0da9b326bc39 | github-runner (not the reference host) | ubuntu26 20261129.15.1 | 16.16 | 1.0.0 | 4 / 15.6 GB | 183.0 | 53.4 | 296.4 |
 <!-- history:end -->

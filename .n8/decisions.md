@@ -17300,3 +17300,32 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
 - **Process lapse (again).** For #1225–#1228 the plan comments went up after the code was written locally, though before any commit.
 - **MODEL_CALL_REVISION stays 17.**
 - Affected: none beyond M12 (the Ad-hoc entry above covers #1230's scope and #1126's move).
+
+## /n8-exec M12 round 45 — 2026-12-14 (#1232, #1234, #1235, #1236: verify round 22's findings)
+
+- **Scope.** #1232, the only gating finding (sev:high, filed before the owner's 2026-12-12 rule that new #1199-family residuals are sev:medium), plus the optional medium/low findings #1234, #1235 and #1236. **#1233 is untouched**: the owner relabelled it medium and deferred its rank and attitude class (`serves_under`, `looks_up_to`, `looks_down_on`, `looks_forward_to`, `turns_against`). ADR-278 leaves `serves_under` keeping `serve` on purpose.
+- **Plan comments went up before any code this round** (rounds 43 and 44 logged that lapse).
+- **#1232 (ADR-278): a structural rule, as the issue asked.**
+  - `_names_office` replaces `_OFFICE_PHRASES`. An "in"/"under" followed by an office noun is a relationship when the noun sits right after the preposition, or comes later followed by "of" or at the end of the name. Any "under … of" is a relationship too.
+  - The noun set is `charge`, `command`, `care`, `custody`, `keeping`, `service`, `employ`, `pay`, `debt`, `thrall`, `power` and `protection`. "care" and "custody" are included as the issue asked.
+  - Rejected: a noun-free "in … of" rule, which would refuse "steps_in_front_of", a position toward the other character.
+  - Accepted collateral, the safe direction: "stands_under_the_window_of" is refused.
+  - Not added for lack of evidence: "control", "favour", "confidence" (as ADR-275 decided for "control").
+  - The test fails under ADR-275's adjacent match.
+- **#1235 (ADR-278): an inner "of/from/for/with/in" no longer ends the object's noun phrase.** A preposition right before the name keeps the name its object. "Fetch Tobin bread for Mirela tonight." flags `time`, not a mention, so it could not go in ASKED_OF; "too"/"first" variants pin the boundary instead. Both range-boundary mutants and the old rule each fail U-22.
+- **#1234: five guard entries added without a bump.** `ModelParams.merged`, `Message.wire` and `structured.with_schema` come from the issue; `config.resolve` and `config.routed` came from the grep the issue asked for (per-purpose inheritance and a profile's route over it). Each of the four mutants I ran (merged precedence, wire key order, with_schema order, resolve inheritance) fails the guard (1 failed, 17 passed).
+  - **Deviation from the issue's fix list:** `ModelParams.wire` is left out, because no request reads it (only `GET /admin/model-config` and row validation). Hashing it would force bumps on display-only edits.
+- **#1236 item by item.**
+  - Item 4: "Bring them Mirela safely." added to ASKED_OF; dropping the `_OBJECT_PRONOUNS` branch now fails U-22.
+  - Item 6: `EvalRun.early_delivery` is an additive, nullable response field, logged as Rule 2 (the AC needs it to tell modes apart). `docs/openapi.json` was regenerated. Console surface: nathanpond/Epistrel-Console#390.
+  - Item 7: Interactive's description and `guarantees.md` now cite round 44's 0.50% against 2.67% (`off`, 2026-12-12). The `experimental` label is untouched.
+  - Item 8: recorded in ADR-278 rather than widening `holding_counts`, since no commit step counts in the other registries today.
+  - Item 10: a code comment in `check_references`.
+  - Item 11: the round-40 decision (paid reports summarised in issue comments rather than committed) also covers the 3362c02f E-06 run, the `full-1faaa8c28cf4` run (73b1d6b7) and the fdc458c0 leak check (asymmetry 0/384). Their figures live in the #1160/#1156 comments. No rerun was bought.
+- **#1236 items 1, 2, 3, 5 and 9 were done by a helper in its own worktree** (branch `m12r45/hardening`; cherry-picked as f8258453, 81032a0c, d17a988b and 915eab80). I re-ran items 1 and 3's mutants myself in its worktree: each fails one test, and the real code passes.
+  - Item 2: proved equivalent on the progressive path (the argument and the 190-call probe are in ADR-278). No test was added.
+  - Item 5: the 64-character cut is kept (shared by logs and spans; defined in docs/02 and OPERATIONS, not an ADR). The AC is pinned for the engine's own span attributes by a vetted-name test. `epistrel.stage` and `epistrel.character_id` sit in the test's `SPAN_STRING_FIELDS` rather than `KNOWN_FIELDS` (a `src` change left for later, harmless today because both are short).
+  - Item 1: `tests/test_m12_1122_steer_length.py`, which the issue named, does not exist on main; `test_steer_fit.py` alone carries the pin.
+- **MODEL_CALL_REVISION stays 17.**
+- **Full suite.** As in rounds 40–44, CI's sharded run on the PR head is the full-suite evidence (a local sequential run projects to about 9 h). Locally: the targeted set (every test file reading a changed module), every CI lint-job check, and mypy.
+- Affected: none beyond M12.

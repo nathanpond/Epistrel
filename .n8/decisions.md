@@ -17329,3 +17329,9 @@ Branch `milestone/m12-round29`. The owner said "go" on #1160; the plan is in the
 - **MODEL_CALL_REVISION stays 17.**
 - **Full suite.** As in rounds 40–44, CI's sharded run on the PR head is the full-suite evidence (a local sequential run projects to about 9 h). Locally: the targeted set (every test file reading a changed module), every CI lint-job check, and mypy.
 - Affected: none beyond M12.
+
+## /n8-release 0.4.5 — 2026-12-15
+
+- **Decision:** Released v0.4.5 on 3bf2a9bc (PR #1243: version bump and the 0.4.5 waiver), on top of 5665eb54, where `/n8-verify M12` round 23 passed with 0 blocking bugs (6,774 tests; records on #1015, #1101, #1016 and PR #1238). It covers M12 fix rounds 16–45 (#1090 to #1238), including the epic #1101 latency work so far.
+  **Why:** The owner chose "Release 0.4.5 now", over the 2026-12-04 plan of one release at the end of epic #1101, whose 3–4 s target is not yet met and which stays open. They chose "Waive for 0.4.5" over a paid three-preset recertification: MODEL_CALL_REVISION is 17, so every preset fingerprint moved, and 0.4.5 ships uncertified (ADR-208). The release went out while M12 is open (the owner keeps it open), with #1233, #1239, #1240 and #1241 (sev:medium) and #1242 (sev:low) confirmed and carried.
+  **Triggered:** release.yml run 49668302848 passed on attempt 1 in 54 min. It was the first release under ADR-221: `prior` reused the passed `ci / gate` of edge run 49668199443 on the same commit, and `ci` was skipped. It created the GitHub release (Latest) and published ghcr `0.4.5`, `0.4`, `0` and `latest` → `sha256:b9e2ae2400cc445b30f4bc76b3b262cd4c3c287ca053fc8959df5cb3739fc2f5` (amd64 and arm64). A written summary was added to the notes, and the wiki Home was updated (wiki commit 77ff7df).

@@ -5,7 +5,8 @@ the ones in effect; ids, enums and numbers only (invariant 3)."""
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import re
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -16,7 +17,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from epistrel.config import Settings
-from epistrel.observability import tracing
+from epistrel.core.ids import ULID_PATTERN
+from epistrel.observability import content, tracing
 from epistrel.orchestrator.structured.eval_hooks import STAGES, StageClock
 from tests import multi_support as ms
 from tests import perception_support as ps
@@ -31,6 +33,13 @@ BEAT_TEXTS = {
     "Dana": "I counted the stairs twice on my way up here.",
 }
 INPUT_TEXT = "What did everyone hear in the study last night?"
+SPAN_STRING_FIELDS: dict[str, Callable[[str], bool]] = {
+    "stage": STAGES.__contains__,
+    "character_id": lambda v: re.fullmatch(ULID_PATTERN, v) is not None,
+}
+"""#1236 item 5: the span attribute leaves outside ``content.KNOWN_FIELDS`` that a turn sets as
+strings, vetted here, each with the shape its values must have (a stage enum, a ULID); the
+filter would cut them to ``MAX_UNKNOWN_CHARS``, which no such value reaches."""
 
 
 @pytest.fixture
@@ -73,18 +82,11 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
-@pytest.mark.integration
-async def test_three_primaries_trace(
-    stub_settings: Settings,
-    engine: AsyncEngine,
-    drained_embedding_jobs: None,
-    spans: InMemorySpanExporter,
-) -> None:
-    """A stub three-primary turn exports three ``turn.primary`` spans (indexes 0..2, each
-    primary's id), each the parent of a ``turn.stage.render`` span and an ancestor of
-    ``model_call`` spans; every stage span carries ``epistrel.stage`` naming a ``StageClock``
-    stage. Complement (invariant 3): no beat text and not the player's input reaches any exported
-    span's name or attributes."""
+async def _play_three(
+    stub_settings: Settings, engine: AsyncEngine, spans: InMemorySpanExporter
+) -> tuple[list[str], list[ReadableSpan]]:
+    """A stub three-primary turn (Bobby, Jenni, Dana answer Cal in the study): the primaries'
+    order and every span it exported."""
     async with respond_client(stub_settings, engine) as (client, epistrel):
         stub = epistrel.models.stub
         story, ids = await structured_story(client, "Cal", "Bobby", "Jenni", "Dana")
@@ -104,7 +106,22 @@ async def test_three_primaries_trace(
         assert played.status_code == 200, played.text
         assert played.json()["order"] == order
     tracing.flush()
-    exported = list(spans.get_finished_spans())
+    return order, list(spans.get_finished_spans())
+
+
+@pytest.mark.integration
+async def test_three_primaries_trace(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    spans: InMemorySpanExporter,
+) -> None:
+    """A stub three-primary turn exports three ``turn.primary`` spans (indexes 0..2, each
+    primary's id), each the parent of a ``turn.stage.render`` span and an ancestor of
+    ``model_call`` spans; every stage span carries ``epistrel.stage`` naming a ``StageClock``
+    stage. Complement (invariant 3): no beat text and not the player's input reaches any exported
+    span's name or attributes."""
+    order, exported = await _play_three(stub_settings, engine, spans)
     by_id = {s.context.span_id: s for s in exported}
     primaries = sorted(
         (s for s in exported if s.name == tracing.TURN_PRIMARY),
@@ -149,6 +166,45 @@ async def test_three_primaries_trace(
         for s in exported:
             values = [v for a in (s.attributes or {}).values() for v in _strings(a)]
             assert not any(text in v for v in values), s.name
+
+
+@pytest.mark.integration
+async def test_every_string_span_attribute_is_vetted(
+    stub_settings: Settings,
+    engine: AsyncEngine,
+    drained_embedding_jobs: None,
+    spans: InMemorySpanExporter,
+) -> None:
+    """#1236 item 5: the content filter cuts an unvetted string to ``MAX_UNKNOWN_CHARS``
+    rather than dropping it (``test_stage_span_drops_planted_beat_text``), so a string attribute
+    the engine sets outside ``KNOWN_FIELDS`` could still carry a fragment of story text. Every
+    string attribute a played turn exports is named here: its leaf is in ``KNOWN_FIELDS`` or in
+    ``SPAN_STRING_FIELDS`` (ids and enums this test vets, each within the cut, so the cut never
+    hides part of one). A new string attribute fails here until it is vetted. Complement: the
+    turn did export attributes of both kinds."""
+    _, exported = await _play_three(stub_settings, engine, spans)
+    found: dict[str, set[str]] = {}
+    for s in exported:
+        for name, value in (s.attributes or {}).items():
+            if any(True for _ in _strings(value)):
+                found.setdefault(name, set()).add(s.name)
+    leaves = {name.rsplit(".", 1)[-1] for name in found}
+    unvetted = {
+        name: sorted(where)
+        for name, where in found.items()
+        if name.rsplit(".", 1)[-1] not in content.KNOWN_FIELDS | SPAN_STRING_FIELDS.keys()
+    }
+    assert unvetted == {}, "string span attributes outside KNOWN_FIELDS and SPAN_STRING_FIELDS"
+    assert leaves & content.KNOWN_FIELDS
+    assert leaves >= SPAN_STRING_FIELDS.keys()
+    for s in exported:
+        for name, value in (s.attributes or {}).items():
+            shaped = SPAN_STRING_FIELDS.get(name.rsplit(".", 1)[-1])
+            if shaped is None:
+                continue
+            for v in _strings(value):
+                assert shaped(v), (s.name, name, v)
+                assert len(v) < content.MAX_UNKNOWN_CHARS, (s.name, name, v)
 
 
 def test_stage_span_drops_planted_beat_text(spans: InMemorySpanExporter) -> None:

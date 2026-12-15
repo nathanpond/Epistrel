@@ -933,6 +933,14 @@ ASKED_OF = [
     "Fetch Tobin bread.",
     "Bring Tobin Mirela safely.",
     "Give Tobin Mirela back.",
+    # #1236 item 4 (ADR-275): an object pronoun as the indirect object, a name right after it
+    "Bring them Mirela safely.",
+    # #1235 (ADR-278): a preposition right before the name keeps it the preposition's object
+    "Fetch Tobin bread for Mirela.",
+    "Fetch Tobin a cloak for Mirela quickly.",
+    "Hand Tobin letters for Mirela.",
+    "Fetch Tobin a cloak for Mirela too.",
+    "Hand Tobin letters for Mirela first.",
 ]
 
 NOT_ASKED_OF = [
@@ -972,6 +980,10 @@ NOT_ASKED_OF = [
     "Fetch me bread Mirela baked.",
     "Fetch bread Mirela baked.",
     "Give Halvard and Tobin bread Mirela baked.",
+    # #1235 (ADR-278): the object's noun phrase runs over a prepositional phrase
+    "Hand Tobin letters from home Mirela wrote.",
+    "Hand Tobin the letters from home Mirela wrote.",
+    "Bring Tobin a cup of tea Mirela brewed.",
     # the name before the request, or in a statement of the next sentence
     "If Halvard asks, hand him the key.",
     "Give Tobin a hand. Tobin's been at it all night.",

@@ -5,10 +5,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
-from epistrel.evals import trace
+import pytest
+
+from epistrel.engine import Engine
+from epistrel.evals import runner, trace
 from epistrel.evals.report import SUMMARY_RE, Host, Report, RunConditions, render_markdown
 from epistrel.evals.run_conditions import run_conditions, structured_modes
+from epistrel.evals.runner import AdapterConfig
 from epistrel.evals.trace import CallTrace, TraceFile
 from epistrel.orchestrator.models.call_trace import CALL_TRACE, Exchange
 
@@ -96,6 +102,40 @@ def test_a_preset_counts_only_the_requests_after_its_baseline(tmp_path: Path) ->
         "V": {"json_schema_strict": 1},
     }
     assert sink.counts() is not sink.structured
+
+
+async def test_the_runner_counts_from_the_trace_at_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#988, pinned by #1236 item 9 without a database: ``run_suites`` takes the trace's
+    ``counts`` at its start as the baseline it hands ``run_conditions``. The trace already holds
+    an earlier preset's requests and this run sends none, so it observes nothing; a run that
+    passed no baseline would report the earlier preset's requests as its own. (The database
+    path is ``test_call_trace``'s ``test_each_preset_reports_its_own_structured_requests``.)"""
+    sink = CallTrace(model="m", engine_sha="abc", file=TraceFile(tmp_path / "t.calls.jsonl.gz"))
+    body = {"model": "m", "messages": []}
+    parse = {"purpose": "directive_parse", "schema": "DirectiveParseResult", "attempt": 1}
+    token = CALL_TRACE.set(sink)
+    try:
+        sink.record(parse, [Exchange(body=body)])
+    finally:
+        CALL_TRACE.reset(token)
+
+    async def nothing(*_: object) -> None:
+        return None
+
+    async def no_rows(*_: object) -> dict[str, int]:
+        return {}
+
+    monkeypatch.setattr(runner, "pin_embedding", nothing)
+    monkeypatch.setattr(runner, "sweep", nothing)
+    monkeypatch.setattr(runner, "story_rows", no_rows)
+    engine = cast(Engine, SimpleNamespace(models=SimpleNamespace(adapter=None), db=None))
+    config = AdapterConfig(adapter="openai", base_url=ANTHROPIC, model="m", api_key="k")
+    report = await runner.run_suites([], config, [1], engine=engine, probed=(None, {}), trace=sink)
+    assert report.run_conditions is not None
+    assert report.run_conditions.observed == {}
+    assert sink.counts() == {"DirectiveParseResult": {"parse_validate_retry": 1}}
 
 
 def _report(conditions: RunConditions | None) -> Report:

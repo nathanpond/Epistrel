@@ -5,6 +5,9 @@ M4 matrix is in ``tests/scenario/test_s_novelty_permission.py``."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import cast
+
 import pytest
 
 from epistrel.core.propositions.model import (
@@ -18,6 +21,7 @@ from epistrel.core.propositions.model import (
 )
 from epistrel.core.propositions.vocabulary import CORE_BY_NAME
 from epistrel.core.verify import permission as pm
+from epistrel.core.verify import speech_acts
 from epistrel.core.verify.permission import (
     Asserter,
     Basis,
@@ -27,6 +31,9 @@ from epistrel.core.verify.permission import (
     Permitted,
     Reason,
 )
+from epistrel.core.verify.rules import VerdictKind
+from epistrel.orchestrator.epistemic import speech
+from epistrel.orchestrator.verify.extraction import CheckedClaim
 from tests import novelty_support as ns
 from tests.scenario.test_s_novelty_permission import (
     BOBBY,
@@ -282,6 +289,32 @@ def test_toward_the_player_is_permitted() -> None:
     # A say beat qualifies too; with no present set given, the player still counts.
     assert _toward_ok(toward(MAREN, "spoke_to", WREN, MAREN, channel="say"), Basis.OWN)
     assert _toward_ok(toward(MAREN, "spoke_to", WREN, MAREN, present=None), Basis.OWN)
+
+
+def _backstory(permission: pm.Permission) -> bool:
+    """``speech.own_backstory`` of a sincere, novel, non-writing say claim of Maren's (so the
+    only thing deciding it is ``permission``)."""
+    result = SimpleNamespace(
+        speech=SimpleNamespace(classification=speech_acts.SINCERE, writes=False),
+        self_attested=False,
+        schedule=None,
+        kind=VerdictKind.NOVEL,
+        permission=permission,
+    )
+    return speech.own_backstory(cast(CheckedClaim, SimpleNamespace(result=result)))
+
+
+def test_a_toward_permission_is_never_own_backstory() -> None:
+    """#979 (ADR-218), pinned by #1236 item 3: Maren's ``spoke_to(Maren, Wren)`` is permitted
+    with basis ``own`` by the toward-another-character exception (``Permitted.toward``): an
+    action toward another character, never the speaker's own backstory, so the commit gives
+    her no ``observation`` of it (``speech.own_backstory``'s ``toward`` guard). The complement:
+    the same ``own`` permission outside the exception is her own backstory."""
+    spoke = toward(MAREN, "spoke_to", WREN, MAREN, channel="say")
+    assert _toward_ok(spoke, Basis.OWN)
+    assert not _backstory(spoke)
+    assert _backstory(Permitted(Basis.OWN))
+    assert not _backstory(Permitted(Basis.ACTION_TEXTURE))
 
 
 PASSIVE_RELATIONS = (

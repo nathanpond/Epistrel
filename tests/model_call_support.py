@@ -46,7 +46,12 @@ the fingerprint already. This module hashes the rest, the Python-held parts:
   reach the narrator (``directives.fit_steers``) and where a cut one ends
   (``directives.cut_at_word``). #1171 added the streamed request's body
   (``openai_compatible.streamed_body``: ``stream`` and ``stream_options`` over
-  ``request_body``'s), with no bump: nothing streamed before it. Not covered: the "Author
+  ``request_body``'s), with no bump: nothing streamed before it. #1234 added, with no bump,
+  how every call's params are merged (``adapter.ModelParams.merged``; the per-purpose
+  inheritance ``config.resolve`` and a profile's route over it, ``config.routed``), each
+  message's wire form (``adapter.Message.wire``) and the fallback-mode schema instruction
+  (``structured.with_schema``). ``ModelParams.wire`` is left out: no request reads it (only
+  ``GET /admin/model-config`` and the config rows' validation do). Not covered: the "Author
   direction" steer f-string inline in
   ``commit.directed.prepare`` (a database-reading coroutine whose hash would move on every
   unrelated edit), beat text the engine writes rather than sends (``structured.staged``'s
@@ -193,6 +198,11 @@ SOURCES = (
     "epistrel.orchestrator.structured.render.opener_for",  # #1201
     "epistrel.orchestrator.models.structured._Loop.request",  # #1201
     "epistrel.orchestrator.models.structured._Loop.settle",  # #1201
+    "epistrel.orchestrator.models.adapter.ModelParams.merged",  # #1234
+    "epistrel.orchestrator.models.adapter.Message.wire",  # #1234
+    "epistrel.orchestrator.models.structured.with_schema",  # #1234
+    "epistrel.orchestrator.models.config.resolve",  # #1234
+    "epistrel.orchestrator.models.config.routed",  # #1234
 )
 
 

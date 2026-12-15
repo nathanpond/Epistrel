@@ -432,6 +432,66 @@ def test_office_phrases_are_a_relationship_whatever_the_verb() -> None:
         assert _toward_ok(toward(MALIK, relation, ETHAN, MALIK, free=True), Basis.ACTION_TEXTURE)
 
 
+OFFICE_SHAPES = (
+    # #1232 (ADR-278): a determiner or adjective between "in" and the office noun
+    "placed_in_the_charge_of",
+    "put_in_the_command_of",
+    "put_in_full_charge_of",
+    "placed_in_sole_command_of",
+    "set_in_overall_charge_of",
+    # "under" in place of "in"
+    "placed_under_command_of",
+    "put_under_the_command_of",
+    # keeping and custody are offices too
+    "placed_in_the_care_of",
+    "put_in_care_of",
+    "left_in_the_custody_of",
+    "is_in_the_service_of",
+    "was_placed_in_her_keeping",
+    # any "under … of": the ``of`` phrase names the other character as the holder
+    "placed_under_the_orders_of",
+    "fell_under_the_spell_of",
+    # ADR-275's adjacent shape with no "of"
+    "put_in_charge",
+)
+"""#1232 (ADR-278): office and keeping shapes; each is a standing relationship, not an action."""
+
+OFFICE_NEIGHBOURS = {
+    # the same verbs' own actions, "in"/"under" with a physical object
+    "places_the_cup_in_the_hearth": "place",
+    "puts_the_lamp_under_the_table": "put",
+    "puts_the_key_in_his_hand": "put",
+    # "in … of" with no office noun is a position toward the other character
+    "steps_in_front_of": "step",
+    "stands_in_the_path_of": "stand",
+    # an office noun not after "in"/"under", or not closing the phrase
+    "waives_charge_for": "waive",
+    "will_charge_to_tab": "charge",
+    "waits_in_the_service_corridor": "wait",
+}
+"""#1232 (ADR-278): forms beside the office shapes that stay the speaker's own action."""
+
+
+def test_office_shapes_with_words_between_are_a_relationship() -> None:
+    """#1232 (ADR-278): an office noun after "in" or "under" with determiners or adjectives
+    between ("placed_in_the_charge_of", "put_in_full_charge_of"), "under" for "in"
+    ("put_under_the_command_of"), keeping and custody ("put_in_care_of") and any "under … of"
+    are a standing relationship: Denied toward the player's character and toward a present
+    character. The same verbs' own actions, and "in … of" positions with no office noun
+    ("steps_in_front_of"), stay ``action_texture``. Fails under ADR-275's adjacent
+    ``("in", "charge")``/``("in", "command")`` match."""
+    for relation in OFFICE_SHAPES:
+        assert pm.action_verb(relation) is None, relation
+        denied = Denied(Reason.PLAYER_CHARACTER)
+        assert toward(MAREN, relation, WREN, MAREN, free=True) == denied, relation
+        secret = Denied(Reason.OTHER_CHARACTER_SECRET)
+        assert toward(MALIK, relation, ETHAN, MALIK, free=True) == secret, relation
+    for relation, lemma in OFFICE_NEIGHBOURS.items():
+        assert pm.action_verb(relation) == lemma, relation
+        assert _toward_ok(toward(MAREN, relation, WREN, MAREN, free=True), Basis.ACTION_TEXTURE)
+        assert _toward_ok(toward(MALIK, relation, ETHAN, MALIK, free=True), Basis.ACTION_TEXTURE)
+
+
 def test_by_rule_edge_forms_as_decided() -> None:
     """#1229 item 7 (ADR-275, the owner's decision): a participle-only irregular form with no
     auxiliary and no ``by`` ("given_to", "shown_to", "spoken_to") stays the speaker's own

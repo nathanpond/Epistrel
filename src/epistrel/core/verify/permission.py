@@ -769,11 +769,53 @@ _RELATIONSHIP_IDIOMS: Mapping[str, frozenset[tuple[str, ...]]] = {
 "answers_to"), not an action. #1206 (ADR-272): the tokens may come anywhere after the lemma
 ("reports_directly_to")."""
 
-_OFFICE_PHRASES = frozenset({("in", "charge"), ("in", "command")})
-"""#1218 (ADR-273), #1226 (ADR-275): after any action lemma, these tokens name a standing
-relationship of office ("put_in_charge_of", "placed_in_charge_of", "set_in_charge_of",
-"left_in_command_of"), with or without a be-auxiliary: whatever the verb, the subject was given
-the office, so the claim is about the relationship, not the subject's own action."""
+_OFFICE_PREPOSITIONS = frozenset({"in", "under"})
+_OFFICE_NOUNS = frozenset(
+    {
+        "charge",
+        "command",
+        "care",
+        "custody",
+        "keeping",
+        "service",
+        "employ",
+        "pay",
+        "debt",
+        "thrall",
+        "power",
+        "protection",
+    }
+)
+"""#1218 (ADR-273), #1226 (ADR-275), #1232 (ADR-278): after any action lemma, an ``in`` or
+``under`` with one of these nouns names a standing relationship of office or keeping
+("put_in_charge_of", "placed_in_the_charge_of", "put_in_full_charge_of",
+"placed_under_command_of", "put_in_care_of"), with or without a be-auxiliary: whatever the verb,
+the subject was given the office or put in the other's keeping, so the claim is about the
+relationship, not the subject's own action. See ``_names_office``."""
+
+
+def _names_office(rest: Sequence[str]) -> bool:
+    """#1232 (ADR-278): whether the tokens after a lemma name a standing relationship of office:
+    an ``in`` or ``under`` followed by an ``_OFFICE_NOUNS`` noun, either right after the
+    preposition ("in_charge", ADR-275's adjacent shape) or later, after determiners or
+    adjectives, where the noun is followed by ``of`` or ends the name ("in_the_charge_of",
+    "in_full_charge_of", "in_his_care"); or an ``under`` with an ``of`` anywhere after it
+    ("under_the_orders_of", "under_the_spell_of": the ``of`` phrase names the other character
+    as the holder of the relationship). ``in … of`` with no office noun ("in_front_of",
+    "in_the_path_of") stays a position toward the other character."""
+    for i, word in enumerate(rest):
+        if word not in _OFFICE_PREPOSITIONS:
+            continue
+        after = rest[i + 1 :]
+        if word == "under" and "of" in after:
+            return True
+        for j, noun in enumerate(after):
+            if noun not in _OFFICE_NOUNS:
+                continue
+            if j == 0 or j == len(after) - 1 or after[j + 1] == "of":
+                return True
+    return False
+
 
 _BASE_PARTICIPLES = frozenset({"set", "put"})
 """#1206 (ADR-272): ``OBSERVABLE_ACTION_VERBS`` whose past participle is the base form, so a
@@ -811,7 +853,10 @@ def action_verb(name: str) -> str | None:
     "stood_up_by", "sat_down_by") is a passive; and a keep-auxiliary with an agent phrase
     ("kept_waiting_by") is the causative passive. ADR-275: the keep-auxiliary is only "kept"
     ("keeps_standing_by" keeps ``stand``, #1225), and "in charge" or "in command" after any lemma
-    is a relationship of office ("placed_in_charge_of", #1226)."""
+    is a relationship of office ("placed_in_charge_of", #1226). ADR-278 (#1232): so is an office
+    noun after "in" or "under" with words between ("placed_in_the_charge_of",
+    "put_in_care_of"), and any "under … of" ("placed_under_command_of"); see
+    ``_names_office``."""
     tokens = [t.casefold() for t in _TOKENS.split(name) if t]
     auxiliary = None
     if len(tokens) > 1 and tokens[0] in _AUXILIARIES:
@@ -832,8 +877,10 @@ def action_verb(name: str) -> str | None:
             return None  # #1199/#1207/#1220: "followed_by", "waited_on_by", "kept_waiting_by"
     if lemma is None:
         return None
-    idioms = _RELATIONSHIP_IDIOMS.get(lemma, frozenset()) | _OFFICE_PHRASES
+    idioms = _RELATIONSHIP_IDIOMS.get(lemma, frozenset())
     rest = tokens[1:]
+    if _names_office(rest):
+        return None  # #1226/#1232: "placed_in_the_charge_of", "put_under_the_command_of"
     for idiom in idioms:
         if any(tuple(rest[i : i + len(idiom)]) == idiom for i in range(len(rest))):
             return None  # #1199/#1206: "reports_to", "reports_directly_to" are a relationship

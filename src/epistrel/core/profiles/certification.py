@@ -694,6 +694,10 @@ class EvalRun(BaseModel):
     metrics: list[EvalMetric] | None = None
     seeds: list[int] | None = None
     sample_size: int | None = None
+    early_delivery: str | None = None
+    """#1236 item 6 (ADR-277): the run's early-delivery mode (``lead`` or ``stream``), or
+    ``None`` for a run without one (``off``): two runs with one fingerprint and different modes
+    are different measurements."""
     source: Literal["committed", "certification"] = "committed"
 
 
@@ -721,6 +725,7 @@ def eval_run(summary: Mapping[str, Any], *, source: str) -> EvalRun:
         metrics=None if metrics is None else [EvalMetric.model_validate(m) for m in metrics],
         seeds=summary.get("seeds"),
         sample_size=summary.get("sample_size"),
+        early_delivery=summary.get("early_delivery"),
         source="certification" if source == "certification" else "committed",
     )
 

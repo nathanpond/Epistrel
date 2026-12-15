@@ -12816,6 +12816,17 @@
             ],
             "title": "Date"
           },
+          "early_delivery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Early Delivery"
+          },
           "fingerprint": {
             "anyOf": [
               {

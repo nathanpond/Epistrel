@@ -392,10 +392,10 @@ with progressive delivery (ADR-265; ``progressive.early_delivery_of``), which
 ``INTERACTIVE_DESCRIPTION`` states."""
 
 INTERACTIVE_DESCRIPTION = (
-    "Experimental: #1109's paid gate on Haiku (2026-12-05, 3 seeds x 200 cases) measured a "
-    "released-fallback rate of 7.00% against Full's 5.67% at the same revision, so it is not yet "
-    "shown no worse than Full (the leak suites observed 0 of 345 and 0 of 384; NFR-QUAL-4 "
-    "and NFR-QUAL-10 pass). "
+    "Experimental: #1144's paid gate on Haiku (2026-12-12, 3 seeds x 200 cases, "
+    "`early_delivery = off`) measured a released-fallback rate of 0.50% against Full's 2.67% "
+    "at the same engine, so it is no worse than Full on that gate (the leak suites observed 0 "
+    "of 345 and 0 of 384; NFR-QUAL-4 and NFR-QUAL-10 pass). "
     "Full's modules and repair for chat consumers, with gated claim extraction and declared "
     "salience, so a primary's detection stage makes a model call only when a detector or an "
     "undeclared open reference asks for one. Choose `primary_selection = addressed` per story to "

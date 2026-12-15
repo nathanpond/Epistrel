@@ -1096,7 +1096,25 @@ def _zero_relative(beat: _Beat, i: int, verb: int, end: int) -> bool:
     opened = [k for k in range(verb + 1, i) if beat.tokens[k].word in _DETERMINERS]
     start = opened[-1] + 1 if opened else _past_indirect_object(beat, verb + 1, i, joins)
     noun = [beat.tokens[k].word for k in range(start, i)]
-    return bool(noun) and not function.intersection(noun)
+    return _object_phrase(noun, function)
+
+
+_PHRASE_PREPOSITIONS = frozenset({"of", "from", "for", "with", "in"})
+"""#1235 (ADR-278): prepositions a request's object noun phrase may run over ("letters from
+home", "a cup of tea")."""
+
+
+def _object_phrase(noun: Sequence[str], function: frozenset[str]) -> bool:
+    """#1202 (ADR-271): whether ``noun``, the words between a request's object opening and a
+    name, is a noun phrase: no function word in it. #1235 (ADR-278): except a
+    ``_PHRASE_PREPOSITIONS`` word inside it, neither first nor last ("letters from home", "the
+    letters from home"), so the name after it opens a zero relative; a preposition right before
+    the name keeps the name its object ("bread for Mirela")."""
+    inner = range(1, len(noun) - 1)
+    return bool(noun) and all(
+        word not in function or (k in inner and word in _PHRASE_PREPOSITIONS)
+        for k, word in enumerate(noun)
+    )
 
 
 _OBJECT_PRONOUNS = frozenset({"me", "him", "her", "us", "them", "you"})

@@ -135,7 +135,12 @@ def test_steers_that_fit_are_joined_as_before() -> None:
 
 
 def test_a_long_directed_decision_never_overflows() -> None:
-    token = directed.DECISION.set("Author decision: " + _text(1_500, "word") + ".")
+    """#1236 item 1: the decision alone is longer than ``RESOLUTION_STEERING_MAX`` (a directed
+    regeneration's text may run to ``directives.TEXT_MAX``), so only ``_steering``'s last-resort
+    word cut keeps the line valid; a decision that fits beside the fixed lines never reaches it."""
+    said = _text(RESOLUTION_STEERING_MAX + 100, "word")
+    assert len(said) <= directives.TEXT_MAX
+    token = directed.DECISION.set("Author decision: " + said + ".")
     try:
         line = pipeline._steering(_read("Make it tense."), narrator=True, establish_time=True)
     finally:

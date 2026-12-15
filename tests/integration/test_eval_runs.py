@@ -20,13 +20,16 @@ pytestmark = pytest.mark.integration
 READ = bearer()
 NEWEST = "74606ed2b224-2026-11-01"
 EARLIER = "1cf75dec4046-2026-10-31"
+STREAMED = "full-stream-2d89c620d870-2026-12-12"
+WHOLE = "full-2d89c620d870-2026-12-12"
 
 
 async def test_eval_runs(pg_url: str, engine: AsyncEngine) -> None:
     """The committed reports are served newest first and page by their cursor; one reads by its
     id with its date, model, fingerprint, suites and requirements; an unknown id is 404
     ``eval_run_not_found``. A completed certification run's report is served beside them, so a
-    certification's run and this route never disagree."""
+    certification's run and this route never disagree. #1236 item 6: each run serves its
+    early-delivery mode."""
     run_id = f"certification-{new_ulid()}"
     async with engine.begin() as conn:
         await conn.execute(
@@ -91,6 +94,12 @@ async def test_eval_runs(pg_url: str, engine: AsyncEngine) -> None:
                 [1, 2],
                 10,
             )
+            # #1236 item 6 (ADR-277): a run's early-delivery mode is served, so two runs with one
+            # fingerprint and different modes stay apart; a run without one serves null
+            streamed = (await client.get(f"/admin/evals/runs/{STREAMED}", headers=READ)).json()
+            whole = (await client.get(f"/admin/evals/runs/{WHOLE}", headers=READ)).json()
+            assert streamed["fingerprint"] == whole["fingerprint"]
+            assert (streamed["early_delivery"], whole["early_delivery"]) == ("stream", None)
             missing = await client.get("/admin/evals/runs/no-such-run", headers=READ)
             assert missing.status_code == 404, missing.text
             assert missing.json()["error"]["code"] == "eval_run_not_found"

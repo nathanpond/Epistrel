@@ -27,12 +27,12 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-COMMIT | §7 | 018, 022, 043, 053, 129, 164, 173, 233, 235, 274 |
 | FR-RET | §8 | 129, 167, 192, 193 |
 | FR-PROP | §8.1 | 017, 050, 160, 162, 163, 165, 167, 228, 266, 267 |
-| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274, 275 |
+| FR-VERIFY | §9 | 043, 065, 077, 138, 144, 158, 160, 162, 163, 164, 165, 173, 174, 177, 218, 219, 220, 222, 234, 235, 248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 260, 261, 263, 266, 267, 269, 271, 272, 273, 274, 275, 278 |
 | FR-REPAIR | §10 | 207, 210, 217, 223, 230, 243, 261, 263, 264, 268, 270 |
 | FR-GUARD | §11 | 087, 095, 096, 114, 161, 169, 227, 261 |
 | FR-DIRECT | §12 | 220, 222, 226 |
 | FR-REWRITE | §12.1 | 144 |
-| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238, 261 |
+| FR-MODEL | §13 | 017, 129, 136, 144, 150, 170, 185, 201, 212, 224, 225, 227, 238, 261, 278 |
 | FR-EXT | §15 | 037, 051, 054, 056, 061, 066, 072, 074, 092, 133, 140, 144, 174, 236, 239, 241, 242, 243, 244, 247, 258, 261, 268, 273 |
 | FR-STATE | §15.1 | 055, 061, 072, 144 |
 | FR-CLOCK | §15.2 | 060, 063, 064, 067, 068, 073, 074, 076, 144, 178 |
@@ -48,13 +48,13 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | FR-RATE | §18.6 | 094, 107, 132, 138 |
 | FR-IMG | §18.7 | 098, 099, 100, 101, 102, 103, 104, 105, 108, 109, 110, 113, 114, 116, 117, 118, 119, 120, 121, 124, 125, 129, 130, 131, 135, 136, 138, 145, 181, 182, 186, 214, 215 |
 | FR-FB | §18.8 | 111, 175 |
-| FR-OBS | §19 | 017, 129, 158, 162 |
+| FR-OBS | §19 | 017, 129, 158, 162, 278 |
 | NFR-PERF | §20 | 002, 017, 080, 123, 126, 133, 137, 138, 145, 146, 147, 150, 162, 170, 180, 189, 190, 192, 199, 206, 225, 236, 238, 240, 241, 242, 243, 248, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261, 264, 265, 277 |
 | NFR-DETERM | §20 | 045, 080, 232, 236, 238, 240 |
 | NFR-SCALE | §20 | 002, 070, 072, 075, 137, 175, 187, 188, 190, 191 |
 | NFR-QUAL | §20 | 044, 065, 077, 080, 101, 106, 110, 112, 114, 115, 158, 163, 164, 165, 166, 179, 182, 184, 185, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 209, 233, 235, 262, 277 |
 | NFR-REL | §20 | 045, 054, 127, 175, 225, 236, 239, 276 |
-| NFR-SEC | §20 | 138, 149, 152 |
+| NFR-SEC | §20 | 138, 149, 152, 278 |
 | NFR-PRIV | §20 | 026, 077, 101, 154, 157, 159, 161, 169, 174, 176, 205, 230, 263, 272 |
 | NFR-PORT | §20 | 150, 224 |
 | NFR-OPS | §20 | 127, 148, 151, 191 |
@@ -332,13 +332,14 @@ The ADRs whose decisions cite each requirement area, oldest first — the last l
 | 268 | Progressive turns: what a failed settlement keeps, and what a later primary reads of the scene | Current | — |
 | 269 | A passive or a standing relationship is not the speaker's own action | Partly superseded | 272 |
 | 270 | The streamed lead stops at a narrated reaction, and its early checks share one turn's minted names | Current | — |
-| 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272 |
+| 271 | A relative clause with no relative word after a request's object is a statement | Partly superseded | 272, 278 |
 | 272 | Passive and position rules for the toward check, unknowable masks on every repair branch, and joined zero-relative subjects | Partly superseded | 273, 274 |
 | 273 | A `_by` passive may run on, "put in charge of" is a relationship, and the lead checks no copied line | Partly superseded | 274, 275 |
 | 274 | Only "<position participle>_by" is the speaker's own position, an open plot thread keeps its objects, and the lead's hallucination and screened stops are pinned | Partly superseded | 275 |
-| 275 | "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative | Current | — |
+| 275 | "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative | Amended | 278 |
 | 276 | A turn whose commit transaction Postgres rolls back for a conflict is committed by one retry | Current | — |
 | 277 | The eval harness plays early delivery as a run condition | Current | — |
+| 278 | An office noun after "in" or "under" is a relationship with words between, "under … of" names a holder, and a request's object may run over a prepositional phrase | Current | — |
 
 ---
 
@@ -3843,7 +3844,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-271 — A relative clause with no relative word after a request's object is a statement
 
 **Status:** Accepted. Amends ADR-260.
-**Amended by:** ADR-272 — the zero relative's subject may be names or pronouns joined by "and"/"or", and an adverb may stand before the clause's verb.
+**Amended by:** ADR-272 — the zero relative's subject may be names or pronouns joined by "and"/"or", and an adverb may stand before the clause's verb; ADR-278 — the object's noun phrase may run over an inner "of"/"from"/"for"/"with"/"in" ("letters from home Mirela wrote").
 **Context:** `/n8-verify M12` round 17 (#1202). ADR-260 reads a present person named inside a request to the hearer as no reference, and a `relatives` word or "that" before a subject ends the request ("Give Mirela the key that Halvard lost" flags `uncovered_mention`). A relative clause with no relative word did not: "Hand Tobin the letter Mirela wrote to her lover" and "Fetch Tobin the knife Halvard used on the captain" raised no flag, so under gated extraction the claim about Mirela or Halvard was never checked.
 **Decision:** applied by #1202 (FR-VERIFY-13; `core.verify.detect._zero_relative`, the possession table's `requests.prepositions`).
 - Inside a request's sentence, a name (not a possessive) or a `subjects` pronoun right after the noun of a noun phrase the request opened is a statement beside the request, as a relative word would make it. The noun phrase is the words from the request's last determiner after its verb up to the name, holding no preposition, coordinator, lead, subordinator or relative. A word of the same clause must follow the name, and it must not be such a function word. *[superseded in part by ADR-272: several subjects joined by "and"/"or" count as one, and an adverb may stand before that word]*
@@ -3963,6 +3964,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 ### ADR-275 — "keeps" is never the causative passive, "in charge" and "in command" are offices after any verb, and a determiner-less object opens a zero relative
 
 **Status:** Accepted. Amends FR-VERIFY-11, ADR-260, ADR-271, ADR-273 and ADR-274.
+**Amended by:** ADR-278 — an office noun after "in" or "under" is a relationship with determiners or adjectives between, and so is any "under … of" (`_names_office` replaces `_OFFICE_PHRASES`).
 **Context:** `/n8-verify M12` round 21 at `d770f6ea`.
 - #1225: ADR-274's `_KEEP = {"keeps", "kept"}` made any keep-auxiliary with an agent phrase a passive, so the speaker's own present-tense position ("Maren keeps standing by Wren": `keeps_standing_by`, `keeps_waiting_by`, `keeps_walking_by`, `keeps_sitting_by`) was refused toward the player's character and toward a present character. That is a regression of round 43, the #1207 class.
 - #1226: ADR-273 keyed "in charge" on `put` alone. Its synonyms are action lemmas, so `placed_in_charge_of`, `set_in_charge_of` and `placed_in_command_of` were permitted as `action_texture`: a relationship claim about the other character, failing open (the #1199 family).
@@ -3971,7 +3973,7 @@ The owner decided items 3 and 12 on 2026-12-10, in session: "Accept as designed"
 
 **Decision:** applied by #1225, #1226, #1227, #1228 and #1229 (FR-VERIFY-11, FR-VERIFY-13, FR-VERIFY-16).
 - **Only "kept" is the causative passive's auxiliary** (`core.verify.permission._KEEP`). "kept_waiting_by" is a reduced "was kept waiting by"; the present tense "keeps" can never be that reduced passive, and "is_kept_waiting_by" is the be-rule's. So `keeps_standing_by` keeps `stand`, and "kept_waiting_by", "was_kept_waiting_by" and "kept_walking_by" stay refused.
-- **Offices after any verb** (`_OFFICE_PHRASES`). "in charge" or "in command" anywhere after an action lemma is a standing relationship of office, with or without a be-auxiliary, whatever the verb (`put`, `place`, `set`, `leave`): "placed_in_charge_of", "left_in_command_of". This is a closed shape keyed on the office, not on the verb, so a later synonym needs no new round. `_RELATIONSHIP_IDIOMS` keeps only the lemma-bound `report`/`answer` → "to". The same verbs' own actions ("places_the_cup_by", "sets_down_the_tray_by", "puts_cup_before") stay `action_texture`.
+- **Offices after any verb** (`_OFFICE_PHRASES`). "in charge" or "in command" anywhere after an action lemma is a standing relationship of office, with or without a be-auxiliary, whatever the verb (`put`, `place`, `set`, `leave`): "placed_in_charge_of", "left_in_command_of". This is a closed shape keyed on the office, not on the verb, so a later synonym needs no new round. *[amended by ADR-278: the office noun may follow "in" or "under" with words between, and any "under … of" is a relationship too]* `_RELATIONSHIP_IDIOMS` keeps only the lemma-bound `report`/`answer` → "to". The same verbs' own actions ("places_the_cup_by", "sets_down_the_tray_by", "puts_cup_before") stay `action_texture`.
 - **The `_by` edge forms, decided by the owner (#1229 item 7, 2026-12-12: "keep permitted").** A participle-only irregular form with no auxiliary and no agent phrase ("given_to", "shown_to", "spoken_to") stays the speaker's own action. A double-auxiliary active form ("has_been_waiting_by", "will_be_standing_by") and an adverb between a position participle and its `by` ("stood_close_by", "walked_right_by", ADR-274) stay refused, the safe direction. ADR-274's accepted collateral ("kept_walking_by", "sat_down_by_the_fire") is now pinned.
 - **A determiner-less object** (`core.verify.detect._zero_relative`). With no determiner after the request's verb, the noun phrase starts after the verb's indirect object: a name, names joined by "and"/"or", or an object pronoun ("me", "him", "her", "us", "them", "you"). With none, it starts right after the verb. A non-empty noun with no function word must still stand between that start and the name, so "Bring Tobin Mirela safely." (no noun) is still a request, and "Fetch Tobin bread." (no clause) is unchanged.
 - **Plot threads are not bounded by the render's list** (`core.resolution.lapse._threaded`; #1229 item 5). Every salient open thunk keeps the objects it names, although the render lists at most `threads.MAX_THREADS`, as with commitment off (ADR-274): both err toward keeping an object.
@@ -4048,3 +4050,42 @@ No step makes a model call or an HTTP request. No step needs a schema change or 
 - No model-facing literal moves: the harness selects an existing story setting, and the request a streamed render sends is ADR-261's. `MODEL_CALL_REVISION` is unchanged.
 - The project invariants hold. No story content enters a report, a note or a log: `detail.lead` and the note carry codes and counts only (3). No dependency is added (2).
 - Tests: `tests/evals/test_early_delivery.py`. `off` is the default and keeps the run id. Invalid combinations exit 2: Lite, a suite that does not opt in, `--all`, E-11, and `run_suites` under certification or Lite (complement: every structured preset accepts both modes, `off` is accepted everywhere). A run of one mode never merges into another. The journal scope names the mode (complement: `off` keeps the fingerprint). The report names the mode, and an `off` report is the same report less the line and key; the INDEX cell reads `full (stream)`. E-13 pools no early-delivery report. E-06's lead note. `RoutedAdapter` streams where it routes, and a non-streaming target answers whole. On a stub run, the settings reach every scratch story, and a non-opted suite is `not_applicable`. E-06 and the think-leak suite under `lead`/`stream`: every character render carries the opener steer (complement: none under `off`), it is streamed only under `stream`, and every row's mean, n and verdict equals `lead`'s and `off`'s for the same stub renders. An E-06 case whose render opens with a lone `say` delivers its lead while the render streams, under Full (the note: 1 of 1 delivered, the first render `used`).
+
+### ADR-278 — An office noun after "in" or "under" is a relationship with words between, "under … of" names a holder, and a request's object may run over a prepositional phrase
+
+**Status:** Accepted. Amends FR-VERIFY-11, ADR-271 and ADR-275.
+**Context:** `/n8-verify M12` round 22 at `0da9b326`.
+- #1232: ADR-275 matched "in charge" and "in command" only as two adjacent tokens (`_OFFICE_PHRASES`). A determiner or adjective between them ("placed_in_the_charge_of", "put_in_full_charge_of", "set_in_overall_charge_of"), "under" in place of "in" ("placed_under_command_of", "put_under_the_command_of"), or the same keeping shape with "care" ("placed_in_the_care_of", "put_in_care_of") gave an action lemma and `Permitted(action_texture)` toward the player's character and toward a present character. That fails open, the #1199 family, and it was the sixth round to close that family's shapes one at a time.
+- #1235: ADR-271's `_zero_relative` refused any preposition inside the request's object noun phrase. "Hand Tobin letters from home Mirela wrote." and "Hand Tobin the letters from home Mirela wrote." therefore read Mirela as asked of, raised no `uncovered_mention`, and under gated extraction the statement about her was never checked.
+- #1234 and #1236: low hardening notes from the same round (the revision guard's sources, eval-run listing, a stale profile description, unpinned branches).
+
+**Decision:** applied by #1232, #1234, #1235 and #1236 (FR-VERIFY-11, FR-VERIFY-13, FR-MODEL-12).
+- **Offices and keeping, structurally** (`core.verify.permission._names_office`, replacing `_OFFICE_PHRASES`). After the lemma, an "in" or "under" followed by an office noun is a standing relationship. The nouns are `charge`, `command`, `care`, `custody`, `keeping`, `service`, `employ`, `pay`, `debt`, `thrall`, `power` and `protection`. The noun may sit right after the preposition (ADR-275's adjacent shape, with or without "of"), or come later after determiners or adjectives as long as "of" follows it or it ends the name ("in_the_charge_of", "in_full_charge_of", "in_his_care"). Any "under" with an "of" after it is a relationship too, whatever the noun ("under_the_orders_of", "under_the_spell_of"): the "of" phrase names the other character as the holder of the relationship, not as the target of an action. All of these are denied `player_character` or `other_character_secret`, with or without a be-auxiliary.
+- **What stays an action.** "in … of" with no office noun is a position toward the other character ("steps_in_front_of", "stands_in_the_path_of"). So is the same verb's own action on a thing ("places_the_cup_in_the_hearth", "puts_the_lamp_under_the_table", "puts_the_key_in_his_hand"), and an office noun that is not after "in"/"under" or does not close the phrase ("waives_charge_for", "waits_in_the_service_corridor").
+- **#1233 is not decided here.** "serves_under" (no "of", no office noun) keeps `serve`; the owner deferred the rank and attitude class (2026-12-12).
+- **A request's object may run over a prepositional phrase** (`core.verify.detect._object_phrase`). Between the object's opening and a name, an "of", "from", "for", "with" or "in" that is neither the first nor the last word no longer ends the noun phrase ("letters from home", "a cup of tea"), so a name after it opens a zero relative. A preposition right before the name keeps the name its object ("Fetch Tobin bread for Mirela.", "Hand Tobin letters for Mirela first."). Every other function word still ends the phrase.
+- **The revision guard hashes the request path's shared helpers** (#1234; `tests/model_call_support.SOURCES`, added without a bump). These are `adapter.ModelParams.merged` (every call's effective params), `config.resolve` and `config.routed` (the per-purpose inheritance and a profile's route over it), `adapter.Message.wire` (each message's wire form) and `structured.with_schema` (the fallback-mode schema instruction). `ModelParams.wire` is left out: no request reads it, only `GET /admin/model-config` and the config rows' validation.
+- **An eval run serves its early-delivery mode** (#1236 item 6; `EvalRun.early_delivery`, additive and nullable). Two runs with one fingerprint and different modes are different measurements (ADR-277), so `GET /admin/evals/runs` now tells them apart.
+- **Interactive's description cites round 44's gate** (#1236 item 7): 0.50% against Full's 2.67% at the same engine, `early_delivery = off`, 2026-12-12. The `experimental` label stays the owner's call (kept on 2026-12-12).
+- **`holding_counts`' scope is recorded, not widened** (#1236 item 8). ADR-276 holds the counters in `observability.metrics`, as it says. Histograms and the counters in `orchestrator/models/metrics.py` and `policies/metrics.py` are not held across a retried commit. No commit step makes a model call or runs a policy (ADR-276), so nothing they count is repeated by a retry today. A commit step that starts counting in those registries must be held too.
+- **The reference filters overlap on purpose** (#1236 item 10; `images.targets.subject.check_references`). The origin, source and job-kind filters each survive their own mutant because each alone admits only a subject job's images. They are kept as defence in depth, and a code comment now says so.
+- **`follow_up_render=False` is equivalent on the progressive path too** (#1236 item 2; ADR-223's note covered only the non-progressive several-primary path). On the progressive path the final `repair_turn`'s `only` is `unsettled`, which is `checked.beats` minus `settled_beats` (`structured.pipeline`). Every primary's beats, narrator beats included, are settled by then. The only beats added between the two lines are `_follow_up`'s (`checked.beats += extra.beats`), and `checked.follow_up_beats` names exactly those, so `unsettled` equals the follow-up's beats. Each follow-up beat is a narrator beat (`_beats_of(..., narrator=True)`), so `render_key` gives every candidate FOLLOW_UP with the flag and NARRATOR without it. That is one key either way, with the same budget, render count and `regenerated`, and key names are never reported. No narrator beat other than the follow-up's is ever unsettled, so the shared NARRATOR key the verifier suspected cannot occur. An instrumented probe over 23 integration files (190 `repair_turn` calls, 127 progressive) found `only == follow_up_beats` on every progressive call and no partition difference with or without the flag. The mutant stays a documented equivalent; no test pins it.
+- **Unknown span strings keep the 64-character cut** (#1236 item 5). The cut is defined by `docs/02` (ContentFilter) and `docs/OPERATIONS.md` under NFR-SEC-4 and FR-OBS-1. It is shared by logs and spans, and dropping unknown strings would change both. Instead, the AC's "never reaches an exported span" is pinned for the engine's own attributes. `tests/integration/test_turn_spans.py::test_every_string_span_attribute_is_vetted` requires every string attribute a played three-primary turn exports to be a `content.KNOWN_FIELDS` leaf, or one of the test's shape-checked `SPAN_STRING_FIELDS` (`stage` in `STAGES`, `character_id` a ULID). Each value must also be shorter than the cut. A new unvetted attribute fails it. The existing planted-attribute test still documents what the filter does with a string nobody vetted.
+- **Pins for #1236 items 1, 3 and 9.** `tests/test_steer_fit.py::test_a_long_directed_decision_never_overflows` now uses a 2,100-character decision, so the steering line's last-resort `cut_at_word` is load-bearing. `tests/test_permission.py::test_a_toward_permission_is_never_own_backstory` covers `speech.own_backstory`'s toward exclusion, with its two complements. `tests/evals/test_run_conditions.py::test_the_runner_counts_from_the_trace_at_its_start` covers the runner's run-conditions `baseline`. Each fails under the issue's mutant.
+
+**Alternatives considered:**
+- A noun-free "in … of" rule (any "in" with a later "of"): it would refuse "steps_in_front_of" and "kneels_in_the_path_of", which are positions toward the other character, and the next verifier round would file them as regressions.
+- Dropping "under … of" and listing only office nouns after "under": "under the orders of" and "under the spell of" would each be another round. "Under … of" with a physical noun ("stands_under_the_window_of") is refused as accepted collateral, the safe direction (a repair, not a leak).
+- Adding "control", "favour" or "confidence" to the nouns: no finding names them, and "holds_the_horse_in_control" would be refused. Each is added when evidence shows it, as ADR-275 decided for "control".
+- Letting any preposition inside the object phrase (#1235): "Bring Tobin news about Mirela soon" style reports and "to"/"at" phrases are already handled by ADR-260's rules, and "for"/"to" right before the name must stay the name's object.
+
+**Consequences:**
+- The #1232 forms are denied and repaired. The #1235 statements raise `uncovered_mention` and are checked.
+- FR-VERIFY-11's exception reads the same, and its marker names the forms. FR-VERIFY-13 reads the same.
+- `MODEL_CALL_REVISION` stays 17: `permission` and `detect` are not hashed source, and the five new guard entries were added to the snapshot without a bump. `docs/evals/INDEX.md` is unchanged.
+- Tests:
+  - `tests/test_permission.py::test_office_shapes_with_words_between_are_a_relationship` (`OFFICE_SHAPES`, `OFFICE_NEIGHBOURS`). It fails under ADR-275's adjacent match.
+  - `tests/test_u_22.py`: `NOT_ASKED_OF` gains three statements with a prepositional phrase in the object, and `ASKED_OF` gains five requests (four with a preposition before the name, plus "Bring them Mirela safely.", #1236 item 4, which pins ADR-275's `_OBJECT_PRONOUNS`). The old "no function word" check and either boundary of the inner range each fail the test, as does dropping the object-pronoun branch.
+  - `tests/test_model_call_revision.py`: swapping `merged`'s precedence, reordering `Message.wire`'s keys, reordering `with_schema`'s instruction, or inverting `resolve`'s inheritance each fails it.
+  - `tests/integration/test_eval_runs.py`: the 2026-12-12 `stream` and `off` Full runs share a fingerprint and serve `stream` and `null`.
+  - #1236 items 1, 3, 5 and 9: the pins named in the Decision.

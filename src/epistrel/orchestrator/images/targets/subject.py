@@ -506,6 +506,9 @@ async def check_references(
             media_assets.c.owner_principal == principal,
             media_assets.c.kind == MediaKind.IMAGE.value,
             media_assets.c.state == MediaState.LIVE.value,
+            # #1236 item 10: the origin, source and job-kind filters overlap on purpose. Today
+            # each alone admits only a subject job's images, so each survives its own mutant;
+            # they are kept as defence in depth against a later writer of any one of them.
             media_assets.c.origin == MediaOrigin.SUBJECT.value,
             media_assets.c.source.in_(REFERENCE_SOURCES),
             image_jobs.c.kind == ImageJobKind.SUBJECT.value,
